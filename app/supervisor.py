@@ -194,6 +194,18 @@ def suite_length(text, secs, kept):
     return round(secs, 1) if any(ln.startswith("RESULT") for ln in text.splitlines()) else kept
 
 
+def command_said(name, ran):
+    """WHAT A NIGHTLY COMMAND SAID OF ITS VERDICT, under its name - one rule for the suite and every harness: its FAIL and RESULT lines; a red one
+    that said no FAIL of its own (it died, or was ended at its cap) said why in its last lines - a traceback's frames and its error - so
+    those are carried, and beside them the line saying it was ended."""
+    own = [ln for ln in ((ran.stdout or "") + "\n" + (ran.stderr or "")).splitlines() if ln.strip() and ln != ran.ended]
+    if ran.returncode != 0 and not any(ln.startswith("FAIL") for ln in own):
+        lines = own[-25:]
+    else:
+        lines = [ln for ln in own if ln.startswith(("FAIL", "RESULT"))][-25:]
+    return ["%s: %s" % (name, ln) for ln in lines + ([ran.ended] if ran.ended else [])]
+
+
 def sup_dir():
     return LOCAL / "supervisor"
 
@@ -601,8 +613,10 @@ def handed(live):
 
 
 class _Ran:
-    def __init__(self, returncode, stdout, stderr):
-        self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+    """A command run (run_rig): its exit, what it said, and `ended` - the line saying it was ended at its timeout, None for one that ended itself."""
+
+    def __init__(self, returncode, stdout, stderr, ended=None):
+        self.returncode, self.stdout, self.stderr, self.ended = returncode, stdout, stderr, ended
 
 
 def landing_env(**given):
@@ -769,7 +783,8 @@ def run_rig(cmd, cwd, env, timeout):
             out, err = p.communicate(timeout=30)
         except Exception:
             out, err = "", ""
-        return _Ran(124, (out or "") + "\nFAIL the rig did not finish within %d s - its process tree was ended\n" % timeout, err or "")
+        ended = "FAIL the rig did not finish within %d s - its process tree was ended" % timeout
+        return _Ran(124, (out or "") + "\n" + ended + "\n", err or "", ended)
 
 
 def default_children(live, sup_pid, server, server_port=SERVER_PORT, trader=True):
@@ -1949,7 +1964,7 @@ class Code:
             self.git("worktree", "prune")
             c, out, err = self.git("worktree", "add", "--detach", str(wt), sha, timeout=120)
             if c != 0:
-                res["tail"] = ["worktree add failed: " + (err or out)[:300]]
+                res["tail"] = ["RED: worktree add failed: " + (err or out)[:300]]
             else:
                 kid_env = landing_env(ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(suite_state()))
                 gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=kid_env, encoding="utf-8", errors="replace")
@@ -1959,24 +1974,23 @@ class Code:
                 nlog.write("the suite's cap: %d s (its measured length: %s)" % (cap, length or "none yet"))
                 t1 = time.time()
                 r = run_rig([PY, *suite.split(), "--timeout", str(cap)], str(wt), kid_env, cap + SUITE_GRACE)
-                text = (r.stdout or "") + (r.stderr or "")
-                res["suite_secs"] = suite_length(text, time.time() - t1, length)
-                res["ok"] = r.returncode == 0
-                res["tail"] = [ln for ln in text.splitlines() if ln.startswith(("FAIL", "RESULT"))][-25:]
-                for cmd in declared["nightly"]:                        # the harnesses beside the suite: each its own verdict, red when any is, its failing lines in the tail
-                    h = run_rig([PY, *cmd.split()], str(wt), kid_env, NIGHTLY_CAP)
-                    htext = (h.stdout or "") + (h.stderr or "")
-                    res["ok"] = res["ok"] and h.returncode == 0
-                    res["tail"] += ["%s: %s" % (cmd, ln) for ln in htext.splitlines() if ln.startswith(("FAIL", "RESULT"))][-25:]
+                res["suite_secs"] = suite_length((r.stdout or "") + (r.stderr or ""), time.time() - t1, length)
+                ran = [("the suite", r)]
+                for cmd in declared["nightly"]:                        # the harnesses beside the suite: each its own verdict, red when any is
+                    ran.append((cmd, run_rig([PY, *cmd.split()], str(wt), kid_env, NIGHTLY_CAP)))
+                red = ["%s (exit %d)" % (name, x.returncode) for name, x in ran if x.returncode != 0]
+                res["ok"] = not red
+                res["tail"] = (["RED: " + ", ".join(red)] if red else []) + [ln for name, x in ran for ln in command_said(name, x)]   # which command was red is the first thing said
                 for ln in res["tail"]:
                     nlog.write("  " + ln)
         except Exception as ex:
-            res["tail"] = ["nightly error: %s" % ex]
+            res["tail"] = ["RED: nightly error: %s" % ex]
         res.update(at=now_s(), secs=round(time.time() - t0, 1))
-        nlog.write("nightly suite %s: %s (%ss)" % (sha[:7], "ok" if res["ok"] else "RED", res["secs"]))
+        verdict = "ok" if res["ok"] else res["tail"][0]
+        nlog.write("nightly suite %s: %s (%ss)" % (sha[:7], verdict, res["secs"]))
         self.nightly = res
         kept_write(self.nightly_kept, res)
-        self.log.write("nightly %s: %s" % (sha[:7], "ok" if res["ok"] else "RED"))
+        self.log.write("nightly %s: %s" % (sha[:7], verdict))
         return res
 
     def behind_now(self):
@@ -2405,7 +2419,7 @@ class Supervisor:
         if key.endswith("not started"):
             return "Close the process named above (another copy of the child); the supervisor then starts its own."
         if key.startswith("nightly suite red"):
-            return ("The live code's whole suite failed on the frozen world (the lines above name the steps): the live code keeps running - "
+            return ("The live code failed its nightly on the frozen world (the first line above names the command, the lines under it say why): the live code keeps running - "
                     "these are the morning's first work; the next run is at the next frozen moment.")
         if key == "fetch failing":
             return "Nothing new lands while GitHub cannot be reached; the running code is unaffected - check the network."
@@ -4216,7 +4230,7 @@ def _fill_rig(check, tmp, py):
 
 
 def _selftest():
-    global LOCAL, HOME, CRASH_WAIT, STORM_WINDOW
+    global LOCAL, HOME, CRASH_WAIT, STORM_WINDOW, NIGHTLY_CAP
     import scratch
     import urllib.error
     import urllib.request
@@ -5237,6 +5251,27 @@ def _selftest():
     n_red = gw.run_nightly(sha_c, 9)
     check("THE NIGHTLY RUNS THE COMMIT'S HARNESSES BESIDE THE SUITE: each declared one ran in the nightly worktree; a red harness makes the night red, its failing lines in the tail",
           harnessed and n_done["ok"] and not n_red["ok"] and "app/harness.py: FAIL /route reads past the instance's moment" in n_red["tail"], (harnessed, n_red))
+    glog_ = Log("gate").path
+    n_words = lambda: glog_.read_text(encoding="utf-8").splitlines()[-1]
+    told["harness"] = 'import sys\nprint("standing at the moment")\ndef moments():\n    raise ValueError("an instance stands where no stored candle straddles its moment")\nmoments()'
+    n_died = gw.run_nightly(sha_c, 10)
+    died_log = n_words()
+    cap_was, NIGHTLY_CAP = NIGHTLY_CAP, 10
+    told["harness"] = 'import time; print("asking /route", flush=True); time.sleep(300)'
+    try:
+        n_capped = gw.run_nightly(sha_c, 10)
+    finally:
+        NIGHTLY_CAP = cap_was
+    told["harness"] = 'print("RESULT: ALL PASS")'
+    told["suite"] = 'raise RuntimeError("the suite died before its first step")'
+    n_suite = gw.run_nightly(sha_c, 10)
+    check("A NIGHTLY COMMAND THAT DIES SAYS WHY, the suite and a harness by one rule: the first line names the red command, its traceback's error is carried under its name beside the green one's RESULT, and the log's verdict names it",
+          not n_died["ok"] and n_died["tail"][0] == "RED: app/harness.py (exit 1)" and "the suite: RESULT: 1/1 passed" in n_died["tail"]
+          and "app/harness.py: ValueError: an instance stands where no stored candle straddles its moment" in n_died["tail"] and "RED: app/harness.py (exit 1)" in died_log
+          and n_suite["tail"][0] == "RED: the suite (exit 1)" and "the suite: RuntimeError: the suite died before its first step" in n_suite["tail"], (n_died["tail"], died_log, n_suite["tail"]))
+    check("...one ended at its cap carries the last it said and that it was ended; one that says FAIL carries its FAIL and RESULT lines alone",
+          n_capped["tail"] == ["RED: app/harness.py (exit 124)", "the suite: RESULT: 1/1 passed", "app/harness.py: asking /route", "app/harness.py: FAIL the rig did not finish within 10 s - its process tree was ended"]
+          and n_red["tail"] == ["RED: app/harness.py (exit 1)", "the suite: RESULT: 1/1 passed", "app/harness.py: FAIL /route reads past the instance's moment", "app/harness.py: RESULT: FAIL"], (n_capped["tail"], n_red["tail"]))
     told["harness"] = 'print("RESULT: ALL PASS")'
     told["suite"] = 'import sys; print("FAIL the suite did not finish within 1 s (0 steps logged)"); sys.exit(1)'
     gw.nightly = {"suite_secs": 2076.2}

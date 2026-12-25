@@ -4,8 +4,8 @@ exists, whatever any ask names. A research agent is to work in an instance whose
 judged on the candles after it, so a read that reaches past the instance's now is the judge's answer leaking into the work.
 
 The rig stands two real proving instances (app/proving.py env: the machine's frozen data, never live) one after
-the other: EARLY, pinned whole weeks before the world's last candle - at least four, and before the newest fact of every store beside
-the candles (moments) - at a moment no stored candle straddles (proving.stands), and END, pinned at the world's last candle end (the
+the other: EARLY, pinned at the latest of the world's own candle ends that lies at least four weeks before its last, before the newest
+fact of every store beside the candles, and where an instance stands (chosen; proving.stands), and END, pinned at the world's last candle end (the
 instance every suite stands on today). It asks EVERY route the page can ask - the routes are read from the server's own handler
 (serve.py Handler._get1), so a route added later is asked or the rig fails naming it - each with no moment, a moment before now, now, a
 moment after now and the world's last end, at two candle sizes, for a security that split after EARLY's moment and one that did not, and
@@ -31,8 +31,8 @@ same asks on the world's end unchanged).
   python app/moment_rig.py [--keep F | --against F] [--only /route,/route]      ORCHARD_LOCAL=<the live checkout>\\.local (the machine's data)
   python app/moment_rig.py --page        the page alone: one instance at EARLY, a headless page on it, its header holding no moment after
                                          EARLY and saying where it stands (the whole harness reads it too, on its EARLY)
-  python app/moment_rig.py --routes      the route table against the recipes and the stores, and the verdict's rule on hand stores
-                                         (pure, seconds): the gate's rig; the supervisor's nightly runs the whole harness beside the
+  python app/moment_rig.py --routes      the route table against the recipes and the stores, the verdict's rule on hand stores and
+                                         the choice of the harness's moments on hand ends (pure, seconds): the gate's rig; the supervisor's nightly runs the whole harness beside the
                                          suite (supervisor.GATE_NIGHTLY)
 """
 import ast
@@ -53,7 +53,7 @@ import env  # noqa: E402,F401
 import scratch  # noqa: E402
 from proving import Instance as Server  # noqa: E402  (an instance standing at a moment: one definition, app/proving.py)
 
-SIZES = ("1D", "1h")                       # two candle sizes; the moment EARLY stands at ends a candle of each
+SIZES = ("1D", "1h")                       # two candle sizes; no stored candle of either straddles the moment EARLY stands at
 ASK_S = 1200                               # one ask's cap: a tree at a moment no instance has stood at is made on the first ask
 WEEK_MS = 7 * 86_400_000
 
@@ -140,16 +140,44 @@ def routes():
 
 
 def moments(end_ms):
-    """EARLY - whole weeks before the world's last candle end, at least four, and before the newest fact each store beside the candles
-    learned by the world's end (stores_newest), so every store has something after EARLY to leak and the asks can prove its cut; refused
-    unless an instance stands there - a moment a week before it, a week after it, the world's end, and a start well before them all (ms)."""
+    """The harness's moments on the machine's world (chosen): its own candle ends, the newest fact of each store beside the candles, and
+    the one definition of where an instance stands (proving.stands) -> (the moments in ms, None), or (None, why there are none)."""
+    import dataset_query as dq
     import proving
-    newest = min(stores_newest(end_ms).values(), default=end_ms * 1_000_000)   # no store learned anything by then: nothing to stand before
-    k = 4
-    while (end_ms - k * WEEK_MS) * 1_000_000 >= newest:
-        k += 1
-    early = proving.stands(end_ms - k * WEEK_MS)
-    return {"early": early, "before": early - WEEK_MS, "after": early + WEEK_MS, "end": end_ms, "start": early - 17 * WEEK_MS}
+    ends = [int(e) // 1_000_000 for e in dq._load()["matrix"]["ends"]]
+    return chosen([e for e in ends if e <= end_ms], stores_newest(end_ms), proving.stands)
+
+
+def chosen(ends, newest, stands):
+    """THE HARNESS'S MOMENTS ARE POINTS OF THE WORLD'S OWN CANDLE ENDS (pure): EARLY is the latest of `ends` (ms, ascending) that lies at
+    least four weeks before the last, lies before the newest fact of every store in `newest` (a store -> ns; so every store has something
+    after EARLY to leak and the asks can prove its cut), and stands (`stands` answers the moment, or raises ValueError in words). A week
+    here is a distance, never a place: a count of milliseconds back from an end lands inside a candle once the clock has changed or on a
+    day with no session, so no moment is made by arithmetic. The three moments the asks name are ends too, for their days are read as
+    labels (owns): before - the last at least a week before EARLY; after - the first at least a week after it; start - the last at least
+    seventeen weeks before it. -> ({early, before, after, end, start}, None), or (None, the condition no end met, in words)."""
+    import exchange_time as XT
+    said = lambda ms: XT.wall(ms * 1_000_000)
+    far = [e for e in ends if e <= ends[-1] - 4 * WEEK_MS]
+    if not far:
+        return None, "no candle end of the world lies four weeks before its last: its ends run %s .. %s" % (said(ends[0]), said(ends[-1]))
+    known = [e for e in far if all(e * 1_000_000 < t for t in newest.values())]
+    if not known:
+        store = min(newest, key=newest.get)
+        return None, "no candle end of the world lies before the newest fact of %s, %s: its first is %s" % (store, XT.wall(newest[store]), said(ends[0]))
+    early, refused = None, None
+    for e in reversed(known):
+        try:
+            early = stands(e)
+            break
+        except ValueError as ex:
+            refused = refused or str(ex)
+    if early is None:
+        return None, "an instance stands at none of the %d candle ends that lie early enough (%s .. %s); at the latest: %s" % (len(known), said(known[0]), said(known[-1]), refused)
+    before, start = [e for e in ends if e <= early - WEEK_MS], [e for e in ends if e <= early - 17 * WEEK_MS]
+    if not start:
+        return None, "no candle end of the world lies seventeen weeks before EARLY (%s), where the asks' stretches start: its first is %s" % (said(early), said(ends[0]))
+    return {"early": early, "before": before[-1], "after": next(e for e in ends if e >= early + WEEK_MS), "end": ends[-1], "start": start[-1]}, None
 
 
 def stores_newest(end_ms):
@@ -382,7 +410,11 @@ def run(log=print, keep=None, against=None, only=None):
     import exchange_time as XT
     found, ok = table(log)
     end_ms = proving.moment()
-    mo = moments(end_ms)
+    mo, nowhere = moments(end_ms)
+    if mo is None:
+        log("FAIL EARLY stands nowhere: " + nowhere)
+        log("RESULT: FAIL")
+        return False
     moved = split_after(mo["early"], end_ms)
     spy = dq.holder_of("SPY")
     fids = filed_between(mo["early"], end_ms)
@@ -591,6 +623,56 @@ def rule_rig(log=print):
     return not fails
 
 
+def chosen_rig(log=print):
+    """THE CHOICE OF THE HARNESS'S MOMENTS ON HAND ENDS (chosen, pure): two hand worlds of forty weeks, five candles a week, the clock an hour
+    earlier before one change, no candle four weeks before the last end - in one a candle ends where the next begins, in the other sooner,
+    and sooner still in a shortened session - each with a stands of its own (a moment inside a hand candle is refused, and an end the case
+    names), the newest fact on either side of the clock's change. EARLY is the latest end that meets every condition, found here by trying
+    each; and a condition no end meets is said in its own sentence."""
+    import exchange_time as XT
+    step = WEEK_MS // 7
+    edge = lambda n: 1_798_174_800_000 - n * step - (step // 24 if n >= 54 else 0)   # the n-th edge back from the last end, the clock changed between the 53rd and the 54th
+    held = [n for n in reversed(range(40 * 7)) if n % 7 not in (4, 5) and n != 28]
+    whole = [(edge(n + 1), edge(n)) for n in held]
+    sooner = [(edge(n + 1), edge(n + 1) + step * (13 if n in (0, 27) else 16) // 24) for n in held]
+    said = lambda ms: XT.wall(ms * 1_000_000)
+    fails = []
+
+    def check(name, good, got):
+        log("%s  %s -> %s" % ("PASS" if good else "FAIL", name, got))
+        if not good:
+            fails.append(name)
+
+    def standing(cells, refused=()):
+        def stands(at):
+            if at in refused or any(a < at < b for a, b in cells):
+                raise ValueError("a hand candle holds %s" % said(at))
+            return at
+        return stands
+    for world_, cells in (("where the next begins", whole), ("before the next begins", sooner)):
+        ends = [b for _a, b in cells]
+        for when, fact in (("after the clock's change", ends[-3] + 1), ("before the clock's change", edge(156) + step // 3)):
+            newest = {"the guidance": fact * 1_000_000, "the events feed": ends[-1] * 1_000_000}
+            meets = [e for e in ends if e <= ends[-1] - 4 * WEEK_MS and e < fact]
+            for refused in ((), (meets[-1],)):
+                want = meets[-1 - len(refused)]
+                try:
+                    mo, why = chosen(ends, newest, standing(cells, refused))
+                except ValueError as ex:
+                    mo, why = None, "raised: %s" % ex
+                good = mo is not None and mo["early"] == want and set(mo.values()) <= set(ends) and mo["start"] < mo["before"] < want < mo["after"] < mo["end"] == ends[-1]
+                check("EARLY is the latest of the world's candle ends four weeks back that lies before the newest fact and stands: candles ending %s, the newest fact %s%s" % (
+                    world_, when, ", the latest such end refused" if refused else ""), good, why or "%s, wanted %s" % (said(mo["early"]), said(want)))
+    ends = [b for _a, b in whole]
+    for case, (mo, why), words in (
+            ("no end four weeks back", chosen(ends[-5:], {}, standing(whole)), "four weeks before its last"),
+            ("none before a store's newest fact", chosen(ends, {"the guidance": ends[0] * 1_000_000, "the events feed": ends[-1] * 1_000_000}, standing(whole)), "before the newest fact of the guidance"),
+            ("none that stands", chosen(ends, {}, standing(whole, ends)), "an instance stands at none of the"),
+            ("none for the asks' stretches to start at", chosen(ends[-30:], {}, standing(whole)), "seventeen weeks before EARLY")):
+        check("a condition no end meets is said in words: " + case, mo is None and words in why, why)
+    return not fails
+
+
 VOLATILE = {"v", "asks", "at", "secs", "took", "pid", "job", "after_ms", "made_in"}
 
 
@@ -696,7 +778,12 @@ if __name__ == "__main__":
     only = set(a[a.index("--only") + 1].split(",")) if "--only" in a else None
     if "--page" in a:                                                  # the page alone: one instance at EARLY, its header read
         import proving
-        at_ = moments(proving.moment())["early"]
+        mo_, nowhere_ = moments(proving.moment())
+        if mo_ is None:
+            print("FAIL EARLY stands nowhere: " + nowhere_)
+            print("RESULT: FAIL")
+            sys.exit(1)
+        at_ = mo_["early"]
         srv_ = Server(at_, log=lambda *_: None)
         try:
             ok_p = page_check(srv_, at_, print)
@@ -707,6 +794,7 @@ if __name__ == "__main__":
     if "--routes" in a:
         ok_t = table()[1]
         ok_r = rule_rig()
-        print("RESULT: " + ("ALL PASS" if ok_t and ok_r else "FAIL"))
-        sys.exit(0 if ok_t and ok_r else 1)
+        ok_c = chosen_rig()
+        print("RESULT: " + ("ALL PASS" if ok_t and ok_r and ok_c else "FAIL"))
+        sys.exit(0 if ok_t and ok_r and ok_c else 1)
     sys.exit(0 if run(keep=keep, against=against, only=only) else 1)
