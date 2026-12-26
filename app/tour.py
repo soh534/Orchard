@@ -9,19 +9,25 @@ book or watched name, no broker's file, no setting of the machine (proving.bench
 saved work, its ledgers and its broker's files stand and what it holds, and films nothing unless every one is in that folder and empty (stands_alone).
 
 A MOVING PICTURE IS A LIST OF (what the page showed, how long it stays). The tour waits for the page to finish each thing before it looks, and
-the wait is not in the picture: a frame's length is how long a reader needs it. A headless page shows no mouse pointer, so each frame has one
-drawn where the mouse stands - the one thing in a picture that the page did not draw.
+the wait is not in the picture: a frame's length is how long a reader needs it. Two things in a moving picture the page did not draw. A headless
+page shows no mouse pointer, so each frame has one drawn where the mouse stands. And a film that says what it does (Film.say) has a strip under the
+page's picture, never over it, holding one line: what is asked of the page, then in quieter words what is set to answer it.
+
+A PICTURE AND THE WORDS UNDER IT AGREE: the page's words are read with every picture (Hand.picture), and the tour stops where one of them is a
+fault's (FAULTS), or where a line names a date the page does not show in that picture (Film.look).
 
 A PICTURE IS READ AT THE WIDTH A README IS DRAWN (README): the page's size is chosen for it, and a chart is filmed only in the candles the page
 itself chose for its window, far enough apart there to be told from each other (Hand.readable). A test covers its whole history whatever window
 the chart shows. A scene whose facts the instance does not hold (Lacks) writes no picture and says which; the others go on.
 
   python app/tour.py --film            every scene
-  python app/tour.py --film <scene>    one of them: overview, map, measure, clusters, rule, universe, figures, events
+  python app/tour.py --film <scene>    one of them: overview, map, clusters, rule, universe, figures, events
 """
+import calendar
 import io
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -39,11 +45,16 @@ MEDIA = ROOT / "docs" / "media"
 README = 880                                              # the width a README is drawn at, in px: what every picture is made to be read at
 VIEW = {"width": 1200, "height": 750}                     # the page's size: its words stay readable drawn at README
 SHARP = 2                                                 # a still's pixels to one of the page's: its small words are sharp on any screen
-FILM = (VIEW["width"], VIEW["height"])                    # a moving picture's size
+FILM = (VIEW["width"], VIEW["height"])                    # the page's picture in a moving one
+STRIP = 46                                                # the height of the strip under it, in a film that says what it does
+FONT = Path(os.environ["SystemRoot"]) / "Fonts" / "segoeui.ttf"   # the strip's letters: Windows' own font; without it no film that speaks is made
 APART = 2                                                 # the least distance between two candles of a chart, in px at README: closer ones cannot be told apart (Hand.readable)
 COLOURS = 128                                             # a moving picture's palette, one for all its frames, so a part that did not change costs nothing
 WATCHED = ("AAPL", "JPM", "KO", "MSFT", "NVDA", "XOM")    # the example watchlist, put on the tour's own instance through the page: well-known companies, no one's list
 EVENTS = {"earnings": "E", "ipos": "IPO", "divs": "DIV"}  # the Events pane's sources (library/events.py SOURCES), and the mark the pane gives a row of each
+FAULTS = re.compile("NaN|(?i:undefined|error)")           # what a page writes where a value is missing or an ask failed: no picture is made of it
+MONTHS = r"\b(?:%s)\b" % "|".join(m for m in calendar.month_name if m)
+NAMED = re.compile(r"(?:\b\d{1,2} )?%s \d{4}\b" % MONTHS)   # a date as a line under a film writes it, "19 February 2020" or "February 2020": Hand.picture says the page's own the same way
 BEAT, READ, HOLD, END = 60, 250, 1500, 2200               # how long a frame stays, in ms: the pointer on its way, a change to be read, a whole new picture, the last frame
 
 
@@ -89,33 +100,70 @@ def holds_events(inst):
 
 
 class Film:
-    """A moving picture being made: the frames looked at so far, each with how long it stays (ms); a look that shows nothing new lengthens the last one."""
+    """A moving picture being made: the frames looked at so far, each with how long it stays (ms) and the line it was looked at under; a look that
+    shows nothing new lengthens the last one. A film that says a line has the strip under every one of its frames, one that says none has no strip."""
 
-    def __init__(self, page):
-        self.page, self.frames = page, []
+    def __init__(self):
+        self.frames, self.line, self.looks = [], None, 0
 
-    def look(self, ms, at, pressed=False):
+    def say(self, asked, how):
+        """The line under the picture from here on: what is asked of the page, and in quieter words what is set to answer it. A date in it is
+        written as NAMED reads one, so that every look can hold it to the page's own."""
+        if not FONT.is_file():
+            raise RuntimeError("the strip's font is not on this machine (%s): no picture is made" % FONT)
+        line = "%s  %s" % (asked, how)
+        if re.search(MONTHS + r"|\b\d{4}\b", NAMED.sub("", line)):
+            raise RuntimeError("the line %r holds a date the tour cannot read: no picture is made" % line)
+        self.line = (asked, how)
+
+    def look(self, shot, shows, ms, at, pressed=False):
+        """A picture of the page (`shot`) taken in under the line that stands. Every date the line names is one the page shows in that very picture
+        (`shows`, Hand.picture), or the tour stops: no line is ever read under another date's picture."""
         from PIL import Image, ImageChops
-        im = Image.open(io.BytesIO(self.page.screenshot())).convert("RGB")
+        for named in NAMED.findall("  ".join(self.line or ())):
+            if named not in shows:
+                raise RuntimeError("the line %r names %s and stands under a picture of %s: no picture is made" % (self.line[0], named, " / ".join(shows) or "no date"))
+        self.looks += 1
+        im = Image.open(io.BytesIO(shot)).convert("RGB")
         im = pointer(im.resize(FILM, Image.LANCZOS), at, pressed)
-        if self.frames and ImageChops.difference(im, self.frames[-1][0]).getbbox() is None:
+        if self.frames and self.frames[-1][2] == self.line and ImageChops.difference(im, self.frames[-1][0]).getbbox() is None:
             self.frames[-1][1] += ms
             return
-        self.frames.append([im, ms])
+        self.frames.append([im, ms, self.line])
 
     def write(self, name):
         from PIL import Image
-        some = [f for f, _ms in self.frames[::max(1, len(self.frames) // 12)]] + [self.frames[-1][0]]
-        sheet = Image.new("RGB", (FILM[0], FILM[1] * len(some)))
+        frames = [f for f, _ms, _line in self.frames]
+        if any(line for _f, _ms, line in self.frames):
+            frames = [captioned(f, line) for f, _ms, line in self.frames]
+        size, stays = frames[0].size, [ms for _f, ms, _line in self.frames]
+        some = frames[::max(1, len(frames) // 12)] + [frames[-1]]
+        sheet = Image.new("RGB", (size[0], size[1] * len(some)))
         for i, f in enumerate(some):
-            sheet.paste(f, (0, i * FILM[1]))
+            sheet.paste(f, (0, i * size[1]))
         few = COLOURS // 4                                 # most of the palette by how much of the picture a colour fills, a part by how far apart colours stand: a small word keeps its own
         wide, far = (sheet.quantize(n, method=m, dither=Image.Dither.NONE).getpalette()[:3 * n] for n, m in ((COLOURS - few, Image.Quantize.MEDIANCUT), (few, Image.Quantize.MAXCOVERAGE)))
         palette = Image.new("P", (1, 1))
         palette.putpalette(wide + far)
-        flat = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f, _ms in self.frames]
-        flat[0].save(MEDIA / name, save_all=True, append_images=flat[1:], duration=[ms for _f, ms in self.frames], loop=0, optimize=True, disposal=1)
-        said(name, FILM, "%d frames, %.1f s" % (len(flat), sum(ms for _f, ms in self.frames) / 1000))
+        flat = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
+        flat[0].save(MEDIA / name, save_all=True, append_images=flat[1:], duration=stays, loop=0, optimize=True, disposal=1)
+        said(name, size, "%d frames, %.1f s, %d looks, each searched for a fault's word and its line's dates" % (len(flat), sum(stays) / 1000, self.looks))
+
+
+def captioned(im, line):
+    """A picture of the page with the strip under it, and on the strip the line it was looked at under (none said yet: the strip is empty)."""
+    from PIL import Image, ImageDraw, ImageFont
+    out = Image.new("RGB", (im.width, im.height + STRIP), (22, 27, 34))
+    out.paste(im, (0, 0))
+    if line:
+        d, x, y = ImageDraw.Draw(out), 14, im.height + STRIP / 2
+        for words, size, ink in zip(line, (20, 16), ((255, 255, 255), (160, 170, 182))):
+            font = ImageFont.truetype(str(FONT), size)
+            d.text((x, y), words, font=font, fill=ink, anchor="lm")
+            x += d.textlength(words, font=font) + 22
+        if x > im.width:
+            raise RuntimeError("the line %r is %d px longer than the picture is wide: no picture is made" % (" ".join(line), x - im.width))
+    return out
 
 
 def pointer(im, at, pressed):
@@ -136,8 +184,32 @@ class Hand:
 
     def look(self, ms, pressed=False):
         if self.film:
-            self.readable()
-            self.film.look(ms, self.at, pressed)
+            self.film.look(*self.picture(), ms, self.at, pressed)
+
+    def picture(self, secs=30):
+        """What the page shows, and the dates its map shows it at, in words: the candle the shown map stands at and, while its groups are held at a
+        moment, that one. The page's words are read before the picture and after it and are the same, so they are the picture's own; a fault's
+        word among them (FAULTS) stops the tour."""
+        self.readable()
+        until, was, shot = time.time() + secs, None, None
+        while True:
+            now = self.page.evaluate("""() => { const T = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), out = [], seen = e => e.checkVisibility({ visibilityProperty: true });
+                while (T.nextNode()) { const e = T.currentNode.parentElement, menu = e.closest("select"), item = e.closest("option");
+                    if (!e.closest("script, style") && seen(menu || e) && (!menu || (item && item.selected))) { out.push(T.currentNode.data); } }
+                for (const e of document.querySelectorAll("input, textarea")) { if (seen(e)) { out.push(e.value); } }
+                const F = mapFrame.value, M = treemapModel.value, drawn = F && M && !M.wait && $("date").textContent.endsWith(paneLabel("map", F.i));   // the frame asked for is the one drawn: it waits for nothing, and the date written over the map is its own
+                const ends = drawn ? [F.i, F.mfz && F.mfz.b].filter(Boolean) : [];
+                const say = (t, how) => new Date(t - 1).toLocaleDateString("en-GB", { timeZone: "America/New_York", year: "numeric", month: "long", ...how });   // the candle that ended then, as nyDate(t - 1) names it
+                return { words: out.join("\\n"), shows: ends.flatMap(t => [say(t, { day: "numeric" }), say(t)]) }; }""")
+            if now == was:
+                break
+            if time.time() > until:
+                raise RuntimeError("the page's words did not stand still for a picture in %d s" % secs)
+            was, shot = now, self.page.screenshot()
+        fault = FAULTS.search(now["words"])
+        if fault:
+            raise RuntimeError("the page says %r: no picture is made" % now["words"][max(0, fault.start() - 60):fault.end() + 60])
+        return shot, now["shows"]
 
     def readable(self):
         """A PICTURE'S CANDLES CAN BE TOLD APART: the page chooses the candles for the window a scene asks for, and a chart whose candles stand
@@ -250,24 +322,31 @@ class Hand:
         """The date the map stands at (a measure over a window shows the window's two ends: the later one)."""
         return self.page.locator("#date").inner_text().split("\u2192")[-1].strip()[:10]
 
-    def back_to(self, date):
-        """The map's date dragged back along its slider, to the first place at or before `date`."""
+    def go(self, date):
+        """The map's date moved to `date`, earlier or later than where it stands: the slider's handle dragged there, then the step buttons for the
+        candles a pixel of the slider is too wide for. Where a candle stands on the slider is the page's own word, and so is the date arrived at.
+        No date on the way is looked at: each is a whole new picture in the file, and none is there to be read."""
         b = self.page.locator("#slider").bounding_box()
-        y, x, end = b["y"] + b["height"] / 2, b["x"] + b["width"] - 8, b["x"] + 8 + (b["width"] - 16) * 0.24
-        self.to(x, y)
+        y, x0, wide = b["y"] + b["height"] / 2, b["x"] + 8, b["width"] - 16
+        now, there, slot = self.page.evaluate("""d => { const s = $("slider"), at = k => (k - s.min) / (s.max - s.min), k = paneSlots("map").ends.findLastIndex(t => nyLabel(t).slice(0, 10) <= d);
+            return [at(+s.value), at(k), k]; }""", date)
+        self.to(x0 + wide * now, y)
         self.page.mouse.down()
-        n = 2                                              # each is a whole new picture in the file, and none is there to be read
-        for i in range(1, n + 1):
-            self.at = (x + (end - x) * i / n, y)
-            self.page.mouse.move(*self.at)
-            self.quiet()
-            self.look(BEAT * 2, pressed=True)
-        while self.date() > date:
-            self.at = (self.at[0] - 1, y)
-            self.page.mouse.move(*self.at)
-            self.quiet()
+        self.look(BEAT * 2, pressed=True)
+        self.at = (x0 + wide * there, y)
+        self.page.mouse.move(*self.at)
         self.page.mouse.up()
         self.quiet()
+        off = slot - self.page.evaluate("() => paneCur('map')")
+        for _ in range(abs(off)):
+            self.page.locator("#fwd" if off > 0 else "#back").click()
+        self.quiet()
+        self.stands(date)
+
+    def stands(self, date):
+        """The map stands at `date` by the page's own word, or the scene is not made."""
+        if self.date() != date:
+            raise Lacks("the map was asked to stand at %s and stands at %s" % (date, self.date()))
 
     def forward(self, candles=1):
         """The map's date stepped forward by its button, each step waited for."""
@@ -275,13 +354,21 @@ class Hand:
             self.page.locator("#fwd").click()
             self.quiet()
 
+    def walk(self, date, candles, ms):
+        """The map's date stepped forward to `date`, a look after every so many candles."""
+        self.over("#fwd")
+        while self.date() < date:
+            self.forward(candles)
+            self.look(ms)
+        self.stands(date)
+
     def pane(self, name, onto, x, y):
         """A pane moved by its tab: dropped at a place of another (`onto`), x and y across and down it from 0 to 1 - an edge puts it beside."""
         tab, b = self.page.locator('.dtab:has-text("%s")' % name).bounding_box(), self.page.locator(onto).bounding_box()
         self.drag(tab["x"] + 20, tab["y"] + 8, b["x"] + b["width"] * x, b["y"] + b["height"] * y)
 
     def fold(self):
-        """Each open pane's controls folded to their first row: the pictures get the room."""
+        """Each open pane's controls folded to their first row, the pictures get the room - or, folded, opened again: the page's one press for both."""
         for f in self.page.locator(".dfold").all():
             b = f.bounding_box()
             self.to(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
@@ -309,8 +396,7 @@ class Hand:
         from PIL import Image
         self.page.mouse.move(VIEW["width"] - 2, 2)
         self.quiet()
-        self.readable()
-        im = Image.open(io.BytesIO(self.quiet())).convert("RGB")
+        im = Image.open(io.BytesIO(self.picture()[0])).convert("RGB")
         im.save(MEDIA / name, optimize=True)
         said(name, im.size)
 
@@ -334,39 +420,48 @@ def overview(h):
 
 
 def market(h):
-    """The S&P 500 as a map: the ways it can be grouped, one after another, then the spring of 2020 by which stocks had moved together until each date."""
-    h.film = Film(h.page)
+    """The S&P 500 as a map, asked four questions of a market, two simple and two that use the groups the stocks' own movement forms. In the last two
+    every stock has the same room: the measure sets no box's size."""
+    h.choose("#colorOffset", "\u22121 candles")
+    h.go("2025-04-03")                                     # a candle's date here is the moment it ended: the candle of 2 April
+    h.film = Film()                                        # it opens on the date its first line names
+    h.film.say("What did the market do, candle by candle?", "April 2025  \u00b7  grouped by sector  \u00b7  size: market value  \u00b7  colour: return over 1 candle")
     h.look(HOLD)
-    for way in ("none", "ranked baskets", "cluster tree", "all clusters"):
-        h.choose("#mapGroup", way, HOLD)
-    h.choose("#cmWindow", "all history", HOLD)
-    h.fold()                                               # the boxes get the room: their names are read while the date moves
-    h.look(READ)
-    h.back_to("2020-02-21")
-    h.look(HOLD)
-    h.over("#fwd")
-    while h.date() < "2020-04-24":                         # a frame every fourth candle: the eye follows the colours, the file stays small
-        h.forward(4)
-        h.look(450)
+    h.walk("2025-04-10", 1, 750)
+    h.look(500)
+    h.film.say("And over a longer stretch?", "the same date  \u00b7  colour: return over 5 candles, then 21, then 252")
+    for n in (5, 21, 252):
+        h.choose("#colorOffset", "\u2212%d candles" % n, 1000)
+    h.film.say("Which groups moved, and was it the risky ones?", "groups: stocks that moved together  \u00b7  highest beta at the left  \u00b7  colour: return over 5 candles, then 1")
+    h.choose("#mapGroup", "all clusters", 500)
+    h.choose("#cmWindow", "all history")
+    h.choose("#measureAs", "equal", 500)
+    h.choose("#sizeMetric", "Beta vs SPY")
+    h.choose("#tileWindow", "\u2212252 candles")           # beta over many candles: the last one hardly changes it, so the order is not made by what the colour shows
+    h.choose("#cluOrder", "measure", 500)
+    h.choose("#colorOffset", "\u22125 candles", 1100)
+    h.choose("#colorOffset", "\u22121 candles")
+    h.fold()
+    h.go("2025-04-04")
+    h.look(1100)
+    h.walk("2025-04-05", 1, 900)
+    h.walk("2025-04-10", 3, 1300)                         # to the rebound: the two candles between are in the first part
+    h.go("2025-01-28")                                     # the candle of 27 January: one corner of the map falls, most of the rest rises
+    h.look(1600)
+    h.fold()
+    h.go("2020-02-20")
+    h.film.say("Groups fixed at one date: how did each fare after it?", "groups as of 19 February 2020  \u00b7  colour: each group's return since then")
+    h.look(500)
+    h.choose("#clusterTile", "tile only, solid colour", 500)
+    h.choose("#cluOrder", "clustering order")              # a group keeps its place while the date moves; by the measure it would move with its beta
+    h.choose("#sizeMetric", "Market cap", 400)             # nothing here reads the measure: one without a window, so the map's date is one date
+    h.press("label:has(#mapFreeze)", 500)
+    h.choose("#colorOffset", "since", 700)
+    h.fold()
+    h.look(400)
+    h.walk("2020-08-29", 7, 260)
     h.look(END)
     h.film.write("map.gif")
-
-
-def measure(h):
-    """The map as a way to read the market: near the low of March 2020, the names ordered by how much each had moved with the market, coloured by what each had lost."""
-    h.back_to("2020-02-21")
-    while h.date() < "2020-03-24":                         # the moment the candle of 23 March ends
-        h.forward()
-    h.film = Film(h.page)
-    h.look(HOLD)
-    h.choose("#sizeMetric", "Beta vs SPY", BEAT * 2)
-    h.choose("#tileWindow", "\u2212126 candles", HOLD)
-    h.choose("#mapGroup", "none", END)
-    h.choose("#mapGroup", "ranked baskets", READ)
-    h.write("#rankN", "100", READ)
-    h.fold()
-    h.look(END * 2)
-    h.film.write("measure.gif")
 
 
 def rule(h):
@@ -376,7 +471,7 @@ def rule(h):
     for what, n in (("SMA", 20), ("SMA", 50), ("SMA", 200), ("RSI", 14), ("ATR", 14)):
         h.add(what, n)
     h.choose("#indType", "buy / sell rules")
-    h.film = Film(pg)
+    h.film = Film()
     h.look(600)
     h.press("#indAdd")
     h.button("addl", "buy")
@@ -460,7 +555,7 @@ def clusters(h):
     h.find("SPY")
     h.period("3M")
     h.fold()
-    h.film = Film(pg)
+    h.film = Film()
     h.look(1200)
     c = circle("AMD")
     grown = c["room"] * 0.8
@@ -559,7 +654,7 @@ def events(h):
     h.still("events.png")
 
 
-SCENES = {"overview": overview, "map": market, "measure": measure, "clusters": clusters, "rule": rule, "universe": universe, "figures": figures, "events": events}
+SCENES = {"overview": overview, "map": market, "clusters": clusters, "rule": rule, "universe": universe, "figures": figures, "events": events}
 
 
 def scene(browser, inst, name):

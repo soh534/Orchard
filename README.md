@@ -10,7 +10,7 @@ trade with pretend money. It runs on one Windows computer, as a Python server an
 coloured by return over 21 trading days - beside one stock's chart with two moving averages, its volume and its RSI.*
 
 The pictures on this page are made by [`app/tour.py`](app/tour.py), which works the app's own page on a frozen copy of the data; in the
-moving ones the waits are cut and the mouse pointer is drawn in.
+moving ones the waits are cut and the mouse pointer is drawn in, and a line under the map's film says what is asked and what is set.
 
 ## What you can do with it
 
@@ -19,18 +19,15 @@ moving ones the waits are cut and the mouse pointer is drawn in.
   choose over a stretch of time you choose, grouped by sector, by rank or by which stocks tend to move together. The index's
   members are the ones it had on the date you look at, not today's.
 
-  ![The S&P 500's boxes grouped five ways in turn, then turning red and then green as the date moves through the spring of 2020](docs/media/map.gif)
+  ![A film of the S&P 500's boxes in four parts: by sector, red and then green, one candle at a time; the same boxes over longer stretches; then in groups that moved together, those with the highest beta on the left; then one box a group, from February to August 2020](docs/media/map.gif)
 
-  *Five ways to group the same stocks: by sector, not at all, in baskets of 20 by size, and by which stocks moved together, as a tree
-  and as separate clusters. Then the date moved from February to April 2020, the clusters worked out again at each date from all the
-  history up to it.*
+  *Four questions, each asked with the page's own controls. What did the market do, one candle at a time, in April 2025? And over 5, 21
+  and 252 candles? Which groups of stocks moved, and was it the risky ones? Here the groups are the stocks that moved together, and beta
+  says how strongly a stock moves with the market (the fund SPY). Last: with the groups fixed on 19 February 2020, how did each fare
+  until the end of August? There each box is a whole group, named by one of its stocks.*
 
-  The measure also puts the boxes in order, largest first from the left, so the map can show what a rise or a fall had in common.
-
-  ![The S&P 500's boxes near the low of March 2020, put in order of beta: the brightest red on the left, darker to the right](docs/media/measure.gif)
-
-  *Near the low of March 2020, the stocks put in order of beta, which is how strongly a stock moves with the market (here the fund
-  SPY), then cut into baskets of 100. The colour is the return over 21 trading days: the baskets with the higher beta fell more.*
+  The measure need not set a box's size. It can also only put the boxes in order, all the same size, largest value first from the left,
+  as in the film's third part.
 
 - **See which stocks move together.** The market is drawn as circles inside circles: the closer two stocks' returns have followed
   each other, the further in the circle that holds them both. Turn the wheel to go in; click a circle to chart it as a group, or a name
