@@ -17,7 +17,7 @@ itself chose for its window, far enough apart there to be told from each other (
 the chart shows. A scene whose facts the instance does not hold (Lacks) writes no picture and says which; the others go on.
 
   python app/tour.py --film            every scene
-  python app/tour.py --film <scene>    one of them: overview, map, clusters, rule, universe, figures, events
+  python app/tour.py --film <scene>    one of them: overview, map, measure, clusters, rule, universe, figures, events
 """
 import io
 import json
@@ -44,7 +44,7 @@ APART = 2                                                 # the least distance b
 COLOURS = 128                                             # a moving picture's palette, one for all its frames, so a part that did not change costs nothing
 WATCHED = ("AAPL", "JPM", "KO", "MSFT", "NVDA", "XOM")    # the example watchlist, put on the tour's own instance through the page: well-known companies, no one's list
 EVENTS = {"earnings": "E", "ipos": "IPO", "divs": "DIV"}  # the Events pane's sources (library/events.py SOURCES), and the mark the pane gives a row of each
-BEAT, READ, END = 60, 250, 2200                           # how long a frame stays, in ms: the pointer on its way, a change to be read, the last frame
+BEAT, READ, HOLD, END = 60, 250, 1500, 2200               # how long a frame stays, in ms: the pointer on its way, a change to be read, a whole new picture, the last frame
 
 
 def alone(state, at):
@@ -246,6 +246,35 @@ class Hand:
         self.find(ticker)
         self.period(back)
 
+    def date(self):
+        """The date the map stands at (a measure over a window shows the window's two ends: the later one)."""
+        return self.page.locator("#date").inner_text().split("\u2192")[-1].strip()[:10]
+
+    def back_to(self, date):
+        """The map's date dragged back along its slider, to the first place at or before `date`."""
+        b = self.page.locator("#slider").bounding_box()
+        y, x, end = b["y"] + b["height"] / 2, b["x"] + b["width"] - 8, b["x"] + 8 + (b["width"] - 16) * 0.24
+        self.to(x, y)
+        self.page.mouse.down()
+        n = 2                                              # each is a whole new picture in the file, and none is there to be read
+        for i in range(1, n + 1):
+            self.at = (x + (end - x) * i / n, y)
+            self.page.mouse.move(*self.at)
+            self.quiet()
+            self.look(BEAT * 2, pressed=True)
+        while self.date() > date:
+            self.at = (self.at[0] - 1, y)
+            self.page.mouse.move(*self.at)
+            self.quiet()
+        self.page.mouse.up()
+        self.quiet()
+
+    def forward(self, candles=1):
+        """The map's date stepped forward by its button, each step waited for."""
+        for _ in range(candles):
+            self.page.locator("#fwd").click()
+            self.quiet()
+
     def pane(self, name, onto, x, y):
         """A pane moved by its tab: dropped at a place of another (`onto`), x and y across and down it from 0 to 1 - an edge puts it beside."""
         tab, b = self.page.locator('.dtab:has-text("%s")' % name).bounding_box(), self.page.locator(onto).bounding_box()
@@ -305,39 +334,39 @@ def overview(h):
 
 
 def market(h):
-    """The S&P 500 as a map through the spring of 2020, then by which stocks moved together."""
-    pg = h.page
-
-    def date():
-        return pg.locator("#date").inner_text()[:10]
-    h.film = Film(pg)
-    h.look(900)
-    b = pg.locator("#slider").bounding_box()
-    y, x, end = b["y"] + b["height"] / 2, b["x"] + b["width"] - 8, b["x"] + 8 + (b["width"] - 16) * 0.24
-    h.to(x, y)
-    pg.mouse.down()
-    n = 5
-    for i in range(1, n + 1):
-        h.at = (x + (end - x) * i / n, y)
-        pg.mouse.move(*h.at)
-        h.quiet()
-        h.look(BEAT * 2, pressed=True)
-    while date() > "2020-02-21":
-        h.at = (h.at[0] - 1, y)
-        pg.mouse.move(*h.at)
-        h.quiet()
-    pg.mouse.up()
+    """The S&P 500 as a map: the ways it can be grouped, one after another, then the spring of 2020 by which stocks had moved together until each date."""
+    h.film = Film(h.page)
+    h.look(HOLD)
+    for way in ("none", "ranked baskets", "cluster tree", "all clusters"):
+        h.choose("#mapGroup", way, HOLD)
+    h.choose("#cmWindow", "all history", HOLD)
+    h.fold()                                               # the boxes get the room: their names are read while the date moves
     h.look(READ)
+    h.back_to("2020-02-21")
+    h.look(HOLD)
     h.over("#fwd")
-    while date() < "2020-04-24":                           # a frame every third candle: the eye follows the colours, the file stays small
-        for _ in range(3):
-            pg.mouse.down()
-            pg.mouse.up()
-            h.quiet()
-        h.look(300)
-    h.look(700)
-    h.choose("#mapGroup", "all clusters", END)
+    while h.date() < "2020-04-24":                         # a frame every fourth candle: the eye follows the colours, the file stays small
+        h.forward(4)
+        h.look(450)
+    h.look(END)
     h.film.write("map.gif")
+
+
+def measure(h):
+    """The map as a way to read the market: near the low of March 2020, the names ordered by how much each had moved with the market, coloured by what each had lost."""
+    h.back_to("2020-02-21")
+    while h.date() < "2020-03-24":                         # the moment the candle of 23 March ends
+        h.forward()
+    h.film = Film(h.page)
+    h.look(HOLD)
+    h.choose("#sizeMetric", "Beta vs SPY", BEAT * 2)
+    h.choose("#tileWindow", "\u2212126 candles", HOLD)
+    h.choose("#mapGroup", "none", END)
+    h.choose("#mapGroup", "ranked baskets", READ)
+    h.write("#rankN", "100", READ)
+    h.fold()
+    h.look(END * 2)
+    h.film.write("measure.gif")
 
 
 def rule(h):
@@ -530,7 +559,7 @@ def events(h):
     h.still("events.png")
 
 
-SCENES = {"overview": overview, "map": market, "clusters": clusters, "rule": rule, "universe": universe, "figures": figures, "events": events}
+SCENES = {"overview": overview, "map": market, "measure": measure, "clusters": clusters, "rule": rule, "universe": universe, "figures": figures, "events": events}
 
 
 def scene(browser, inst, name):

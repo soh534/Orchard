@@ -16,12 +16,21 @@ moving ones the waits are cut and the mouse pointer is drawn in.
 
 - **Look at any US-listed stock's chart**, with indicators drawn over its prices.
 - **See the whole market as a map**: the S&P 500, or the funds that follow its sectors, as boxes sized and coloured by a measure you
-  choose over a stretch of time you choose, grouped by sector or by which stocks tend to move together. The index's members are the
-  ones it had on the date you look at, not today's.
+  choose over a stretch of time you choose, grouped by sector, by rank or by which stocks tend to move together. The index's
+  members are the ones it had on the date you look at, not today's.
 
-  ![The S&P 500's boxes turning red and then green as the date moves through the spring of 2020, then regrouped](docs/media/map.gif)
+  ![The S&P 500's boxes grouped five ways in turn, then turning red and then green as the date moves through the spring of 2020](docs/media/map.gif)
 
-  *The date moved from February to April 2020, and then the boxes grouped by which stocks moved together instead of by sector.*
+  *Five ways to group the same stocks: by sector, not at all, in baskets of 20 by size, and by which stocks moved together, as a tree
+  and as separate clusters. Then the date moved from February to April 2020, the clusters worked out again at each date from all the
+  history up to it.*
+
+  The measure also puts the boxes in order, largest first from the left, so the map can show what a rise or a fall had in common.
+
+  ![The S&P 500's boxes near the low of March 2020, put in order of beta: the brightest red on the left, darker to the right](docs/media/measure.gif)
+
+  *Near the low of March 2020, the stocks put in order of beta, which is how strongly a stock moves with the market (here the fund
+  SPY), then cut into baskets of 100. The colour is the return over 21 trading days: the baskets with the higher beta fell more.*
 
 - **See which stocks move together.** The market is drawn as circles inside circles: the closer two stocks' returns have followed
   each other, the further in the circle that holds them both. Turn the wheel to go in; click a circle to chart it as a group, or a name
