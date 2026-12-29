@@ -643,34 +643,46 @@ def candle_work(size, stretches, arch=None, now_t=None, cal=None, now_s=None, ki
     now_t = XT.inst(XT.now()) if now_t is None else now_t
     now_s = time.time() if now_s is None else now_s
     arch = Path(arch) if arch is not None else ARCHIVE
-    k_last = bisect.bisect_right([arc.settled_at(d, cal) for d in cal.dates[-400:]], now_t) - 1 + len(cal.dates) - 400
-    recent_from = cal.dates[max(0, k_last - RECHECK_RECENT + 1)] if k_last >= 0 else None
+    ready = arc.settled_by(now_t, cal)                              # the sessions whose data has ended are the calendar's first `ready`; below, a session is its place there, named as an ask is handed out
+    recent_from = ready - RECHECK_RECENT
+    months = np.unique([d[:7] for d in cal.dates], return_inverse=True)[1]
     missing, recent, old = [], [], []
     for scope, a, b in stretches:                                   # b None: an open stretch, through the newest session whose data has ended
-        days = [d for d in cal.dates[bisect.bisect_left(cal.dates, max(a, START)):(None if b is None else bisect.bisect_right(cal.dates, b))] if arc.settled_at(d, cal) <= now_t]
-        if not days:
+        lo = bisect.bisect_left(cal.dates, max(a, START))
+        hi = ready if b is None else min(ready, bisect.bisect_right(cal.dates, b))
+        if hi <= lo:
             continue
-        held = arc.held(size, scope, arch, cal)
-        last = arc.asked(size, scope, arch, cal)
-        unit = (lambda d: d) if scope == pf.MARKET else (lambda d: d[:7])
-        miss, rec, by = {}, [], {}
-        for d in days:
-            if d not in held:
-                miss.setdefault(unit(d), []).append(d)
-            elif recent_from is not None and d >= recent_from and now_s - last.get(d, 0) > RECHECK_RECENT_S:
-                rec.append(d)
-            else:
-                by.setdefault(unit(d), []).append(d)
-        missing += [(scope, v[0], v[-1]) for v in miss.values()]
-        if rec:
-            recent += [(scope, d, d) for d in rec] if scope == pf.MARKET else [(scope, rec[0], rec[-1])]
-        for u, v in by.items():
-            seen = min(last.get(d, 0) for d in v)
-            if u not in miss and now_s - seen > RECHECK_DAYS * 86400:
-                old.append((seen, (scope, v[0], v[-1])))
-    missing.sort(key=lambda w: (w[1][:7], w[0]), reverse=True)
+        k0, held, asked = arc.by_session(size, scope, arch, cal)    # the pack's own arrays, read as they are: a name with nothing to ask costs a few comparisons
+        lacks, last = np.ones(hi - lo, dtype=bool), np.zeros(hi - lo)
+        i, j = max(lo, k0), min(hi, k0 + len(held))
+        if i < j:
+            lacks[i - lo:j - lo], last[i - lo:j - lo] = held[i - k0:j - k0] < 0, asked[i - k0:j - k0]
+        since = now_s - last
+        rec = ~lacks & (np.arange(lo, hi) >= recent_from) & (since > RECHECK_RECENT_S)
+        rest = ~lacks & ~rec
+        if not (lacks.any() or rec.any() or (rest & (since > RECHECK_DAYS * 86400)).any()):
+            continue
+        unit = np.arange(lo, hi) if scope == pf.MARKET else months[lo:hi]
+
+        def spans(of):
+            """Each unit's sessions among `of`, in time order: (the unit, its first session's place, its last's)."""
+            at = np.flatnonzero(of)
+            cuts = np.flatnonzero(np.diff(unit[at], prepend=-1))
+            return [(int(unit[at[x]]), lo + int(at[x]), lo + int(at[y - 1])) for x, y in zip(cuts, [*cuts[1:], len(at)])]
+        gone = spans(lacks)
+        missing += [(scope, x, y) for _u, x, y in gone]
+        again = (lo + np.flatnonzero(rec)).tolist()
+        if again:
+            recent += [(scope, x, x) for x in again] if scope == pf.MARKET else [(scope, again[0], again[-1])]
+        filled = {u for u, _x, _y in gone}                          # a month with a session missing is asked for that first
+        for u, x, y in spans(rest):
+            seen = float(last[x - lo:y + 1 - lo][rest[x - lo:y + 1 - lo]].min())
+            if u not in filled and now_s - seen > RECHECK_DAYS * 86400:
+                old.append((seen, (scope, x, y)))
+    missing.sort(key=lambda w: (months[w[1]], w[0]), reverse=True)
     old.sort(key=lambda x: x[0])
-    return (missing if "missing" in kinds else []) + (recent if "recent" in kinds else []) + ([w for _seen, w in old] if "old" in kinds else [])
+    work = (missing if "missing" in kinds else []) + (recent if "recent" in kinds else []) + ([w for _seen, w in old] if "old" in kinds else [])
+    return [(scope, cal.dates[x], cal.dates[y]) for scope, x, y in work]
 
 
 def _unasked(work):
@@ -993,9 +1005,9 @@ def _selftest():
         if exp_at != dt.date(2020, 1, 14) or st_at["through"] != "2020-01-14" or st_at["present"] != 9 or st_at["target"] != "2020-01-14" or st_at["missing"]:
             fails.append(f"THE INSTANCE'S MOMENT BOUNDS WHAT THE STORE HOLDS: pinned at 2020-01-14 18:00 it expects {exp_at} (not 2020-01-14), holds through {st_at['through']} ({st_at['present']} sessions, not 9), target {st_at['target']}, missing {st_at['missing']}")
         held_a = arc.held("1day", pf.MARKET, arch)
-        fr_a = arc.frames("1day", pf.MARKET, arch)
-        if sorted(held_a) != S or len(fr_a) != 12 or any(arc.read("1day", pf.MARKET, d, d, arch) != [fk.bar(t, d) for t in fk.tickers] for d in S):
-            fails.append(f"the cold sync did not keep every session's reply as sent: held {sorted(held_a)}, {len(fr_a)} frames")
+        n_a = arc.count("1day", pf.MARKET, arch)
+        if sorted(held_a) != S or n_a != 12 or any(arc.read("1day", pf.MARKET, d, d, arch) != [fk.bar(t, d) for t in fk.tickers] for d in S):
+            fails.append(f"the cold sync did not keep every session's reply as sent: held {sorted(held_a)}, {n_a} frames")
         bad_days = [t for t in fk.tickers if days_of(t, root) != [fk.bar(t, d)["c"] for d in S]]
         cc_vw = days_of("CCC", root, "vw")
         if bad_days or not all(x != x for x in cc_vw) or _tickers_index(root) != sorted(t.replace(".", "-") for t in fk.tickers):
@@ -1012,8 +1024,8 @@ def _selftest():
         v = days_of("AAA", root, "v")[S.index(S[-3])]
         if rep["resettled"] != 1 or v != 1000 * 1 * (S.index(S[-3]) + 1) + 5000 or not rep["changed"]:
             fails.append(f"settle: resettled={rep['resettled']} AAA volume={v}")
-        fr_e = [f for f in arc.frames("1day", pf.MARKET, arch) if not f[0].get("same")]          # the frames with candles (re-asks that said the same are confirmations)
-        if len(fr_e) != 13 or fr_e[-1][0]["asked"] != {"from": S[-3], "to": S[-3]} or arc.read("1day", pf.MARKET, S[-3], S[-3], arch)[0]["v"] != fk.bar("AAA", S[-3])["v"]:
+        fr_e = list(arc.bodies("1day", pf.MARKET, arch).values())          # the frames with candles (re-asks that said the same are confirmations)
+        if len(fr_e) != 13 or fr_e[-1]["asked"] != {"from": S[-3], "to": S[-3]} or arc.read("1day", pf.MARKET, S[-3], S[-3], arch)[0]["v"] != fk.bar("AAA", S[-3])["v"]:
             fails.append(f"a revised session is one newer frame in the archive, read in place of the old: {len(fr_e)} frames")
         # (g) THE SPLIT FEED IS A FACT, THE STORE STAYS RAW (2026-09-22): a 2-for-1 on BBB executed on S[10] - the feed records it, no stored
         #     candle is touched, a second pass inside the cooldown does not re-read the feed, one after it reads only from the cursor
@@ -1196,7 +1208,7 @@ def _selftest():
         fk.asked_at = t_now + 31 * 86400
         rep = sync_candles("1minute", stretches, arch=arch2, fetch=fk, now_s=t_now + 31 * 86400)
         asked_m = sorted(c[2:] for c in fk.calls if c[0] == "candles")
-        nbody = len([f for f in arc.frames("1minute", "AAA", arch2) if not f[0].get("same")])
+        nbody = len(arc.bodies("1minute", "AAA", arch2))
         fk.calls.clear()
         rep2 = sync_candles("1minute", stretches, arch=arch2, fetch=fk, now_s=t_now + 31 * 86400 + 60)
         if asked_m != [("AAA", jan[0], jan[-1]), ("AAA", S2[0], S2[-1]), ("BBB.C", S[3], S[5])] or rep["kept"] != 0 or nbody != 2 or [c for c in fk.calls if c[0] == "candles"]:
@@ -1225,6 +1237,53 @@ def _selftest():
         mk_old = candle_work("1day", [(pf.MARKET, S[0], S[-1])], arch, now_s=t_now + 31 * 86400, kinds=("old",))
         if mk_old != [(pf.MARKET, d, d) for d in S] or candle_work("1day", [(pf.MARKET, S[0], S[-1])], arch, kinds=("old",)):
             fails.append(f"the whole market's older sessions 31 days on: {mk_old[:3]}")
+        # THE LIST READ FROM THE PACKS' ARRAYS IS THE LIST A WALK DAY BY DAY GIVES: every kind, months half held, a day inside a month never asked, the market by its session
+        def walked(size_, stretches_, arch_, now_t_, now_s_, cal_):
+            newest = [d for d in cal_.dates if arc.settled_at(d, cal_) <= now_t_][-RECHECK_RECENT:]
+            miss_, rec_, old_ = [], [], []
+            for sc, a, b in stretches_:
+                held_, last_ = arc.held(size_, sc, arch_, cal_), arc.asked(size_, sc, arch_, cal_)
+                m_, r_, by_ = {}, [], {}
+                for d in [d for d in cal_.dates if max(a, START) <= d and (b is None or d <= b) and arc.settled_at(d, cal_) <= now_t_]:
+                    u = d if sc == pf.MARKET else d[:7]
+                    if d not in held_:
+                        m_.setdefault(u, []).append(d)
+                    elif d in newest and now_s_ - last_.get(d, 0) > RECHECK_RECENT_S:
+                        r_.append(d)
+                    else:
+                        by_.setdefault(u, []).append(d)
+                miss_ += [(sc, v[0], v[-1]) for v in m_.values()]
+                if r_:
+                    rec_ += [(sc, d, d) for d in r_] if sc == pf.MARKET else [(sc, r_[0], r_[-1])]
+                old_ += [(min(last_.get(d, 0) for d in v), (sc, v[0], v[-1])) for u, v in by_.items() if u not in m_ and now_s_ - min(last_.get(d, 0) for d in v) > RECHECK_DAYS * 86400]
+            return {"missing": sorted(miss_, key=lambda w: (w[1][:7], w[0]), reverse=True), "recent": rec_, "old": [w for _s, w in sorted(old_, key=lambda x: x[0])]}
+        calw, arch4 = XT.Calendar.xnys(), root / "walked"
+        kw = calw.index("2025-06-20")
+        W = calw.dates[kw - 70:kw + 1]
+        nw_t = arc.settled_at(W[-1], calw) + 3 * 3600 * XT.NS
+        nw_s = nw_t // XT.NS
+        z_name, z_market = "1minute", "1day"
+
+        def kept_w(sc, x, y, ago, size_=None):
+            arc.add({"size": size_ or z_name, "scope": sc, "url": "u", "asked": {"from": W[x], "to": W[y]}, "asked_at": nw_s - ago, "got_at": nw_s - ago, "pages": [b'{"results": []}']}, arch4, calw)
+        kept_w("FRESH", 0, 70, 60)                                     # nothing to ask
+        kept_w("DUE", 0, 70, 2 * 3600)                                 # the newest sessions alone
+        kept_w("HALF", 0, 30, 5 * 86400)                               # a month half held, the later ones missing
+        kept_w("AGED", 0, 24, 45 * 86400)                              # months last asked long ago, one of their days again since
+        kept_w("AGED", 10, 12, 60)
+        kept_w("AGED", 25, 70, 60)
+        kept_w("GAP", 0, 20, 45 * 86400)                               # days inside a stretch never asked
+        kept_w("GAP", 23, 70, 2 * 3600)
+        kept_w("OLDER", 0, 24, 50 * 86400)
+        for x in range(71):
+            if x != 66:
+                kept_w(pf.MARKET, x, x, 45 * 86400 if x < 25 else 2 * 3600, z_market)
+        some_w = [("FRESH", W[0], None), ("DUE", W[3], None), ("HALF", W[0], W[60]), ("AGED", W[0], None), ("AGED", W[2], W[8]), ("GAP", W[0], None), ("OLDER", "2017-01-03", W[24]), ("NONE", W[40], None), ("LATER", calw.dates[kw + 3], None)]
+        for size_, st_w in ((z_name, some_w), (z_market, [(pf.MARKET, W[0], None)])):
+            want_w = walked(size_, st_w, arch4, nw_t, nw_s, calw)
+            got_w = {k: candle_work(size_, st_w, arch4, nw_t, calw, nw_s, kinds=(k,)) for k in want_w}
+            if got_w != want_w or not all(want_w.values()) or candle_work(z_name, some_w[:1], arch4, nw_t, calw, nw_s):
+                fails.append(f"the list read from the arrays is not the walk's at {size_}: {[(k, got_w[k][:4], want_w[k][:4]) for k in want_w if got_w[k] != want_w[k] or not want_w[k]]}")
         many = [("M%02d" % k, S[0], S[-1]) for k in range(40)]
         rep = sync_candles("1minute", many, arch=arch2, fetch=fk, budget=0)
         if rep["asked"] != CANDLE_PARALLEL or rep["left"] != 40 - CANDLE_PARALLEL or not rep["budget_spent"] or len(candle_work("1minute", many, arch2)) != 40 - CANDLE_PARALLEL:

@@ -84,9 +84,9 @@ library/indicators.py                    day-api            1
 library/indicators.py                    day-key            3
 library/indicators.py                    day-word           2
 library/indicators.py                    size-arg           3
-library/ingest.py                        day-api           16
+library/ingest.py                        day-api           15
 library/ingest.py                        day-list           2
-library/ingest.py                        day-word           8
+library/ingest.py                        day-word           5
 library/ingest.py                        size-arg          46
 library/kept.py                          day-api            1
 library/kept.py                          size-arg           1

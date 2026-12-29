@@ -118,6 +118,11 @@ GRANT_WORDS = (WORLD_SAID, SAVED_WORK, BOOKS_KIND, KEPT_WORD, NEW)   # WHAT A DU
 SAID, LAID = "said", "laid"   # THE TWO KINDS OF THE WORLD'S LOCATIONS: what an outside source said, kept as sent; what is laid from it by this code
 
 
+def archive_index():
+    """WHERE THE INDEXES OF THE CANDLE ARCHIVE'S PACKS ARE KEPT (candles_archive), one format in one folder: a new format is a new name here."""
+    return DERIVED / "archive_index"
+
+
 def locations(state=None):
     """EVERY LOCATION A GRANT NAMES, ONE DEFINITION -> {name: (folder, the grant word that writes it, its kind)}. The world's (word "world"): what
     the outside sources said, kept as sent - the candle archive, the ingest's records, the cache's statements (reference, filings, the index's
@@ -128,7 +133,7 @@ def locations(state=None):
     import world                                                        # the owner of the world's location, asked at the call: it stands above this layer, so it is never imported at this one's load
     st = Path(state or STATE)
     return {"archive": (ARCHIVE, WORLD_SAID, SAID), "ingest": (INGEST, WORLD_SAID, SAID), "cache": (CACHE_ROOT, WORLD_SAID, SAID),
-            "store": (DERIVED / "store", WORLD_SAID, LAID), "archive index": (DERIVED / "archive", WORLD_SAID, LAID), "world": (world.location(), WORLD_SAID, LAID),
+            "store": (DERIVED / "store", WORLD_SAID, LAID), "archive index": (archive_index(), WORLD_SAID, LAID),"world": (world.location(), WORLD_SAID, LAID),
             "saved work": (DATA_HOME, SAVED_WORK, SAVED_WORK), "ledgers": (books_dir(state), BOOKS_KIND, BOOKS_KIND), "broker": (st / "ibkr", BOOKS_KIND, BOOKS_KIND),
             "kept root": (MACHINE_KEPT, KEPT_WORD, KEPT_WORD)}
 

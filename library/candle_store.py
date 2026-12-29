@@ -11,7 +11,8 @@ missing value is NULL (the cell's minimum); a candle stamped outside every tradi
 session's rows come from the archive frame that holds it newest and settled (candles_archive.held). THIS IS THE ONE PLACE THAT KNOWS
 POLYGON'S REPLIES: its size names, its stamps, its whole-market replies.
 
-KEPT CURRENT FROM THE ARCHIVE (refresh, under the file's lock): nothing new in the pack - nothing to do; new frames holding only sessions
+KEPT CURRENT FROM THE ARCHIVE (refresh, under the file's lock): no frame in the pack that brings a session anything new - nothing to do, however
+often the vendor was asked again and answered the same (_behind_pack); new frames holding only sessions
 after the file's last - their rows appended; a frame holding an earlier session (Polygon corrected it) - its rows put in place; which
 sessions moved is asked of the file's table.
 
@@ -45,8 +46,8 @@ used. A built file is current exactly when its src_id is its source's id: two he
 
 File:   b"OCS2" | uint32 header_len | header JSON padded to HEADER - 16 bytes | int64 generation | float64 its write's start |
         int64 rows [n, 9] | int64 table [k, 4] | int64 trailer [3]: the table's mark, the generation that made it, k
-Header: {"size", "scope", "fields", "scales", "null", "rows", "first", "last", "sessions", "id"} and a published file's "pack_bytes",
-        "frames" (the pack it was brought up to), a whole-market file's "source", a built file's "src", "src_id"   rows = the rows a reader trusts
+Header: {"size", "scope", "fields", "scales", "null", "rows", "first", "last", "sessions", "id"} and a published file's "frames"
+        (how many frames of its pack it took in: _behind_pack), a whole-market file's "source", a built file's "src", "src_id"   rows = the rows a reader trusts
 
   refresh(size, scope)            the file brought up to its pack (returns the header)
   read(size, scope, t0, t1)       the rows starting in [t0, t1) (nanoseconds) as real-unit columns: start, end int64; o h l c v vw n
@@ -530,30 +531,29 @@ def refresh(size, scope, arch=None, root=None):
                     _tabled(path, h)
         return _head(path) if path.exists() else None
     asz = archive_size(size)
-    pack = arc.path_of(asz, scope, arch)
-    try:
-        pb = os.path.getsize(pack)
-    except OSError:
+    if not arc.path_of(asz, scope, arch).exists():
         return None
     h, bound = _table_at(path, False) if path.exists() else (None, None)
-    if h is not None and h["pack_bytes"] == pb and bound:
+    if h is not None and bound and not _behind_pack(h, _pack(size, scope, arch, root)):
         return h
     with _writes(), fileio.FileLock(path.with_suffix(".lock")):
         h, tab = _table_at(path, wait=False) if path.exists() else (None, None)
-        frames = arc.frames(asz, scope, arch)
-        if h is not None and h["pack_bytes"] == pb and tab is not None:
+        with arc.still(asz, scope, arch):                    # THE FILE COUNTS ONLY FRAMES THE DISK KEEPS: read while no add is in flight, so no power cut takes back one it counted
+            pack, held = _pack(size, scope, arch, root), arc.held(asz, scope, arch)
+        if h is not None and tab is not None and not _behind_pack(h, pack):
             return h
-        held = arc.held(asz, scope, arch)
+        if h is not None and pack[0] < h["frames"]:          # another pack than the one it was made from: the whole file, from this one
+            h = None
         tl = _tail_file(size, scope, root)
         settling = tl["session"] if tl is not None and tl["session"] in held else None   # the session under way, in the pack now: a cube may have laid the feed's numbers, and only the log says they moved (world._rewritten)
-        pk = {"pack_bytes": pb, "frames": len(frames)}
+        pk = {"frames": pack[0]}
         if h is not None:
             if tab is None:                                  # rows written by code that knows no table: the one writer makes it from them
                 h, tab = _tabled(path, h)
             changed = sorted(d for d, i in held.items() if i >= h["frames"])
             moved = []
             if changed:                                      # new sessions or corrected ones
-                rows = encode(arc.read_sessions(asz, scope, changed, arch), size, "%s %s" % (size, scope))
+                rows = encode(arc.read_sessions(asz, scope, changed, arch, places=held), size, "%s %s" % (size, scope))
                 moved = _moved_sessions(tab, changed, rows)
             told = moved[:1] + ([settling] if settling is not None and settling in changed else [])
             if told:                                         # NO WRITER DECIDES WHETHER A CHANGE DESERVES A NOTE: every session whose rows the write changes, appended or put again, from the first; the session settling from the feed's tail too (a cube may have laid the feed's numbers) - logged before it is written
@@ -566,8 +566,7 @@ def refresh(size, scope, arch=None, root=None):
             if settling is not None:
                 _tail_path(size, scope, root).unlink(missing_ok=True)
             return h
-        held_in = sorted(held)                               # the whole file, from the archive
-        rows = encode(arc.read(asz, scope, held_in[0], held_in[-1], arch), size, "%s %s" % (size, scope)) if held_in else np.empty((0, len(FIELDS)), dtype=np.int64)
+        rows = encode(arc.read_sessions(asz, scope, sorted(held), arch, places=held), size, "%s %s" % (size, scope))   # the whole file, from the archive
         told = [x for x in (settling, _first_unlike(path, rows) if path.exists() else None) if x is not None]
         if told:                                             # a file of another format written again: from the first session whose rows differ from what it held; and a cube can have laid the feed's numbers with no file of the name yet
             log_fix(size, scope, min(told), root)
@@ -603,14 +602,22 @@ def _held_frames(size, scope, arch, root):
     return arc.held(archive_size(size), scope, arch)
 
 
-def _pack_bytes(size, scope, arch, root):
-    """The bytes of the pack a published size's file is brought up from, as it stands, None without one."""
+def _pack(size, scope, arch, root):
+    """HOW FAR THE PACK A PUBLISHED SIZE'S FILE IS BROUGHT UP FROM REACHES (candles_archive.extent): (how many frames, the place of the newest that
+    holds a session settled; -1: none) - as it stands; a whole-market size's as the pack's state took it in."""
     if market(size, arch):
-        return _read_state(_mstate_path(size, root)).get("pack_bytes")
-    try:
-        return os.path.getsize(arc.path_of(archive_size(size), scope, arch))
-    except OSError:
-        return None
+        st = _read_state(_mstate_path(size, root))
+        return st["frames"], max(st["held"].values(), default=-1)
+    return arc.extent(archive_size(size), scope, arch)
+
+
+def _behind_pack(h, pack):
+    """WHETHER A NAME'S FILE IS BEHIND ITS PACK (`h`: its header; `pack`: _pack's word), by what the pack holds and never by its bytes: it holds a
+    frame bringing a session anything new, at or past the count of frames the file took in. A vendor's equal reply is a frame that brings
+    nothing, so it asks no work of the file. A pack of fewer frames than the file took in is not the pack the file was made from: behind
+    too, and made again whole (refresh)."""
+    count, newest = pack
+    return newest >= h["frames"] or count < h["frames"]
 
 
 def _session_stretches(of):
@@ -1109,10 +1116,10 @@ def refresh_market(size, arch=None, root=None, progress=None):
     cal = XT.Calendar.xnys()
     with _writes(), fileio.FileLock(sp.with_suffix(".lock")):
         st = _read_state(sp)
+        with arc.still(asz, mk, arch):                       # the state counts only frames the disk keeps, as a name's file does (refresh)
+            pb, count, held, asked_ = _market_pack(size, arch), arc.count(asz, mk, arch), arc.held(asz, mk, arch), arc.asked(asz, mk, arch)
         if _laid(st, pb):
             return st
-        held = arc.held(asz, mk, arch)
-        fr = arc.frames(asz, mk, arch)
         changed = sorted(d for d, i in held.items() if st["held"].get(d) != i)
         if changed and st["held"]:                           # NO WRITER DECIDES WHETHER A CHANGE DESERVES A NOTE: every session a new frame holds, put again or taken in after the newest, from the first - logged once for every security's file, before it is written; the files made where none stood log nothing
             log_fix(size, mk, changed[0], root)
@@ -1121,12 +1128,12 @@ def refresh_market(size, arch=None, root=None, progress=None):
             chunk = changed[c0:c0 + MARKET_CHUNK]
             tk_all, rows_all, old_tk = [], [], set()
             for d in chunk:
-                cands = arc.in_sessions(arc._results(arc.pages(asz, mk, fr[held[d]], arch)), [d], cal)[d]
+                cands = arc.in_sessions(arc._results(arc.pages(asz, mk, held[d], arch)), [d], cal)[d]
                 tk_all += [c["T"] for c in cands]
                 rows_all.append(encode(cands, size, "%s %s %s" % (size, mk, d), cal))
                 j = st["held"].get(d)
-                if j is not None and j < len(fr):                    # a correction: who traded in the session before (their old rows go if they no longer do)
-                    old_tk.update(c["T"] for c in arc.in_sessions(arc._results(arc.pages(asz, mk, fr[j], arch)), [d], cal)[d])
+                if j is not None and j < count:                      # a correction: who traded in the session before (their old rows go if they no longer do)
+                    old_tk.update(c["T"] for c in arc.in_sessions(arc._results(arc.pages(asz, mk, j, arch)), [d], cal)[d])
             rows, names = _grouped(tk_all, np.concatenate(rows_all) if rows_all else np.empty((0, len(FIELDS)), dtype=np.int64))
             seen = set()
 
@@ -1143,7 +1150,7 @@ def refresh_market(size, arch=None, root=None, progress=None):
             tickers |= seen
             if progress is not None:
                 progress(min(c0 + MARKET_CHUNK, len(changed)), len(changed))
-        st = {"pack_bytes": pb, "frames": len(fr), "held": held, "asked": arc.asked(asz, mk, arch), "changed_at": time.time() if changed else st.get("changed_at"),
+        st = {"pack_bytes": pb, "frames": count, "held": held, "asked": asked_, "changed_at": time.time() if changed else st.get("changed_at"),
               "tickers": sorted(tickers)}
         sp.parent.mkdir(parents=True, exist_ok=True)
         fileio.write_json(sp, st)
@@ -1155,10 +1162,9 @@ def _whole_from_pack(size, scope, arch, root):
     """One security's file of a whole-market size written again from every session the pack holds (a file of another format, or a write left part done)."""
     mk, asz = pf.MARKET, archive_size(size)
     held = arc.held(asz, mk, arch)
-    fr = arc.frames(asz, mk, arch)
     cands = []
     for d in sorted(held):
-        cands += [c for c in arc.in_sessions(arc._results(arc.pages(asz, mk, fr[held[d]], arch)), [d])[d] if c.get("T") == scope]
+        cands += [c for c in arc.in_sessions(arc._results(arc.pages(asz, mk, held[d], arch)), [d])[d] if c.get("T") == scope]
     rows = encode(cands, size, "%s %s" % (size, scope))
     path = path_of(size, scope, root)
     first = _first_unlike(path, rows) if path.exists() else None
@@ -1347,7 +1353,7 @@ def reading(size, scope, t0, t1, arch=None, root=None, at=None):
 
 
 def _read(size, scope, t0, t1, arch, root, at, want):
-    """read (want False), read_reading (True), reading (None: no row read where the table is bound)."""
+    """read (want False), read_reading (True), reading (None: no row read where the table is bound). What it reads from is said by `version`: a source added here is a word added there."""
     t1 = XT.by_now(t1)                                       # no row begun after now (a frozen instance's now is its pinned moment; the wall clock holds no later row): the instance's one cut
     t0 = int(t0)
     empty = {f: np.empty(0, dtype=np.int64 if f in ("start", "end") else np.float64) for f in FIELDS}
@@ -1437,11 +1443,7 @@ def version(size, scope, t0, t1, arch=None, root=None, at=None):
                 words.append((z, _file_version(fh, g)))
         except FileNotFoundError:
             words.append((z, None))
-    if market(src, arch):
-        words.append(max((market_state(src, root).get("held") or {}).values(), default=-1))
-    else:
-        held = arc.by_session(archive_size(src), scope, arch)[1]
-        words.append(int(held.max()) if len(held) else -1)
+    words.append(_pack(src, scope, arch, root)[1])
     t1 = XT.by_now(t1)
     under = reply(size, root, at) if market(size, arch) else _tail_standing(size, scope, arch, root)
     filling = under is not None and int(under["since"]) < t1
@@ -1461,10 +1463,10 @@ def _current_with_pack(size, scope, h, arch, root):
     """A BUILT FILE BEHIND NOTHING: current with its source (two headers, each beside its table, unread) and the source with its pack."""
     src = source_of(size, None, arch)
     sh, sbound = _table_at(path_of(src, scope, root), False)
-    return _current(h, True, src, sh, sbound) and (market(src, arch) or sh["pack_bytes"] == _pack_bytes(src, scope, arch, root))
+    return _current(h, True, src, sh, sbound) and (market(src, arch) or not _behind_pack(sh, _pack(src, scope, arch, root)))
 
 
-_LACKS = Memo(budget=64 * 1024 * 1024, weigh=lambda v: 4 * v[2].nbytes)   # str(path) -> (what it read: the pack's bytes and what the file holds, the sessions the file lacks, their stretches)
+_LACKS = Memo(budget=64 * 1024 * 1024, weigh=lambda v: 4 * v[2].nbytes)   # str(path) -> (what it read: the pack's newest frame and what the file holds, the sessions the file lacks, their stretches)
 _BEHIND = Memo(budget=256 * 1024 * 1024, weigh=lambda v: v[3].nbytes)   # str(path) -> (what it read, as _LACKS's, the first of the lacking sessions made, past the last, their rows in the file's cells)
 
 
@@ -1479,19 +1481,19 @@ def _behind(size, scope, h, tab, current, path, arch, root, t0, t1):
     if current:                                              # a built file current with its source, and the source with its pack (the read's own word)
         return None
     src = size if own else source_of(size, None, arch)
-    pb = _pack_bytes(src, scope, arch, root)
-    if pb is None:
+    pack = _pack(src, scope, arch, root)
+    if not pack[0]:
         return None
     if h is None:
         want_file(size, scope, root)
     if own:
-        n = 0 if h is None else h["frames"]
-        if h is not None and h["pack_bytes"] == pb:
+        n = 0 if h is None or pack[0] < h["frames"] else h["frames"]
+        if h is not None and not _behind_pack(h, pack):
             return None
-        key = (pb, n)
+        key = (pack[1], n)
     else:
         n = 0
-        key = (pb, None if h is None else (h["src_id"] if tab is not None and h.get("src") == src else ("rows", h["rows"], os.stat(path).st_mtime_ns)))
+        key = (pack[1], None if h is None else (h["src_id"] if tab is not None and h.get("src") == src else ("rows", h["rows"], os.stat(path).st_mtime_ns)))
     hit = _LACKS.get(str(path))
     if hit is None or hit[0] != key:
         tl = None if own else tail_of(src, scope, root, arch)
@@ -1607,7 +1609,7 @@ def bring_up(log=print, arch=None, root=None, asked=()):
         mk = market(size, arch)
         for scope in scopes(size, root):
             h, bound = _table_at(path_of(size, scope, root), False)
-            if h is None or bound is None or (not mk and h["pack_bytes"] != _pack_bytes(size, scope, arch, root)):
+            if h is None or bound is None or (not mk and _behind_pack(h, _pack(size, scope, arch, root))):
                 up(size, scope, "files")
     for size in kept_sizes(root, arch):
         src = source_of(size, None, arch)
@@ -1685,6 +1687,62 @@ def _selftest():
     arc.add(rep("R", d[5], d[5], [bar(d[5], 2, 15.0), bar(d[5], 3, 15.75), bar(d[5], 380, 16.0)]), A)   # the last session asked again: an after-hours candle more, a price revised
     chk("a correction of the file's last session: its rows replaced at the tail, every earlier row untouched", list(read("1m", "R", 0, END, A, S)["c"]) == [10.0, 10.25, 11.5, 12.0, 13.0, 14.0, 15.0, 15.75, 16.0]
         and sessions("1m", "R", A, S) == (d[0], d[5]))
+    # AN EQUAL REPLY MAKES NO FILE WORK: a file is behind its pack by the frames that bring a session anything, never by the pack's bytes
+    import threading
+    AQ, SQ, said_q, zq = td / "archive_eq", td / "store_eq", lambda *_: None, sizes(A)[0]   # the size the archive holds, whatever it is
+    first_q = [bar(d[0], 0, 1.0), bar(d[1], 0, 2.0)]
+    settled_q = arc.settled_at(d[2], cal) // XT.NS
+    seen_q = lambda: int(asked(zq, "EQ", AQ, SQ)[cal.index(d[1])]) // XT.NS
+    reads_q = lambda: list(read_plain(zq, "EQ", 0, END, AQ, SQ)["c"])
+    word_of_q = lambda: version(zq, "EQ", 0, END, AQ, SQ)
+    pack_q, path_q = arc.path_of(archive_size(zq), "EQ", AQ), path_of(zq, "EQ", SQ)
+    arc.add(rep("EQ", d[0], d[1], first_q, asked=settled_q), AQ)
+    refresh(zq, "EQ", AQ, SQ)
+    raw_q, word_q, bytes_q = path_q.read_bytes(), word_of_q(), pack_q.stat().st_size
+    arc.add(rep("EQ", d[0], d[1], first_q, asked=settled_q + 600), AQ)
+    did_q = bring_up(said_q, AQ, SQ)
+    chk("AN EQUAL REPLY MAKES NO FILE WORK: the vendor asked again and answering the same moves the moment each session was seen; no file is brought up, the file's bytes and a read's words as they were",
+        pack_q.stat().st_size > bytes_q and seen_q() == settled_q + 600 and did_q == {"files": 0, "kept": 0, "wanted": 0, "failed": 0} and path_q.read_bytes() == raw_q
+        and word_of_q() == word_q, (did_q, seen_q() - settled_q, path_q.read_bytes() == raw_q))
+    arc.add(rep("EQ", d[1], d[1], [bar(d[1], 0, 2.5)], asked=settled_q + 1200), AQ)
+    word_q2 = word_of_q()                                        # the pack's word, moved before the file did
+    did_q = bring_up(said_q, AQ, SQ)
+    head_q = head(zq, "EQ", SQ)
+    chk("...an answer that differs is taken in: one file brought up, its header counting every frame of the pack and naming its bytes nowhere",
+        did_q["files"] == 1 and word_q2 != word_q and reads_q() == [1.0, 2.5] and head_q["frames"] == 3 and "pack_bytes" not in head_q, (did_q, head_q))
+    # brought up while a reply is being added (its frame written, not yet kept by the disk)
+    fsync_q, in_flight_q, let_go_q = os.fsync, threading.Event(), threading.Event()
+    writer_q = threading.Thread(target=arc.add, args=(rep("EQ", d[2], d[2], [bar(d[2], 0, 3.0)], asked=settled_q + 1800), AQ))
+
+    def slow_q(fd):
+        if threading.current_thread() is writer_q:
+            in_flight_q.set()
+            let_go_q.wait(20)
+        return fsync_q(fd)
+    os.fsync = slow_q
+    try:
+        writer_q.start()
+        in_flight_q.wait(20)
+        taker_q = threading.Thread(target=refresh, args=(zq, "EQ", AQ, SQ))
+        taker_q.start()
+        taker_q.join(0.5)
+        waits_q = (taker_q.is_alive(), head(zq, "EQ", SQ)["frames"])
+        let_go_q.set()
+        writer_q.join()
+        taker_q.join()
+    finally:
+        let_go_q.set()
+        os.fsync = fsync_q
+    head_q = head(zq, "EQ", SQ)
+    chk("A FILE COUNTS ONLY FRAMES THE DISK KEEPS: brought up while a reply is being added, it waits for the add, then takes its frame in",
+        waits_q == (True, 3) and head_q["frames"] == 4 and reads_q() == [1.0, 2.5, 3.0], (waits_q, head_q["frames"]))
+    arc.add(rep("EQ2", d[0], d[1], [bar(d[0], 0, 1.0), bar(d[1], 0, 9.0)], asked=settled_q), AQ)
+    pack_q.write_bytes(arc.path_of(archive_size(zq), "EQ2", AQ).read_bytes())
+    seq_q = fix_seq(SQ)
+    did_q = bring_up(said_q, AQ, SQ)
+    head_q = head(zq, "EQ", SQ)
+    chk("A PACK OF FEWER FRAMES THAN THE FILE TOOK IN is not the pack it was made from: the file made again whole from this one, the first session that moved logged",
+        did_q["files"] == 1 and head_q["frames"] == 1 and reads_q() == [1.0, 9.0] and [f["first"] for f in fixes_since(seq_q, SQ)] == [d[1]], (did_q, head_q, fixes_since(seq_q, SQ)))
     # A KEPT SIZE (2026-10-31): a size the archive does not publish is a file of the store, reduced from the published size that fits, kept current with it
     import candles as _cn
     KS = XT.size_named(4, "hour")
@@ -1889,7 +1947,7 @@ def _selftest():
     h_o = _head(p_o)                                         # e. THE DOOR: the header a kept file had before it named what it read, its rows lacking the source's last session
     raw_o = p_o.read_bytes()
     with open(p_o, "wb") as fh:
-        _write_head(fh, dict({k_: v_ for k_, v_ in h_o.items() if k_ not in ("src_id", "sessions", "id")}, rows=1, last=d[0], pack_bytes=0, frames=0,
+        _write_head(fh, dict({k_: v_ for k_, v_ in h_o.items() if k_ not in ("src_id", "sessions", "id")}, rows=1, last=d[0], frames=0,
                              src_pack=[1, 1], src_n=2, src_last=d[1], src_fix=0))
         fh.write(raw_o[_GEN_AT:HEADER + _ROW])
     _HEADS.clear()
@@ -2305,7 +2363,7 @@ def _selftest():
             fh_.write(new_.tobytes())
             if lo_ + len(new_) >= h_["rows"]:
                 fh_.truncate()
-            _write_head(fh_, dict(h_, rows=n_, last=_sessions_of(new_[-1:, 0])[0], pack_bytes=os.path.getsize(arc.path_of(archive_size(P1), "B", AB)), frames=len(arc.frames(archive_size(P1), "B", AB))))
+            _write_head(fh_, dict(h_, rows=n_, last=_sessions_of(new_[-1:, 0])[0], frames=arc.count(archive_size(P1), "B", AB)))
     arc.add(rep("B", d[2], d[2], bars_at(d[2], [0, 3], 3.0), asked=step_b + 60), AB)
     knows_no_table(_head(pb_b)["rows"], encode(bars_at(d[2], [0, 3], 3.0), P1, "rig", cal))
     stale_a = table(P1, "B", SB)
@@ -2328,7 +2386,7 @@ def _selftest():
     # f. CURRENT IS TWO HEADERS: a bring-up with nothing changed opens no row and asks nothing of the archive; a frame of the session under way alone writes no built file
     counted_f = {"rows": 0, "archive": 0, "reduced": 0, "table made": 0}
     was_f = {"_rows_in": globals()["_rows_in"], "_reduced": globals()["_reduced"], "_tabled": globals()["_tabled"], "held_sessions": globals()["held_sessions"]}
-    was_arc = (arc.held, arc.read, arc.frames)
+    was_arc = (arc.held, arc.read_sessions, arc.pages)
 
     def counting_f(name_, what_):
         def f_(*a_, **k_):
@@ -2345,23 +2403,23 @@ def _selftest():
     bytes_f = {str(p_): p_.read_bytes() for p_ in built_f}
     src_f = pb_b.read_bytes()
     globals().update({"_rows_in": counting_f("_rows_in", "rows"), "_reduced": counting_f("_reduced", "reduced"), "_tabled": counting_f("_tabled", "table made"), "held_sessions": counting_f("held_sessions", "table made")})
-    arc.held, arc.read, arc.frames = (counting_arc(x_) for x_ in was_arc)
+    arc.held, arc.read_sessions, arc.pages = (counting_arc(x_) for x_ in was_arc)
     try:
         done_f = bring_up(quiet, AB, SB)
         quiet_f = dict(counted_f)
-        arc.held, arc.read, arc.frames = was_arc
+        arc.held, arc.read_sessions, arc.pages = was_arc
         arc.add(rep("B", d[4], d[4], bars_at(d[4], [0], 5.0), asked=(XT.parts_ns(cal, d[4])[1] // XT.NS) + 30 * 60), AB)
-        arc.held, arc.read, arc.frames = (counting_arc(x_) for x_ in was_arc)
+        arc.held, arc.read_sessions, arc.pages = (counting_arc(x_) for x_ in was_arc)
         counted_f.update({k_: 0 for k_ in counted_f})
         bring_up(quiet, AB, SB)
         under_f = dict(counted_f)
     finally:
         globals().update(was_f)
-        arc.held, arc.read, arc.frames = was_arc
-    chk("CURRENT IS TWO HEADERS: a bring-up with nothing changed opens no row, makes no table, asks nothing of the archive and writes nothing",
+        arc.held, arc.read_sessions, arc.pages = was_arc
+    chk("CURRENT IS TWO HEADERS: a bring-up with nothing changed opens no row, makes no table, reads no candle of the archive and writes nothing",
         quiet_f == {"rows": 0, "archive": 0, "reduced": 0, "table made": 0} and done_f["failed"] == 0 and done_f["files"] == 0 and done_f["kept"] == 0, (quiet_f, done_f))
-    chk("...a pack moved by a frame of the session under way alone writes no built file: the source's header names its pack, nothing is reduced, every built file's bytes as they were",
-        under_f["reduced"] == 0 and len(bytes_f) == 2 and all(p_.read_bytes() == bytes_f[str(p_)] for p_ in built_f) and pb_b.read_bytes() != src_f, under_f)
+    chk("...a pack moved by a frame of the session under way alone brings no session anything: no file is written, the source's nor a built one's, and nothing is reduced",
+        set(under_f.values()) == {0} and len(bytes_f) == 2 and all(p_.read_bytes() == bytes_f[str(p_)] for p_ in built_f) and pb_b.read_bytes() == src_f, under_f)
     # g. THE IDENTITIES A READ ANSWERS: of every settled session, held_sessions of the rows answered (the file's, its table's); a session
     # answered from behind has the identity the bring-up then writes for it, and the bring-up changes no identity a reading answers
     settled_g = lambda r_: r_[r_[:, 1] != UNDER_WAY]

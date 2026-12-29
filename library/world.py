@@ -3517,6 +3517,7 @@ def _rig_identity(chk, market):
         bring()
         i1 = step("a correction brought up", ["B"], laid)
         when["t"] = XT.et(days[4], "02:30")
+        look(past)                                                            # the stretch looked at while the pack lacks its session: what the next step's word must move from
         add(days[3], {nm: bars(nm, days[3]) for nm in names})
         if not market:                                                        # the market's files have nothing behind them: its session comes with the bring-up
             step("a session the pack holds and the files not yet", names, past)
