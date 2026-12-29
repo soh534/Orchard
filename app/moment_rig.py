@@ -14,7 +14,8 @@ it is:
 
   data      the market's facts as known at a moment: no candle end, slot, fill, mark, membership or figure in the reply may lie after the
             instance's moment (a number that is a moment in milliseconds or nanoseconds, or a date label, later than it); a moment the ask
-            itself names is its own words, not a fact
+            itself names is its own words, not a fact, and the end the calendar gives a slot or a stretch is the calendar's, at the place
+            named for it and nowhere else (CALENDAR)
   calendar  the exchange's calendar laid over a stretch: its sessions are known ahead, so its moments are not facts learned later
   schedule  announced events (earnings, listings, the macro schedule): their dates lie ahead by nature; what may not lie after the
             instance's moment is when the feed was learned (its "at", the moment its sources were asked)
@@ -31,8 +32,8 @@ same asks on the world's end unchanged).
   python app/moment_rig.py [--keep F | --against F] [--only /route,/route]      ORCHARD_LOCAL=<the live checkout>\\.local (the machine's data)
   python app/moment_rig.py --page        the page alone: one instance at EARLY, a headless page on it, its header holding no moment after
                                          EARLY and saying where it stands (the whole harness reads it too, on its EARLY)
-  python app/moment_rig.py --routes      the route table against the recipes and the stores, the verdict's rule on hand stores and
-                                         the choice of the harness's moments on hand ends (pure, seconds): the gate's rig; the supervisor's nightly runs the whole harness beside the
+  python app/moment_rig.py --routes      the route table against the recipes and the stores, the verdict's rule on hand stores,
+                                         the choice of the harness's moments on hand ends and the calendar's moments on hand replies (pure, seconds): the gate's rig; the supervisor's nightly runs the whole harness beside the
                                          suite (supervisor.GATE_NIGHTLY)
 """
 import ast
@@ -116,9 +117,41 @@ RECIPES = {
     "/subsectors.json": ("state", "the subsectors' words", ["/subsectors.json"]),
     "/index.html": ("state", "the page", ["/index.html"]),
 }
-CALENDAR = {"/quiz": {"after": "the reveal window's end: the calendar laid ten candles past the horizon's end, the page's chart window, no fact"},
-            "/derive": {"$.laid.b": "a stretch's end: a forward window (win=+n) is the calendar's n candles after b, read as far as the data reaches by now",
-                        "$.to": "the trading day of a stretch's end, the same calendar end in words"}}   # a key by name anywhere, or by its whole path
+
+
+def _under_way(size_of_ask):
+    """The end of the slot under way at the instance's moment, of the size `size_of_ask` reads from an ask: the calendar's own fact, for the
+    slot has begun; a moment no slot holds has none."""
+    def says(cal, at_ns, q, _obj):
+        import exchange_time as XT
+        slot = XT.span(cal, at_ns, size_of_ask(q))
+        return None if slot is None else int(slot[1])
+    return says
+
+
+def _forward(start_ns, count, size):
+    """The end of the `count` whole slots of a size that begin at or after a moment, the start, the count and the size each read from the
+    ask and its reply (None: this ask lays none)."""
+    def says(cal, _at_ns, q, obj):
+        import candles
+        import exchange_time as XT
+        start, n = start_ns(q, obj), count(q)
+        if start is None or n is None:
+            return None
+        parts, pool = candles.parts_of_eth(q.get("eth", "0"))
+        return int(XT.forward(cal, start, n, size(q), parts, pool))
+    return says
+
+
+_ahead = _forward(lambda q, obj: int(q["b"]) * 1_000_000 if "b" in q else None, lambda q: int(q["win"][1:]) if q["win"].startswith("+") else None, lambda q: q["res"])   # /derive's forward window, as its ask names it; an ask naming no moment is refused and lays none
+# WHERE A REPLY CARRIES A MOMENT OF THE CALENDAR LATER THAN THE INSTANCE'S: route -> {the place in the reply: (why it is no fact learned later, the
+# one moment the calendar says there, worked out here from the calendar - scheduled)}. Only that moment stands there; any other later one is a leak.
+CALENDAR = {"/quiz": {"$.after": ("the reveal window's end: ten candles past the horizon's end, the page's chart window",
+                                  _forward(lambda q, obj: int(obj["end"]) * 1_000_000 if "end" in obj else None, lambda q: 10, lambda q: SIZES[0]))},
+            "/derive": {"$.laid.b": ("a stretch's end: a forward window (win=+n) is the calendar's n candles after b, read as far as the data reaches by now", _ahead),
+                        "$.to": ("the trading day of a stretch's end, the same calendar end in words", _ahead)},
+            "/calendar": {"$.post": ("the end of the trading day under way", _under_way(lambda q: q["sizes"]))},
+            "/backtest": {"$.t1": ("the window's end where the ask names none: the end of the candle under way, asked whole and filled so far", _under_way(lambda q: q["res"]))}}
 UNSTEADY = {"/asks": "the process's own asks: ports and wall-clock times", "/datastatus": "the moment the status was checked",
             "/proving": "the code's digest: the change itself", "/vocab": "the room left on the disk", "/quiz?hzn=21": "a round dealt at random",
             "/wallcase?v1=1&v2=1": "a case dealt at random"}
@@ -323,34 +356,45 @@ def split_after(early_ms, end_ms):
 LABEL = re.compile(r"\b(20\d\d-\d\d-\d\d)")
 
 
-def later(obj, moment_ms, own, path="$", calendar=()):
+def scheduled(route, path, obj, at_ms):
+    """WHAT THE CALENDAR SAYS AT EACH PLACE OF CALENDAR, for one ask of the route and its reply, at the moment `at_ms`: {the place: the one
+    moment (ns) that may stand there, or None}."""
+    import exchange_time as XT
+    q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(path).query))
+    if not isinstance(obj, dict):
+        return {}
+    return {place: says(XT.Calendar.xnys(), at_ms * 1_000_000, q, obj) for place, (_why, says) in CALENDAR.get(route, {}).items()}
+
+
+def later(obj, moment_ms, own, path="$", calendar=None):
     """Every place in a reply holding a moment later than `moment_ms`: a number in milliseconds or nanoseconds of the epoch, a date label after the
-    label of the instance's last moment - none of them a moment the ask itself named (`own`: its moments in ms, and their labels)."""
+    label of the instance's last moment - none of them a moment the ask itself named (`own`: its moments in ms, and their labels), nor the
+    one moment the calendar says at that place (`calendar`: scheduled's answer)."""
     import exchange_time as XT
     newest_label = XT.wall(moment_ms * 1_000_000)[:10]                    # the instance's own moment named in words (a cut at midnight is labelled by the day it opens)
+    calendar = calendar or {}
     out = []
 
-    def walk(x, p):
+    def walk(x, p, said=None):
+        """`said`: the moment the calendar says at this place (ns), or None."""
         if len(out) >= 6:
             return
         if isinstance(x, dict):
             for k, v in x.items():
-                if k in calendar or "%s.%s" % (p, k) in calendar:
-                    continue
                 walk(str(k), "%s{key}" % p)                              # a key names a fact too (a guidance entry is keyed by its filing's label)
-                walk(v, "%s.%s" % (p, k))
+                walk(v, "%s.%s" % (p, k), calendar.get("%s.%s" % (p, k), said))
         elif isinstance(x, list):
             for i, v in enumerate(x):
-                walk(v, "%s[%d]" % (p, i))
+                walk(v, "%s[%d]" % (p, i), said)
         elif isinstance(x, bool) or x is None:
             return
         elif isinstance(x, (int, float)):
             ms = x if 1.0e12 <= x <= 2.2e12 else (x / 1e6 if 1.0e18 <= x <= 2.2e18 else None)
-            if ms is not None and ms > moment_ms and int(ms) not in own["ms"]:
+            if ms is not None and ms > moment_ms and int(ms) not in own["ms"] and (said is None or ms != said / 1e6):
                 out.append("%s=%s (%s)" % (p, int(x), XT.wall(int(ms) * 1_000_000)))
         elif isinstance(x, str):
             for lab in LABEL.findall(x):
-                if lab > newest_label and lab not in own["labels"]:
+                if lab > newest_label and lab not in own["labels"] and (said is None or lab != XT.wall(said - 1)[:10]):
                     out.append("%s=%r" % (p, x[:60]))
                     break
     walk(obj, path)
@@ -460,7 +504,7 @@ def run(log=print, keep=None, against=None, only=None):
                         except Exception:
                             leaks.setdefault(route, []).append("%s: not JSON (%d)" % (words, code))
                             continue
-                        got = later(obj, at, owns(own_ms), calendar=CALENDAR.get(route, {}))
+                        got = later(obj, at, owns(own_ms), calendar=scheduled(route, path, obj, at))
                         if got:
                             leaks.setdefault(route, []).append("%s -> %s" % (path[:110], "; ".join(got[:3])))
                     for grp, d in by.items():                            # A MOMENT AFTER NOW IS NOW: nothing after the instance's now exists, so an ask naming a later moment answers what the same ask at now answers
@@ -566,7 +610,7 @@ def proves(route, kind, replies, early_ms):
             if learned is not None and learned > early_ms * 1_000_000:
                 return "%s (learned %s on the world's end)" % (path[:90], XT.wall(learned))
             continue
-        got = later(obj, early_ms, owns(own_ms), calendar=CALENDAR.get(route, {}))
+        got = later(obj, early_ms, owns(own_ms), calendar=scheduled(route, path, obj, early_ms))
         if got:
             return "%s (on the world's end: %s)" % (path[:90], got[0][:80])
         if other is None and kind == "data" and steady(body.decode("utf-8", "replace")) != steady(replies["EARLY"][path][1].decode("utf-8", "replace")):
@@ -670,6 +714,40 @@ def chosen_rig(log=print):
             ("none that stands", chosen(ends, {}, standing(whole, ends)), "an instance stands at none of the"),
             ("none for the asks' stretches to start at", chosen(ends[-30:], {}, standing(whole)), "seventeen weeks before EARLY")):
         check("a condition no end meets is said in words: " + case, mo is None and words in why, why)
+    return not fails
+
+
+def calendar_rig(log=print):
+    """A CALENDAR'S MOMENT STANDS ONLY WHERE THE CALENDAR SAYS IT, ON HAND REPLIES (scheduled, later; pure): an instance standing where a trading
+    day begins and one inside it. At each place of CALENDAR the moment the calendar says there passes, the next trading day's under the same place
+    is a leak, and the first at another place is one; and a string that holds a later day's date is a leak wherever it stands, in a book's key too."""
+    import exchange_time as XT
+    cal, size = XT.Calendar.xnys(), SIZES[0]
+    ms = lambda t: int(t) // 1_000_000
+    begun, ended = XT.span(cal, 1_784_692_800_000 * 1_000_000, size)        # a hand trading day
+    back = XT.back(cal, begun, 5, size)                                    # the start of the fifth before it, where the asks' stretches begin
+    ends = lambda n, start=begun: XT.forward(cal, start, n, size)          # the end of the n-th trading day from `start`, that one the first
+    label = lambda t: XT.wall(int(t) - 1)[:10]
+    before = ms(back)
+    fails = []
+
+    def check(name, good, got):
+        log("%s  %s%s" % ("PASS" if good else "FAIL", name, "" if good else " -> %s" % (got,)))
+        if not good:
+            fails.append(name)
+    for where, at in (("at its first moment", ms(begun)), ("inside it", ms((begun + ended) // 2))):
+        cases = (("/calendar", "/calendar?from=2026-01-01&sizes=1D", lambda late: {"post": [ms(begun), ms(ends(1 + late))]}, lambda: {"pre": [ms(ends(1))]}),
+                 ("/backtest", "/backtest?strategy=signal&res=1D", lambda late: {"t1": ms(ends(1 + late))}, lambda: {"bt": {"t1": ms(ends(1))}}),
+                 ("/derive", "/derive?name=return&b=%d&win=%%2B21&res=1D" % before, lambda late: {"laid": {"b": ms(ends(21 + late, back))}, "to": label(ends(21 + late, back))}, lambda: {"values": {"x": ms(ends(21, back))}}),
+                 ("/quiz", "/quiz?ticker=A&cut=%d&hzn=2" % before, lambda late: {"end": ms(ends(2, back)), "after": ms(ends(12 + late, back))}, lambda: {"end": ms(ends(2, back)), "last": ms(ends(12, back))}))
+        for route, path, reply, elsewhere in cases:
+            leaks = lambda obj: later(obj, at, owns([before]), calendar=scheduled(route, path, obj, at))
+            check("the trading day %s, %s: the moment the calendar says there is no leak" % (where, route), leaks(reply(0)) == [], leaks(reply(0)))
+            check("the trading day %s, %s: the next trading day's at the same place is one, at every place it stands" % (where, route), len(leaks(reply(1))) == len(CALENDAR[route]), leaks(reply(1)))
+            check("the trading day %s, %s: the calendar's moment at another place is one" % (where, route), len(leaks(elsewhere())) == 1, leaks(elsewhere()))
+        book = {"instruments": [], "key": ["a kept book (%s)" % label(ends(2))]}
+        got = later(book, at, owns([before]), calendar=scheduled("/book", "/book?spec=x&res=1D", book, at))
+        check("the trading day %s, /book: a later day's date in a key is a leak" % where, len(got) == 1, got)
     return not fails
 
 
@@ -795,6 +873,7 @@ if __name__ == "__main__":
         ok_t = table()[1]
         ok_r = rule_rig()
         ok_c = chosen_rig()
-        print("RESULT: " + ("ALL PASS" if ok_t and ok_r and ok_c else "FAIL"))
-        sys.exit(0 if ok_t and ok_r and ok_c else 1)
+        ok_l = calendar_rig()
+        print("RESULT: " + ("ALL PASS" if ok_t and ok_r and ok_c and ok_l else "FAIL"))
+        sys.exit(0 if ok_t and ok_r and ok_c and ok_l else 1)
     sys.exit(0 if run(keep=keep, against=against, only=only) else 1)

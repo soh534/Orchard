@@ -14302,42 +14302,67 @@
 
   // THE CO-MOVE PANE READS THE ONE OWNER: on the S&P 500 with every circle open, it draws the names each circle holds at the tree's moment
   // (comove.circle_names, served on the tree) - every name drawn is held, none its tree clustered that has left the set - each mass counts
-  // the names it holds, and a mass whose circle clustered names that left says how many on hover.
+  // the names it holds, and a mass whose circle clustered names that left says how many on hover. THE STEP MAKES ITS CASE: the pane's cursor goes
+  // to a day a name left the set, found in the set's own membership (/members), so the window behind it held that name to its last day but one.
   await step("co-move pane: it draws the names each circle holds at its moment, none that left the set; each mass counts them, and its hover says how many more its tree clustered that have left", async () => {
-    const dockWas = { ..._dockOpen }, uniWas = cmUniverse(), nWas = $("cmNode").value, zWas = { ..._cmwZ };
+    const dockWas = { ..._dockOpen }, uniWas = cmUniverse(), nWas = $("cmNode").value, zWas = { ..._cmwZ }, ctlWas = ["cmPeriod", "cmRes", "cmColorWin", "cmColorRes", "cmCurRes"].map(id => [id, $(id).value]), fzWas = [$("cmFreeze").checked, $("cmFreezeAt").value], cursorWas = $("cmSlider").value;
+    const choose = (id, v) => { if ($(id).value !== v) { $(id).value = v; $(id).dispatchEvent(new Event("input", { bubbles: true })); flush(); } };
     let ok = false, note = "";
     try {
       _dockOpen.comove = true;
       if (cmUniverse() !== "sp500") { $("cmUniverse").value = "sp500"; $("cmUniverse").dispatchEvent(new Event("input")); flush(); }
       $("cmNode").value = "ring"; _cmwZ.k = 1; _cmwZ.tx = 0; _cmwZ.ty = 0; _cmvTweenLive = 0; $("cmNode").dispatchEvent(new Event("input")); flush();
-      await until(() => { flush(); const v = window.__worldVis; return _cmw.uni === "sp500" && !!(_cmw.tree && _cmw.tree.held) && !!_cmw.lay && !!paneVis.value && !!v && v.mode === "ring" && !(_cmwColor(paneVis.value.ids).loading) && !!(paneModel.value && paneModel.value.gate.ready); }, 400000);
-      flush();
+      if ($("cmFreeze").checked) { $("cmFreeze").checked = false; $("cmFreeze").dispatchEvent(new Event("input", { bubbles: true })); flush(); }
+      for (const [id, v] of [["cmPeriod", "-126"], ["cmRes", "1D"], ["cmColorWin", "-21"], ["cmColorRes", "1D"], ["cmCurRes", "1D"]]) { choose(id, v); }   // every setting the step reads
+      await until(() => { flush(); return !!paneSlots("pane") && cursorRange("pane").hi > cursorRange("pane").lo; }, 60000);
+      const S = paneSlots("pane"), legal = cursorRange("pane"), sets = new Map();
+      const setAt = async k => { if (!sets.has(k)) { sets.set(k, new Set((await (await fetch("/members?set=sp500&at=" + S.ends[k])).json()).names)); } return sets.get(k); };
+      const leftIn = async (lo, hi) => { const now = await setAt(hi); return [...await setAt(lo)].filter(t => !now.has(t)); };   // the names in the set at the notch lo and out of it at hi
+      const lastLeaving = async top => {               // the newest notch by `top` at which a name is out of the set that was in it a notch before, or null: a stretch a name left in is halved, its newer half first
+        for (let hi = top; hi > legal.lo; hi = Math.max(legal.lo, hi - 126)) {
+          let lo = Math.max(legal.lo, hi - 126), end = hi;
+          if (!(await leftIn(lo, end)).length) { continue; }
+          while (end - lo > 1) { const mid = (lo + end) >> 1; if ((await leftIn(mid, end)).length) { lo = mid; } else { end = mid; } }
+          return { k: end, names: await leftIn(lo, end) };
+        }
+        return null;
+      };
+      const landed = k => until(() => { flush(); const v = window.__worldVis; return _cmw.uni === "sp500" && _cmw.b === comoveWindow("pane").b && _cmw.k === k && !!(_cmw.tree && _cmw.tree.held) && !!_cmw.lay && !!paneVis.value && !!v && v.mode === "ring" && !!paneShown.value && paneShown.value.frameAt === slotLabel("pane", k) && !(_cmwColor(paneVis.value.ids).loading) && !!(paneModel.value && paneModel.value.gate.ready) && performance.now() >= _cmvTweenLive && !_cmvLanding; }, 400000);   // ... and its glide over: a place read off a picture still moving is another object's once it stands
+      const el = $("comovemap");
+      const over = h => { const z = paneZ(); return d3.range(0, 1, 0.05).flatMap(f => d3.range(0, 2 * Math.PI, 0.2).map(a => ({ x: Math.round(z.tx + z.k * (h.x + f * h.r * Math.cos(a))), y: Math.round(z.ty + z.k * (h.y + f * h.r * Math.sin(a))) }))).find(p => { const g = cmvPick(p); return g && g.vid === h.vid; }); };   // a place of the pane where the pointer is on that mass and on nothing inside it: a whole pixel, for a pointer stands on no other (in a small pane the next one can be another object's)
+      let left = null, q = null;                      // the day a name left, and a mass a pointer reaches that clustered one: a name in no circle but the outermost gives none to hover, and the day a name left before it is the case
+      for (let top = legal.hi; !q; top = left.k - 1) {
+        left = await lastLeaving(top);
+        if (!left) { throw new Error("no day of the pane's range at which a name left the set and a mass that clustered it can be pointed at"); }
+        thumb("cmSlider", left.k);
+        if (!(await landed(left.k))) { throw new Error("the pane's tree at " + nyLabel(S.ends[left.k]) + " never landed"); }
+        flush();
+        q = (_cmvHit || []).filter(h => h && h.nd && _cmwCnt(h.nd) > _cmw.tree.held_n[h.nd.id] && over(h)).sort((a, b) => a.r - b.r)[0] || null;
+      }
       const T = _cmw.tree, held = new Set(Object.values(T.held).flat()), gone = _cmwMembers(T.root).filter(t => !held.has(t)), vis = paneVis.value, v = window.__worldVis;
       const drawn = vis.dots.filter(d => d.atom).map(d => d.vid), masses = vis.dots.concat(vis.rings).filter(d => !d.atom);
       const noneGone = drawn.length > 0 && drawn.every(t => held.has(t)) && !gone.some(t => drawn.includes(t));
       const counted = masses.length > 0 && masses.every(d => d.cnt === T.held_n[d.vid]) && v.root === T.held_n[T.root.id] && v.atoms === v.root && v.accounted === v.root;
-      const el = $("comovemap"), z = paneZ(), r = el.getBoundingClientRect();
-      const over = h => d3.range(0, 1, 0.05).flatMap(f => d3.range(0, 2 * Math.PI, 0.2).map(a => ({ x: Math.round(z.tx + z.k * (h.x + f * h.r * Math.cos(a))), y: Math.round(z.ty + z.k * (h.y + f * h.r * Math.sin(a))) }))).find(p => { const g = cmvPick(p); return g && g.vid === h.vid; });   // a place of the pane where the pointer is on that mass and on nothing inside it: a whole pixel, for a pointer stands on no other (in a small pane the next one can be another object's)
-      const q = (_cmvHit || []).filter(h => h && h.nd && _cmwCnt(h.nd) > T.held_n[h.nd.id] && over(h)).sort((a, b) => a.r - b.r)[0];
+      const r = el.getBoundingClientRect(), made = left.names.some(t => gone.includes(t));   // the case: a name the membership says left is one the tree clustered and does not hold
       let hover = "", hoverOk = false, exp = "", said = "";
-      if (q) {
-        const at = over(q);
-        el.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: r.left + at.x, clientY: r.top + at.y }));
-        exp = " · " + (_cmwCnt(q.nd) - T.held_n[q.nd.id]) + " more clustered that left the set";
-        await until(() => { _cmvTweenLive = 0; flush(); paint(); return el.textContent.includes(exp); }, 30000);
-        const hq = cmvPick(_cmvPtr);
-        hover = el.textContent;
-        said = el.querySelector("g.cm-hg").textContent + ", the pointer sent to " + JSON.stringify(at) + " and at " + JSON.stringify(_cmvPtr);
-        hoverOk = !!hq && !!hq.nd && hover.includes(" \u00b7 " + (_cmwCnt(hq.nd) - T.held_n[hq.nd.id]) + " more clustered that left the set") && hover.includes(hq.lbl + " \u00b7 " + T.held_n[hq.nd.id] + " names");
-        el.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true })); flush();
-      }
-      ok = gone.length > 0 && noneGone && counted && hoverOk;
-      note = "the tree clustered " + _cmwMembers(T.root).length + ", holds " + T.held_n[T.root.id] + " at its moment, " + gone.length + " left (" + gone.slice(0, 6).map(tickerOf).join(" ") + ") · " + drawn.length + " names drawn, none that left=" + noneGone
-        + " · each of " + masses.length + " masses counts the names it holds, the cut partitions them=" + counted + " (root " + v.root + ", atoms " + v.atoms + ", accounted " + v.accounted + ") · hover says how many left=" + hoverOk + (q ? (hoverOk ? "" : " (hovered " + q.lbl + ": " + JSON.stringify(said) + " exp " + JSON.stringify(exp) + ")") : " (no mass with a name that left is hit-testable)");
+      const at = over(q);
+      el.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: r.left + at.x, clientY: r.top + at.y }));
+      exp = " · " + (_cmwCnt(q.nd) - T.held_n[q.nd.id]) + " more clustered that left the set";
+      await until(() => { _cmvTweenLive = 0; flush(); paint(); return el.textContent.includes(exp); }, 30000);
+      const hq = cmvPick(_cmvPtr);
+      hover = el.textContent;
+      said = el.querySelector("g.cm-hg").textContent + ", the pointer sent to " + JSON.stringify(at) + " and at " + JSON.stringify(_cmvPtr);
+      hoverOk = !!hq && !!hq.nd && hover.includes(" \u00b7 " + (_cmwCnt(hq.nd) - T.held_n[hq.nd.id]) + " more clustered that left the set") && hover.includes(hq.lbl + " \u00b7 " + T.held_n[hq.nd.id] + (T.held_n[hq.nd.id] > 1 ? " names" : " name"));
+      el.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true })); flush();
+      ok = made && noneGone && counted && hoverOk;
+      note = "at " + nyLabel(S.ends[left.k]) + ", " + left.names.map(tickerOf).join(" ") + " out of the set since the day before, clustered and not held=" + made + " · the tree clustered " + _cmwMembers(T.root).length + ", holds " + T.held_n[T.root.id] + " at its moment, " + gone.length + " left (" + gone.slice(0, 6).map(tickerOf).join(" ") + ") · " + drawn.length + " names drawn, none that left=" + noneGone
+        + " · each of " + masses.length + " masses counts the names it holds, the cut partitions them=" + counted + " (root " + v.root + ", atoms " + v.atoms + ", accounted " + v.accounted + ") · hover says how many left=" + hoverOk + (hoverOk ? " (" + q.lbl + ":" + exp + ")" : " (hovered " + q.lbl + ": " + JSON.stringify(said) + " exp " + JSON.stringify(exp) + ")");
     } catch (e) { note = "THREW: " + (e && e.message || e); }
     finally {
       $("cmNode").value = nWas; $("cmNode").dispatchEvent(new Event("input")); Object.assign(_cmwZ, zWas);
       if (cmUniverse() !== uniWas) { $("cmUniverse").value = uniWas; $("cmUniverse").dispatchEvent(new Event("input")); }
+      for (const [id, v] of ctlWas) { choose(id, v); }
+      $("cmFreeze").checked = fzWas[0]; $("cmFreezeAt").value = fzWas[1]; cmFreezeOption(fzWas[0], fzWas[0] ? nyDate(+fzWas[1] - 1) : ""); thumb("cmSlider", cursorWas);
       flush(); Object.assign(_dockOpen, dockWas); paint();
     }
     log(ok, "co-move pane: it draws the names each circle holds at its moment, none that left the set; each mass counts them, and its hover says how many more its tree clustered that have left", note);

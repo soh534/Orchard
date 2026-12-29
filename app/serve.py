@@ -3014,7 +3014,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             q = parse_qs(urlparse(self.path).query)
             try:
                 B = _eng.book_fills((q.get("spec") or [""])[0], (q.get("res") or ["1D"])[0])
-                self._reply(json.dumps(dict(B, instruments=sorted(B["instruments"])), default=str).encode(), code=200)
+                self._reply(json.dumps({k: sorted(v) if k == "instruments" else v for k, v in B.items() if k != "key"}, default=str).encode(), code=200)   # the book; `key`, what its kept file was made from, is the file's own (strategy._book_kept holds it against the ask) and is on a book read from disk alone, never on one just made
             except ValueError as e:
                 self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             except Exception as e:
