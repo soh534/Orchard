@@ -10,13 +10,21 @@ WHEN A FACT IS KNOWN: a frame records the stretch asked for and when it was aske
 regular trading's end (the calendar's close, an early one included) - one rule at every size: the day's open, high, low and close are
 final then, as are the session's minutes. That is a fact of its own beside the feed's delay (FEED_BEHIND): the closing prints are
 reported after the close (the exchanges' closing auctions up to about five minutes later) and reach the feed FEED_BEHIND after that. What comes after - the after-hours candles, the day's growing volume,
-late prints - reaches the archive through the hourly re-check of the newest sessions (ingest.candle_work's RECENT kind), as the day
-store's hourly re-settle did. A session the frame's stretch covers with no candles in it (the name did not trade) is held with none.
+late prints, the vendor's revisions - reaches the archive by asking the newest sessions again, each once it is DUE AGAIN (due_again;
+ingest.candle_work's RECENT kind). A session the frame's stretch covers with no candles in it (the name did not trade) is held with none.
 
 ASKED AGAIN (Polygon revises candles after the fact - AAPL, HCA, KHC's minutes of 2026-09-30 changed days later -
 so the data is checked periodically): a reply whose settled sessions say exactly what the archive already holds for them is kept as a
 CONFIRMATION - a frame with no body ("same"), only what was asked and when - so the archive knows when each session was last asked
 (asked()) without storing the candles twice; a reply that says anything new is a frame.
+
+WHEN A HELD SESSION IS DUE AGAIN (2026-12-29): at a moment by which a change is known to be there, never each time a while has passed (the
+newest sessions were asked again every hour, round the clock: nine of ten answers were the same). Two such moments: its trading day's end and the
+feed's delay (every candle of the day has reached the feed), and REVISED_BY on every date (the night's revisions are there). Measured in
+this archive (304 names, sessions of 2026-09-01..12-28): of the revisions of held sessions 34 % came in the night after the session, between
+00:00 and 02:59 New York, 5 % around midnight two days on, 55 % between 00:00 and 01:59 three calendar days on, under 1 % later within ten
+days. due_again(now) names each session's latest such moment that has passed; one last asked before it is asked again. Nothing is stored
+for it: the calendar says when, the pack says when it was asked - so a second pass asks nothing, and a machine that was off asks once.
 
 Frame:  b"OCA1" | uint32 header_len | uint32 body_len | header JSON (utf-8) | body = gzip(page_1 + page_2 + ...)
 Header: {"size", "scope", "url", "asked": {"from", "to"}, "asked_at", "got_at", "pages": [byte length of each page], "n", "crc"}
@@ -31,6 +39,7 @@ This module is the format only - no network; the asking is polygon_fetch.candles
   pages(size, scope, place)  a frame's pages, the bytes as sent (a confirmation has none)
   held(size, scope)          {session: place} - the newest frame holding each session settled (confirmations hold nothing)
   asked(size, scope)         {session: when it was last asked settled} - frames and confirmations alike
+  due_again(now)             per session of the calendar, the latest moment by now from which it is worth asking again
   read(size, scope, a, b)    the candles of the sessions a..b, each session's from the frame that holds it (Polygon's dicts)
   scopes(size)               the scopes the archive holds for a size
 
@@ -75,8 +84,9 @@ MAGIC = b"OCA1"
 WHOLE_MARKET = ("1day",)   # the sizes Polygon serves for the whole market in one reply (grouped daily): the archive keeps them so, every security's taken from there
 FEED_BEHIND = "15m"        # HOW FAR POLYGON'S FEED TRAILS THE MARKET, as a count and a unit - one fact, measured from the market's own replies: a session's first trades appear in the reply asked this long after its open and in none before, the bulk of its closing prints this long after its close
 FEED_DELAY = XT.size_of(FEED_BEHIND)[0] * XT.size_of(FEED_BEHIND)[1].length   # the same fact in nanoseconds: a reply asked at a moment reaches that moment less this; the page says it in words (served with the data status)
-SETTLE_AFTER = "30m"       # HOW LONG AFTER ITS CLOSE A SESSION IS HELD (the module's doc): its closing prints reach the feed up to about twenty minutes after the close, measured in the market's replies; later changes come by the re-check of the newest sessions
+SETTLE_AFTER = "30m"       # HOW LONG AFTER ITS CLOSE A SESSION IS HELD (the module's doc): its closing prints reach the feed up to about twenty minutes after the close, measured in the market's replies; later changes come by asking again (due_again)
 SETTLED_AFTER = XT.size_of(SETTLE_AFTER)[0] * XT.size_of(SETTLE_AFTER)[1].length   # the same in nanoseconds: a session is settled at its close plus this (settled_at)
+REVISED_BY = "03:00"       # THE CLOCK TIME IN NEW YORK BY WHICH THE NIGHT'S REVISIONS ARE THERE, on every date (the module's doc: measured, they arrive from midnight to 02:59)
 _HEAD = struct.Struct("<4sII")
 _LOCKS, _LOCKS_GUARD = {}, threading.Lock()      # pack path -> its lock in this process (the pack's FileLock orders the processes): two packs append at once
 INDEX_BUDGET = 1024 * 1024 ** 2                  # bytes of the packs' indexes kept in memory: every pack's at once, with room
@@ -429,7 +439,7 @@ def _same_as_held(size, scope, root, cal, new_results, days):
 
 def settled_at(session, cal=None):
     """The moment (nanoseconds, XT.inst) from which a reply holds a session: its regular trading's end plus SETTLED_AFTER (what
-    comes later arrives through the re-check of the newest sessions)."""
+    comes later arrives by asking again: due_again)."""
     cal = cal or XT.Calendar.xnys()
     return cal.close(session) + SETTLED_AFTER
 
@@ -437,6 +447,23 @@ def settled_at(session, cal=None):
 def settled_by(t, cal=None):
     """How many of the calendar's sessions, from its first, are settled by the moment t (nanoseconds): settled_at's rule for all at once."""
     return int(np.searchsorted(_sessions(cal or XT.Calendar.xnys())[2], int(t), side="right"))
+
+
+def revised_by(now):
+    """The latest moment not after `now` (nanoseconds) at which a night's revisions are there: REVISED_BY on New York's own clock."""
+    date = XT.moment(int(now)).date()
+    at = XT.et(date.isoformat(), REVISED_BY)
+    if at > int(now):
+        at = XT.et((date - _dt.timedelta(days=1)).isoformat(), REVISED_BY)
+    return at
+
+
+def due_again(now, cal=None):
+    """THE MOMENT EACH SESSION IS DUE AGAIN, as of the moment `now` (nanoseconds; an array over the calendar's sessions): the latest passed
+    of its trading day's end plus the feed's delay and the night's revisions (revised_by). A held session last asked before it is asked again."""
+    whole = XT.day_parts(cal or XT.Calendar.xnys())[3] + FEED_DELAY       # from here a reply reaches the day's end
+    night = revised_by(now)
+    return np.where(whole <= int(now), np.maximum(whole, night), night)
 
 
 def _fold(k0, hld, ask, a0, a1, at, same, n, cal):
@@ -824,6 +851,24 @@ def _selftest():
     chk("...AND A SESSION'S SETTLING IS A FACT OF ITS OWN: settled_at and the sessions' moments both its close plus SETTLED_AFTER, SETTLE_AFTER's length",
         settled_at(d3, cal) == cal.close(d3) + SETTLED_AFTER and int(_n[1][_k]) == settled_at(d3, cal) and settled_by(settled_at(d3, cal), cal) == _k + 1 and settled_by(settled_at(d3, cal) - 1, cal) == _k and SETTLED_AFTER == XT.size_of(SETTLE_AFTER)[0] * XT.size_of(SETTLE_AFTER)[1].length,
         (settled_at(d3, cal), int(_n[1][_k])))
+    # DUE AGAIN, the expected moments written in UTC by hand: 2025-03-07 is a Friday, New York's clock goes forward on Sunday 03-09 (03:00 is 08:00
+    # UTC before, 07:00 after) and back on Sunday 2025-11-02 (07:00 before, 08:00 after)
+    utc = lambda s: XT.inst(_dt.datetime.fromisoformat(s + "+00:00"))
+    due_at = lambda s, day: int(due_again(utc(s), cal)[cal.index(day)])
+    said = [(s, day, due_at(s, day), utc(want)) for s, day, want in (
+        ("2025-03-07T21:35", "2025-03-07", "2025-03-07T08:00"),       # Friday 16:35: its day has not ended - the morning's 03:00
+        ("2025-03-08T05:14", "2025-03-07", "2025-03-07T08:00"),       # Saturday 00:14: ended, the feed not there yet
+        ("2025-03-08T05:15", "2025-03-07", "2025-03-08T05:15"),       # 00:15: the whole day has reached the feed
+        ("2025-03-08T05:20", "2025-03-06", "2025-03-07T08:00"),       # ...which says nothing of the session before
+        ("2025-03-08T07:59", "2025-03-07", "2025-03-08T05:15"),       # 02:59
+        ("2025-03-08T08:00", "2025-03-07", "2025-03-08T08:00"),       # 03:00
+        ("2025-03-09T06:59", "2025-03-07", "2025-03-08T08:00"),       # Sunday 01:59, a minute before the clock goes forward
+        ("2025-03-09T07:00", "2025-03-07", "2025-03-09T07:00"),       # ...to 03:00
+        ("2025-03-10T07:30", "2025-03-07", "2025-03-10T07:00"),       # Monday 03:30
+        ("2025-11-02T07:59", "2025-10-31", "2025-11-01T07:00"),       # Sunday 02:59, the clock gone back
+        ("2025-11-02T08:00", "2025-10-31", "2025-11-02T08:00"))]      # 03:00
+    chk("A SESSION IS DUE AGAIN AT ITS TRADING DAY'S END PLUS THE FEED'S DELAY AND AT %s NEW YORK ON EVERY DATE, on New York's own clock through both its changes: the latest of them that has passed" % REVISED_BY,
+        all(got == want for _s, _d, got, want in said), [(s, day, XT.wall(got), XT.wall(want)) for s, day, got, want in said if got != want])
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 

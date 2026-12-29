@@ -3,7 +3,7 @@ is kept as it stood a few trading days before the data's end and continued from 
 ahead, so the run to a later moment begins with the run to an earlier one, decision for decision (simulate.Run).
 
 Where it is kept: at its last decision before the start of the trading day BACK days before the last one its data reaches - the newest
-seven are asked of Polygon again every hour (ingest RECENT), so their candles still change; older ones change only when the store logs
+seven are asked of Polygon again every date (ingest RECENT), so their candles still change; older ones change only when the store logs
 a fix (candle_store.fix_seq / fixes_since: a session it held, or one before its newest, put again). A kept run is continued only while
 no fix touched a file it read (Source.files) before the moment it was kept at, and while every series it read is, through that moment, what the
 world holds now (reads_of: who a security is, what a set's line holds; 2026-11-04); otherwise it starts again. A run that stopped is never
@@ -55,7 +55,7 @@ _DAY = XT.size_named(1, "day")   # the calendar's trading day, as a size of the 
 import fileio
 import paths
 
-BACK = 8                                         # trading days before the data's last one a run is kept at (the newest seven are asked again hourly)
+BACK = 8                                         # trading days before the data's last one a run is kept at (the newest seven are asked again every date)
 class Kept(dict):
     """A kept entry as it is held in memory: a dict a weak reference can name (_Held)."""
 
