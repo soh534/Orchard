@@ -1512,9 +1512,9 @@ class Reads:
             return at if s_ is None or s_[1] <= at else int(s_[0])
         rows = {}
         for size in self.sizes:
-            M = W.matrix(ds, "full", dq.FLOOR, size, first, ended_by(size), _c.SESSION, ids=ids)
+            M = W.identity(ds, "full", dq.FLOOR, size, first, ended_by(size), _c.SESSION, ids=ids)
             rows[size] = (M, W.read_ids(M, M.m), M.m)
-        sets = sorted((kind, size, W.set_id(W.matrix(ds, kind, dq.FLOOR, size, first, ended_by(size), _c.SESSION))) for kind, size in self.sets)
+        sets = sorted((kind, size, W.set_id(W.identity(ds, kind, dq.FLOOR, size, first, ended_by(size), _c.SESSION))) for kind, size in self.sets)
         member = None
         if self.kind:
             m0 = rows[self.sizes[0]][0]
@@ -1554,10 +1554,10 @@ class Reads:
         through = lambda size: max(first, int(cut))
         if ids:
             for size in self.sizes:
-                M = W.matrix(ds, "full", dq.FLOOR, size, first, through(size), _c.SESSION, ids=ids)
+                M = W.identity(ds, "full", dq.FLOOR, size, first, through(size), _c.SESSION, ids=ids)
                 h.update(W.read_ids(M, M.m).tobytes())
         for kind, size in sorted(self.sets):
-            h.update(W.set_id(W.matrix(ds, kind, dq.FLOOR, size, first, through(size), _c.SESSION)).encode("utf-8"))
+            h.update(W.set_id(W.identity(ds, kind, dq.FLOOR, size, first, through(size), _c.SESSION)).encode("utf-8"))
         if self.kind:
             mem, by_t = W.members_of(ds, self.kind, dq.FLOOR), {m_["t"]: i for i, m_ in enumerate(ds["recs"])}
             h.update(np.asarray(mem)[[by_t[t] for t in self.names if t in by_t]].tobytes())
@@ -1691,7 +1691,7 @@ def _rig_reads(chk):
              "sell": [{"while": [{"src": "close~s/%s" % size, "what": "below", "obj": {"src": "close~sS/%s" % size}}], "exec": "next_open"}], "universe": {"kind": "sp500"}, "slots": 2}
     ranked = {"buy": [{"while": [{"src": "rank~usp500(sma:3(dollars))~s/%s" % size, "what": "top", "obj": {"num": 1}}], "exec": "next_open"}],
               "sell": [{"while": [{"src": "rank~usp500(sma:3(dollars))~s/%s" % size, "what": "top", "obj": {"num": 1}, "not": True}], "exec": "next_open"}], "universe": {"kind": "sp500"}, "slots": 2}
-    saved = (W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through, W.holder_version, Reads._seen_read)
+    saved = (W.identity, W.members_of, dq._load, _c.known_by, W.laid_through, W.holder_version, Reads._seen_read)
     Reads._seen_read = lambda self_, name_, at_, source_: "the seen as read"   # this rig's world has cells alone: what was seen is _rig_seen_read's
     read = [0]                                                      # the cells the pieces' identities read, in the last run
 
@@ -1705,7 +1705,7 @@ def _rig_reads(chk):
             if during is not None:                                  # a laying lands while the run reads: the cells and their record move under it
                 world["cols"] = during
             return got
-        W.matrix = mk
+        W.identity = mk
         W.members_of = lambda ds, kind, floor: M_
         dq._load = lambda: {"matrix": {"starts": st, "ends": en}, "mtime": (version, M_.tobytes()), "recs": [{"t": t_} for t_ in names]}   # a world built again: its facts and memberships with it
         W.holder_version = lambda ds_, size_: repr({f: v.tolist() for f, v in world["cols"].items()})                                    # the cube's record, written last at every laying: it follows its cells
@@ -1763,7 +1763,7 @@ def _rig_reads(chk):
         chk("...A LAYING LANDING WHILE A RUN READS: what that run read is kept by the world as it stood when it began, so the next run, on the world laid, reads it again - never the cells read before it under the record written after",
             p_next == p_fresh and p_next["A"] != p_was["A"], (p_next, p_fresh, p_was))
     finally:
-        W.matrix, W.members_of, dq._load, _c.known_by, W.laid_through, W.holder_version, Reads._seen_read = saved
+        W.identity, W.members_of, dq._load, _c.known_by, W.laid_through, W.holder_version, Reads._seen_read = saved
 
 
 def _rig_sets(chk, sizes):

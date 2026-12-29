@@ -58,6 +58,7 @@ Header: {"size", "scope", "fields", "scales", "null", "rows", "first", "last", "
   bring_up(log, asked=...)        the refresh's: each file there brought up to its pack or source, each file the serving program's reads asked for made (want_file)
   read_rows(path, t0, t1)         (the header, the rows in the stretch) of one generation: a write where the file stands is never half seen (_steady, _in_place)
   refresh_market(size)            every security's file of `size` brought up to the whole-market pack (returns its state)
+  version(size, scope, t0, t1)    what a read of the stretch is answered from, looked at: the same words, the same rows (no row read)
   asked(size, scope)              when each session's data was last seen: the moment the archive last asked it, by trading day
   fix_seq() / fixes_since(seq)    THE FIX LOG, until its last reader goes: every write that changes what a file holds of a session, from
                                   the first such session (no writer decides) - what a cube and a kept run ask to know whether the data they read is still the data
@@ -240,10 +241,17 @@ def _generation(fh):
     return _GENERATION.unpack(raw) if len(raw) == _GENERATION.size else (0, 0.0)
 
 
-def _head_at(fh, path, g):
-    """The header of the open file at generation g, None when it is of another format (kept while the generation and the file stand)."""
+def _file_version(fh, g):
+    """WHICH FILE, AS WRITTEN WHEN, THE OPEN FILE AT GENERATION g IS: equal at two moments exactly when no writer wrote it between them. A
+    write where the file stands moves its generation (_in_place); a file put in its place is another file of the disk (_new_file writes it
+    beside the old one, so the two never share a number), whatever its generation, its size and its time."""
     st = os.fstat(fh.fileno())
-    key = (g, st.st_mtime_ns, st.st_size)
+    return g, st.st_ino, st.st_mtime_ns, st.st_size
+
+
+def _head_at(fh, path, g):
+    """The header of the open file at generation g, None when it is of another format (kept while the file is the one read: _file_version)."""
+    key = _file_version(fh, g)
     hit = _HEADS.get(str(path))
     if hit is not None and hit[0] == key:
         return hit[1]
@@ -1408,6 +1416,38 @@ def _read(size, scope, t0, t1, arch, root, at, want):
     if len(pieces) > 1 and (np.diff(m[:, 0]) < 0).any():
         m = m[np.argsort(m[:, 0], kind="stable")]
     return columns(m), rd
+
+
+def version(size, scope, t0, t1, arch=None, root=None, at=None):
+    """WHAT A READ OF [t0, t1) IS ANSWERED FROM, LOOKED AT AND NEVER STAMPED: (the words, whether the stretch reaches a session the feed is
+    still filling). Equal words at two moments: read answers the same rows at both. The words: the file as written (_file_version, the
+    one its header is kept by), and of a file built from another its source's; the newest frame of the pack that holds a session settled
+    (both an append-only list's: a frame that holds one stands after every frame before it, so any session newly held or put again moves
+    it, and a confirmation, which holds nothing, does not); and, where the stretch reaches the session under way, the market's reply as of
+    `at` or the name's tail, by the moment it was asked. None while a file is being written, or was left part done by a writer that died:
+    nothing read then is kept. No writer is asked to say that it wrote."""
+    src = size if published(size, arch) else source_of(size, None, arch)
+    words = []
+    for z in dict.fromkeys((size, src)):
+        try:
+            with fileio.open_read(path_of(z, scope, root), 0) as fh:
+                g = _generation(fh)[0]
+                if g & 1:
+                    return None
+                words.append((z, _file_version(fh, g)))
+        except FileNotFoundError:
+            words.append((z, None))
+    if market(src, arch):
+        words.append(max((market_state(src, root).get("held") or {}).values(), default=-1))
+    else:
+        held = arc.by_session(archive_size(src), scope, arch)[1]
+        words.append(int(held.max()) if len(held) else -1)
+    t1 = XT.by_now(t1)
+    under = reply(size, root, at) if market(size, arch) else _tail_standing(size, scope, arch, root)
+    filling = under is not None and int(under["since"]) < t1
+    if filling:
+        words.append((under["session"], int(under["asked"]), len(under["rows"])))
+    return tuple(words), filling
 
 
 def _whole_sessions_end(t0, stop):

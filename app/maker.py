@@ -18,7 +18,7 @@ THE USER'S RUNS ARE MADE BEFORE THEY ARE ASKED (2026-12-16: a rule over a long h
 the engine drops every kept run, so the first ask after it waited for each whole): a run is a derivation of the world, the rule and the code, like
 a tree, and becomes new when one of them moves. Each round, after the tables and the trees, the user's runs are made: every /backtest ask of each
 browser's newest page open (a rule on a chart, the Strategy pane) - at each choice of the chart's candle-size menu (index.html's, read where it is defined), the one the ask stands on first, then by the count of
-candles, fewest first - each through the very door the ask reads it by (strategy.served of strategy.asked), so the kept files are the ones the
+candles, fewest first - each through the very door the ask reads it by (strategy.runs_asked of strategy.asked: the runs strategy.served reads), so the kept files are the ones the
 ask reads. The saved strategies' books are not among them: the refresh makes each with the world (refresh._books), one maker of one
 fact. THE MACHINE'S WORK GIVES WAY: the maker stands below the servers that answer the user (env), and a making of a key that a process above it asks lets go
 at its next step, what it crossed kept, the ask going on from there (kept.outranked). A GATE, A LANDING AND THE NIGHTLY ARE NEVER DISTURBED:
@@ -228,10 +228,19 @@ def what_the_user_runs(menu=None, first=None, end=None):
     return uniq
 
 
-def _served(q):
-    """The user's run, made through the door the ask reads it by: the server's /backtest reading (strategy.asked) and its reply's run (strategy.served)."""
+def _runs_door():
+    """THE DOOR A ROUND MAKES THE USER'S RUNS THROUGH: an ask read as the server reads it (strategy.asked) and the runs its reply is made from
+    made (strategy.runs_asked), each once a round however many asks name it - a book over a universe is one run on a chart of any candles.
+    The reply is the page's to ask for: nothing of it is worked out here."""
     import strategy as S
-    S.served(S.asked(q))
+    looked = set()
+
+    def door(q):
+        for name, make in S.runs_asked(S.asked(q)).items():
+            if name not in looked:
+                make()
+                looked.add(name)
+    return door
 
 
 _REFUSED = set()                                         # the runs whose ask is refused (a size past what the machine runs, a strategy no ask can make): said once by this process
@@ -244,7 +253,7 @@ def make_runs(asks, log=print, door=None, doing=None):
     import threading
     import derivations as D
     import supervisor_doing as SD
-    door = _served if door is None else door
+    door = _runs_door() if door is None else door
     doing = SD.written if doing is None else doing
     made = []
     d = doing()

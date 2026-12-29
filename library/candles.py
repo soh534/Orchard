@@ -429,6 +429,21 @@ class StoreRecord(Record):
             out[lo - k0:hi - k0 + 1] = _read_ids(self.size, scope, cs.reading(self.size, scope, int(firsts[lo - k0]), int(ends[hi - k0]), at=at), firsts[lo - k0:hi - k0 + 1])
         return out
 
+    def version(self, k0, k1, at=None):
+        """WHAT ITS READ OF TRADING DAYS k0..k1 IS ANSWERED FROM (candle_store.version of each of its tickers' stretches), and whether they
+        reach a session the feed is still filling; None while a file of it is being written."""
+        import candle_store as cs
+        firsts, ends = _days(self.cal, k0, k1)
+        words, filling = [], False
+        for lab, scope, lo, hi in self._labels(k0, k1):
+            got = cs.version(self.size, scope, int(firsts[lo - k0]), int(ends[hi - k0]), at=at)
+            if got is None:
+                return None
+            k = self._under_way(lab)                     # the day a tail is held for (holds): the clock's, so it is one of the words
+            words.append((scope, lo, hi, got[0], k if k is not None and lo <= k <= hi else None))
+            filling = filling or got[1]
+        return tuple(words), filling
+
     def read_reading(self, k0, k1, at=None):
         """Its candles of trading days k0..k1 and what they were made of, one identity a day, of the same reads (candle_store.read_reading).
         A reading is of the store's rows: a world holding cells of these days would answer them, and is refused (the laying reads through
@@ -1055,6 +1070,31 @@ def reading(sid, size, t0, t1, world):
     return rd["k0"], rd["firsts"], rd["ids"]
 
 
+def version(sid, size, t0, t1, ds):
+    """WHAT THE STORE ANSWERS A SECURITY'S CANDLES OF `size` OVER [t0, t1) FROM, LOOKED AT WITHOUT READING A ROW: (the words, whether the
+    stretch reaches a session the feed is still filling), or None while a file of it is being written. Every record that serves the size
+    says its own (StoreRecord.version), so whichever of them cover takes a day from, the same words are the same candles. A look, cheaper
+    than a reading and wider: words that moved say only that the reading is to be asked (reading: exact, session by session)."""
+    rd = {"rows": False, "version": None}
+    _stored(sid, ds, _cal(), size, t0, t1, None, False, False, None, rd)
+    return rd["version"]
+
+
+def _held_version(recs, size, cal, k0, k1, t1):
+    """version's word: what every record serving `size` says of the trading days k0..k1 a read takes (StoreRecord.version), or None while a
+    file of one is being written."""
+    words, filling = [(k0, k1)], False
+    for r in recs:
+        if not serves(r, size, cal):
+            continue
+        got = r.version(k0, k1, t1)
+        if got is None:
+            return None
+        words.append((r.size, got[0]))
+        filling = filling or got[1]
+    return tuple(words), filling
+
+
 def _held_reading(recs, size, cal, k0, k1, t1, ids):
     """reading's choice: for each day the largest record serving `size` that holds it now, its reading written into `ids`."""
     rest = set(range(k0, k1 + 1))
@@ -1075,9 +1115,13 @@ def _held_reading(recs, size, cal, k0, k1, t1, ids):
 
 def _stored(sid, ds, cal, size, t0, t1, parts, pool, flow, progress, rd=None):
     """The security's candles of `size` over [t0, t1) from the store and the feed's reply (see rows). `rd`: a reading asked
-    (read_reading, reading) - its days' first index and their identities written into it; {"rows": False} reads no row."""
+    (read_reading, reading) - its days' first index and their identities written into it; {"rows": False} reads no row; with a "version"
+    asked, what it is answered from alone is written (version)."""
     k0, k1 = days_for(cal, size, t0, t1)
     ids = None
+    if rd is not None and "version" in rd:
+        rd["version"] = _held_version(store_records(sid, ds, cal, progress, size) if k1 >= k0 else [], size, cal, k0, k1, t1)
+        return None
     if rd is not None:
         ids = rd["ids"] = np.full(max(0, k1 - k0 + 1), NOTHING_READ, dtype=np.int64)
         rd["k0"], rd["firsts"] = k0, _days(cal, k0, k0 + len(ids) - 1)[0]

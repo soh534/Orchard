@@ -439,6 +439,20 @@ def run(cfg):
     return served(cfg)[1]()
 
 
+def runs_of(cfg):
+    """THE RUNS A MIX IS MADE OF, the saved mix read once: (the mix, its sleeves, [(the sleeve, the config of one of its strategies' runs)]), as
+    the ask's window and candles say them (`cfg` normalized). A run's sleeve is that very one of the sleeves beside it (_reply finds it so)."""
+    import strategy as S
+    name = cfg.get("name") or ""
+    M = every().get(name)
+    if M is None:
+        raise ValueError("no saved mix named %r" % name)
+    check(M)
+    of_mix = sleeves_of(M)
+    return M, of_mix, [(sl, S.normalize({"strategy": "signal", "view": "chart", "t0": int(cfg["t0"]), "t1": int(cfg["t1"]), "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": cfg["res"], "own": None}))
+                       for sl in of_mix for spec in sl["specs"]]
+
+
 def served(cfg):
     """THE MIX'S REPLY AND THE KEY IT IS KEPT BY (strategy.served, the same shape; `cfg` normalized there): the saved mix's sleeves run by
     the engine through the moment its data reaches (strategy.reads_through: the pane's list and a chart's boxes one run), cut at the window's
@@ -447,23 +461,17 @@ def served(cfg):
     import derivations as D
     import strategy as S
     name = cfg.get("name") or ""
-    M = every().get(name)
-    if M is None:
-        raise ValueError("no saved mix named %r" % name)
-    check(M)
+    M, of_mix, asked = runs_of(cfg)
     res, t0, t1 = cfg["res"], int(cfg["t0"]), int(cfg["t1"])
     cal = XT.Calendar.xnys()
     now = XT.now_ns()
-    of_mix = sleeves_of(M)
     runs, rkeys, reads_ = [], [], []
-    for i_sl, sl in enumerate(of_mix):
-        D.count(i_sl, len(of_mix))                                            # a first read of every pair counts its sleeves, and stops on a cancel between them
-        for spec in sl["specs"]:
-            cfg_s = S.normalize({"strategy": "signal", "view": "chart", "t0": t0, "t1": t1, "ticker": "", "spec": spec, "col": spec, "signalExec": "open", "side": "", "res": res, "own": None})
-            rk, (books, halted, own) = S._keyed_run(cfg_s, S.reads_through(S.own_size(cfg_s), now))   # every sleeve read through the moment its data reaches: the pane's list and a chart's boxes one run (THE TRADES OF A WINDOW ARE THE FILLS BY ITS END)
-            runs.append((sl, cfg_s, books, halted, own))
-            rkeys.append(rk)
-            reads_.append(S._run_reads(S._run_cfg(cfg_s)))
+    for i_run, (sl, cfg_s) in enumerate(asked):
+        D.count(i_run, len(asked))                                            # a first read of every pair counts its runs, and stops on a cancel between them
+        rk, (books, halted, own) = S.run_reached(cfg_s, now)   # every sleeve read through the moment its data reaches: the pane's list and a chart's boxes one run (THE TRADES OF A WINDOW ARE THE FILLS BY ITS END)
+        runs.append((sl, cfg_s, books, halted, own))
+        rkeys.append(rk)
+        reads_.append(S._run_reads(S._run_cfg(cfg_s)))
     ds = dq._load()
     spy = S.bench_of(cfg, ds)                                                # THE BENCHMARK (2026-10-25; by its id, 2026-11-10): a security held outright, none when the ask names none
     g0 = XT.back(cal, t0, 2, res if cfg["view"] == "chart" else S.own_res(cal, [o_ for _s, _c, _b, _h, o_ in runs]))   # the pane's at its own candles: none of them cut where the history meets the span

@@ -956,6 +956,17 @@ def _run_reads(cfg):
     return _one_reads(cfg)
 
 
+def run_name(cfg):
+    """WHICH RUN A CONFIG ASKS FOR, WHATEVER IT WILL READ: what its key says beside the identity of its read (_keyed_run) - a book over a
+    universe by its rule and the sizes it reads, its slots the book's accounting, no part of what each name did, and nothing of the chart
+    that asks; a run on one chart by its strategy, its subject and its candles."""
+    if _shares_of(cfg) != "one":
+        cfg = _run_cfg(cfg)
+        kept_as = json.dumps({k_: v_ for k_, v_ in _rule_of(cfg).items() if k_ != "slots"}, sort_keys=True, default=str)
+        return ("reads", reads_key(cfg)), kept_as, str(cfg.get("own"))
+    return (("reads", reads_key(cfg)),) + tuple((k, str(cfg.get(k))) for k in ("strategy", "spec", "own", "ticker", "col", "signalExec", "side"))
+
+
 def _keyed_run(cfg, cut):
     """THE RUN THROUGH `cut` AND THE KEY IT IS KEPT BY - what it read through that moment (Reads.whole), never the world's version: ->
     (key, (books, halted, own))."""
@@ -964,13 +975,13 @@ def _keyed_run(cfg, cut):
     cal = XT.Calendar.xnys()
     cut = int(cut)
     uni = _shares_of(cfg) != "one"                                                          # A BOOK OVER A UNIVERSE IS ONE RUN (2026-11-03): the chart's ticker, column and side name nothing of it - the Strategy pane and every chart's chip read the same run
+    name = run_name(cfg)
     cfg = _run_cfg(cfg)
     if uni:                                                                                # A RUN IS KEPT BY WHAT IT READ (2026-11-04): a rebuild of the world that moved no candle moves nothing; its slots are the book's accounting, no part of what each name did
         rule_ = _rule_of(cfg)
-        kept_as = json.dumps({k_: v_ for k_, v_ in rule_.items() if k_ != "slots"}, sort_keys=True, default=str)
-        key = (KP.run_code(), KP.KEPT_AS, run_read_id(rule_, cfg["res"], cut), ("reads", reads_key(cfg)), kept_as, str(cfg.get("own")))   # KEPT BY WHAT IT READ THROUGH THAT MOMENT (2026-11-13): a slot begun with nothing in it moves nothing, a candle it read moving moves it   # A KEPT RUN NAMES THE CODE THAT MADE IT (2026-11-05, proved red: a changed engine read 136 fills its own making has as 1,349, until the next candle moved the cut, and on the frozen world until the world moved)
+        key = (KP.run_code(), KP.KEPT_AS, run_read_id(rule_, cfg["res"], cut)) + name   # KEPT BY WHAT IT READ THROUGH THAT MOMENT (2026-11-13): a slot begun with nothing in it moves nothing, a candle it read moving moves it   # A KEPT RUN NAMES THE CODE THAT MADE IT (2026-11-05, proved red: a changed engine read 136 fills its own making has as 1,349, until the next candle moved the cut, and on the frozen world until the world moved)
     else:
-        key = (one_read_id(cfg, cut), ("reads", reads_key(cfg))) + tuple((k, str(cfg.get(k))) for k in ("strategy", "spec", "own", "ticker", "col", "signalExec", "side"))
+        key = (one_read_id(cfg, cut),) + name
     answered.kept(key)                                                                     # THE RUN ANSWERS BY ITS KEY (answered.py): what it read is that key's, never the reader's own
     hit = _RUNS.get(key)
     if hit is not None:
@@ -982,7 +993,7 @@ def _keyed_run(cfg, cut):
             return _signal_runs(cfg, src, cal, cut)
         raise ValueError("unknown strategy %r" % cfg["strategy"])
     if uni:
-        return key, _shared_run(key, _run_path(kept_as, reads_key(cfg), KP.run_code() + KP.KEPT_AS), make)
+        return key, _shared_run(key, _run_path(name[1], reads_key(cfg), KP.run_code() + KP.KEPT_AS), make)
     with KP.holding() as held:
         out = _HeldRun(make(), held)
     return key, _RUNS.put(key, out)
@@ -1451,13 +1462,8 @@ def served(cfg):
         return _served(cfg)
 
 
-def _served(cfg):
-    cfg = normalize(cfg)
-    if cfg["strategy"] == "mix":
-        import mix as _mix
-        return _mix.served(cfg)
-    strat = STRATEGIES[cfg["strategy"]]
-    cal = XT.Calendar.xnys()
+def _run_asked(cfg):
+    """A normalized ask of one strategy as the config its run is made from, refused in words where no run can be."""
     ds = dq._load()
     if cfg["strategy"] == "signal":
         if not cfg.get("spec"):
@@ -1470,7 +1476,45 @@ def _served(cfg):
             raise ValueError("the Signal test of an indicator trades one stock, and %s is a group's line" % cfg["ticker"].lstrip("\u2300"))
         elif cfg["ticker"] not in ds["by_t"]:
             raise dq.NoSuchSecurity(cfg["ticker"])
-    rkey, (books, halted, own) = _keyed_run(cfg, reads_through(own_size(cfg), XT.now_ns()))
+    return cfg
+
+
+def run_reached(cfg, now):
+    """THE RUN OF A CONFIG AS A REPLY READS IT: through the moment its data reaches by `now` (reads_through) -> (key, (books, halted, own))."""
+    return _keyed_run(cfg, reads_through(own_size(cfg), now))
+
+
+def runs_asked(cfg):
+    """THE RUNS A /backtest ASK IS ANSWERED FROM, WITHOUT ITS REPLY: {its name (run_name): make()} - a strategy's one, a mix's every sleeve's -
+    each the very run served() reads. The window, the chart's candles and what is priced beside a run are the reply's: two asks naming one
+    run ask for it once (the machine's maker, app/maker.py)."""
+    import engine_chart as _ec
+    with _ec.decoding():
+        cfg = normalize(cfg)
+        if cfg["strategy"] == "mix":
+            import mix as _mix
+            cfgs = [c for _sl, c in _mix.runs_of(cfg)[2]]
+        else:
+            cfgs = [_run_asked(cfg)]
+        return {run_name(c): (lambda c=c: _made(c)) for c in cfgs}
+
+
+def _made(cfg):
+    import engine_chart as _ec
+    with _ec.decoding():
+        run_reached(cfg, XT.now_ns())
+
+
+def _served(cfg):
+    cfg = normalize(cfg)
+    if cfg["strategy"] == "mix":
+        import mix as _mix
+        return _mix.served(cfg)
+    strat = STRATEGIES[cfg["strategy"]]
+    cal = XT.Calendar.xnys()
+    ds = dq._load()
+    cfg = _run_asked(cfg)
+    rkey, (books, halted, own) = run_reached(cfg, XT.now_ns())
     bench_id = bench_of(cfg, ds)
     bench = cfg["ticker"] if cfg["strategy"] == "signal" and cfg["ticker"] else bench_id
     beside = ([cfg["ticker"]] if cfg.get("ticker") else []) + ([bench] if bench else [])
@@ -2161,6 +2205,7 @@ def _selftest():
     _rig_run_reach(chk)
     _rig_one_cut(chk)
     _rig_kept_after(chk)
+    _rig_runs_asked(chk)
     _rig_makings(chk)
     _rig_gives_way(chk)
     _rig_turn_files(chk)
@@ -2200,6 +2245,63 @@ def _rig_kept_after(chk):
         _sh.rmtree(td, ignore_errors=True)
     chk("A RUN'S DISK COPY IS WRITTEN ONCE ITS ASKERS HAVE IT: its write held back, the ask returns with the run and no copy yet; a read of its path in this process waits for the copy, then reads it",
         returned and waited and read_back, (returned, waited, read_back))
+
+
+def _rig_runs_asked(chk):
+    """THE PAGE'S ASK AFTER THE MAKER'S ROUND IS A LOOK: a round through the maker's own door (runs_asked) over a book asked at three chart sizes
+    and in the Strategy pane, and a mix of two books, one of them the same; then each ask through served(), the makings in memory gone as in
+    another process - what each makes, and that the reply's key holds the very run the round left on disk."""
+    import scratch
+    import mix as MX
+    import rules as RL
+    global RUN_READ
+    cal = XT.Calendar.xnys()
+    day = XT.size_named(1, "day")
+    P = [cal.parts(d) for d in [d for d in cal.dates if d.startswith("2026-06-")][:4]]
+    rows = lambda n: [{"while": [{"src": "close~s/%s" % day, "what": "above", "obj": {"src": "sma:%d~s/%s" % (n, day)}}], "exec": "next_open"}]
+    spec = lambda n: RL.encode({"buy": rows(n), "sell": rows(n), "universe": {"list": ["A@2018-01-02"]}, "slots": 1})
+    one, two = spec(3), spec(4)
+    made = []
+    saved = (XT.now_ns, _c.known_by, dq._load, RUN_READ, globals()["_signal_runs"], paths.KEPT, MX.every, MX.sleeves_of, MX.reads)
+    M = {"sleeves": [{"name": "one", "allocation": 0.5}, {"name": "two", "allocation": 0.5}], "reset": MX.NEVER, "borrowing": 0.0}
+    ask = lambda view, res, sp=one, **k: dict({"strategy": "signal", "t0": int(P[0][1]), "t1": int(P[3][2]), "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": res, "own": None, "name": "", "benchmark": None, "view": view}, **k)
+    asks = [ask("chart", XT.size_named(n, u)) for n, u in ((1, "hour"), (4, "hour"), (1, "day"))] + [ask("pane", day), ask("pane", day, "", strategy="mix", name="both")]
+    try:
+        XT.now_ns = lambda: int(P[3][3])
+        _c.known_by = lambda t: (int(P[3][3]), None)
+        dq._load = lambda: {"mtime": ("rig", 1.0), "matrix": {"starts": np.asarray([P[0][0]], dtype=np.int64)}, "by_t": {}, "recs": []}
+        RUN_READ = lambda rule_, res_, cut_: "the cells as they stand through %d" % cut_
+        globals()["_signal_runs"] = lambda cfg_, src_, cal_, end_: (made.append(cfg_["spec"]), ([("A@2018-01-02", [])], None, day))[1]
+        paths.KEPT = Path(scratch.folder(prefix="orchard-runsasked-"))
+        MX.every = lambda path=None: {"both": M}
+        MX.sleeves_of = lambda M_: [{"name": n, "allocation": 0.5, "specs": [sp], "shares": None} for n, sp in (("one", one), ("two", two))]
+        MX.reads = lambda name: name
+        _RUNS.clear()
+        named, looked = [], {}
+        for q in asks:
+            for name, make in runs_asked(dict(q)).items():
+                named.append(name)
+                if name not in looked:
+                    looked[name] = make()
+        by_round = list(made)
+        t0 = time.time()
+        while makings() and time.time() - t0 < 10:                      # a turn is let go once its run is on disk and its peak recorded: the round is over then, and nothing of it reaches the next rig
+            time.sleep(0.05)
+        _RUNS.clear()
+        del made[:]
+        replies = [served(dict(q)) for q in asks]
+        keys = [key_ for key_, _make in replies]
+        reply_was, MX._reply = MX._reply, lambda cfg_, M_, name_, of_mix, runs, *a, **k: [len([r for r in runs if r[0] is sl]) for sl in of_mix]
+        try:
+            by_sleeve = replies[-1][1]()
+        finally:
+            MX._reply = reply_was
+    finally:
+        XT.now_ns, _c.known_by, dq._load, RUN_READ, globals()["_signal_runs"], paths.KEPT, MX.every, MX.sleeves_of, MX.reads = saved
+        _RUNS.clear()
+    chk("A ROUND MAKES EACH RUN ONCE, WHOEVER NAMES IT: one book on three charts' candles, in its pane and in a mix beside another - two runs named, two made", len(named) == 6 and len(looked) == 2 and sorted(by_round) == sorted([one, two]), (len(named), len(looked), len(by_round)))
+    chk("...AND THE PAGE'S ASK AFTER IT MAKES NONE: every one of those asks through served() and the mix's, in a process that holds nothing in memory, reads the run the round left", made == [] and len(keys) == len(asks), made)
+    chk("...AND A MIX'S REPLY FINDS EACH SLEEVE'S RUN: the runs handed to it name the very sleeves it accounts, one run each here", by_sleeve == [1, 1], by_sleeve)
 
 
 def _rig_one_cut(chk):
@@ -2703,4 +2805,5 @@ def _rig_turn_files(chk):
 if __name__ == "__main__":
     import sys
     if "--selftest" in sys.argv:
-        _selftest()
+        import strategy as one_                                         # the one module mix and every other reader import (the entry of world.py says why): what a rig stands in is theirs too
+        one_._selftest()
