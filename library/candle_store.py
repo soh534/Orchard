@@ -16,6 +16,11 @@ often the vendor was asked again and answered the same (_behind_pack); new frame
 after the file's last - their rows appended; a frame holding an earlier session (Polygon corrected it) - its rows put in place; which
 sessions moved is asked of the file's table.
 
+THE HOLDER ASKED LAST IS THE ONE READ: a session of a name asked per name may have two holders, the archive's pack and the feed's last reply, kept
+beside the files as a tail of that name and that session ({size}/tails/{name}/{session}.tail). A reader takes each session whole from the one asked
+later, two moments compared at every read (_feed_holds); a session is seen as far as the later of the two saw (_standing); and the refresh takes
+down a tail the archive was asked later than, telling the fix log (take_down_tails).
+
 THE WHOLE MARKET'S PACK: where the archive holds a whole-market pack for a size (a session's candles of every security in one reply), it
 is the source of every security's file of that size - refresh_market writes each session the pack holds into the files of the securities
 that traded in it (a later session appended, a corrected one put in place, a security dropped from a session removed), its own state in
@@ -544,8 +549,6 @@ def refresh(size, scope, arch=None, root=None):
             return h
         if h is not None and pack[0] < h["frames"]:          # another pack than the one it was made from: the whole file, from this one
             h = None
-        tl = _tail_file(size, scope, root)
-        settling = tl["session"] if tl is not None and tl["session"] in held else None   # the session under way, in the pack now: a cube may have laid the feed's numbers, and only the log says they moved (world._rewritten)
         pk = {"frames": pack[0]}
         if h is not None:
             if tab is None:                                  # rows written by code that knows no table: the one writer makes it from them
@@ -555,23 +558,18 @@ def refresh(size, scope, arch=None, root=None):
             if changed:                                      # new sessions or corrected ones
                 rows = encode(arc.read_sessions(asz, scope, changed, arch, places=held), size, "%s %s" % (size, scope))
                 moved = _moved_sessions(tab, changed, rows)
-            told = moved[:1] + ([settling] if settling is not None and settling in changed else [])
-            if told:                                         # NO WRITER DECIDES WHETHER A CHANGE DESERVES A NOTE: every session whose rows the write changes, appended or put again, from the first; the session settling from the feed's tail too (a cube may have laid the feed's numbers) - logged before it is written
-                log_fix(size, scope, min(told), root)
-            if moved:                                        # their rows put in place (_put), from the first that moved through the last, with the pack named, one generation
+            if moved:                                        # NO WRITER DECIDES WHETHER A CHANGE DESERVES A NOTE: every session whose rows the write changes, appended or put again, from the first - logged before it is written (a session read from the feed's tail until now: take_down_tails)
+                log_fix(size, scope, moved[0], root)
+                # their rows put in place (_put), from the first that moved through the last, with the pack named, one generation
                 span = _session_stretches([moved[0], moved[-1]])
                 h = _put(size, scope, changed[changed.index(moved[0]):changed.index(moved[-1]) + 1], rows[(rows[:, 0] >= span[0, 0]) & (rows[:, 0] < span[1, 1])], root, pk)
             else:
                 h = _write_in_place(path, dict(h, **pk), tab)
-            if settling is not None:
-                _tail_path(size, scope, root).unlink(missing_ok=True)
             return h
         rows = encode(arc.read_sessions(asz, scope, sorted(held), arch, places=held), size, "%s %s" % (size, scope))   # the whole file, from the archive
-        told = [x for x in (settling, _first_unlike(path, rows) if path.exists() else None) if x is not None]
-        if told:                                             # a file of another format written again: from the first session whose rows differ from what it held; and a cube can have laid the feed's numbers with no file of the name yet
-            log_fix(size, scope, min(told), root)
-        if settling is not None:
-            _tail_path(size, scope, root).unlink(missing_ok=True)
+        told = _first_unlike(path, rows) if path.exists() else None
+        if told is not None:                                 # a file of another format written again: from the first session whose rows differ from what it held
+            log_fix(size, scope, told, root)
         tab = held_sessions(rows)
         h = dict({"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(len(rows))}, **pk, **_ends(tab, len(rows)))
         return _new_file(path, h, rows, tab)
@@ -798,68 +796,125 @@ def _put(size, scope, days, rows, root, extra=None):
 _TAILS = Memo(4096)                               # str(its path) -> (its stat, the tail as this process read it)
 
 
-def _tail_path(size, scope, root):
-    p = path_of(size, scope, root)
-    return p.with_name(p.name[:-4] + ".tail")
+TAILS = "tails"                                   # the folder of a size's tails: {size}/tails/{the name's file name}/{session}.tail
+
+
+def _tails_dir(size, scope, root):
+    return _root(root) / size / TAILS / arc.stem(scope)
 
 
 def tail(size, scope, session, since, rows, reach, asked_at, root=None, arch=None):
-    """THE SESSION UNDER WAY OF A RECORD ASKED PER NAME, A FILE OF ITS OWN (the feed's reply received and added to the one format; 2026-11-04, A READER NEVER WRITES A NAME'S FILE: a live read
-    wrote it into the name's file under the store's locks): `rows` (encode()d; the candles of the trading day under way so far, none when nothing has traded) with the session, that day's start (`since`), how far the reply reaches and when it was asked,
-    replaced whole by the next reply, never read once the session is in the pack. A size kept as whole-market replies has none: its session under way is the market's one reply (put_reply). A frozen instance writes nothing."""
+    """THE FEED'S REPLY FOR ONE SESSION OF A RECORD ASKED PER NAME, A FILE OF ITS OWN (the feed's reply received and added to the one format; 2026-11-04, A READER NEVER WRITES A NAME'S FILE: a live read
+    wrote it into the name's file under the store's locks): `rows` (encode()d; the candles of the trading day so far, none when nothing has traded) with the session, that day's start (`since`), how far the reply reaches and when it was asked,
+    replaced whole by the session's next reply. A TAIL IS OF A NAME AND A SESSION: a trading day begins at the moment the one before it ends, while the archive has yet to ask that one to its end - the new day's reply takes nothing of the day before.
+    Read while the feed is the holder asked last (_standing). A size kept as whole-market replies has none: its session under way is the market's one reply (put_reply). A frozen instance writes nothing."""
     if market(size, arch):
         raise ValueError("%s %s: the session under way of a whole-market size is the market's one reply, never a file's tail" % (size, scope))
     if XT.frozen():
         return
-    p = _tail_path(size, scope, root)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fileio.write_bytes(p, json.dumps({"session": session, "since": int(since), "reach": int(reach), "asked": int(asked_at), "rows": len(rows)}).encode("utf-8") + b"\n" + rows.tobytes())
+    d = _tails_dir(size, scope, root)
+    with fileio.FileLock(d / "tails.lock"):                  # the refresh takes a tail down under it (take_down_tails): never one just written
+        fileio.write_bytes(d / (session + ".tail"), json.dumps({"session": session, "since": int(since), "reach": int(reach), "asked": int(asked_at), "rows": len(rows)}).encode("utf-8") + b"\n" + rows.tobytes())
     _answered(size, scope, root)
 
 
-def _tail_file(size, scope, root=None):
-    """The tail file as it stands, {session, since, reach, asked, rows (int64 [n, 9])}, or None. One stat an ask."""
-    p = _tail_path(size, scope, root)
+def _tail_files(size, scope, root=None):
+    """The name's tail files as they stand, by session: [(the path, {session, since, reach, asked, rows (int64 [n, 9])})]. One listing an ask."""
+    out = []
     try:
-        st = fileio.stat(p)
+        with os.scandir(_tails_dir(size, scope, root)) as it:
+            found = sorted(((e.path, e.stat()) for e in it if e.name.endswith(".tail")), key=lambda x: x[0])
+    except FileNotFoundError:                            # none
+        return out
+    for p, st in found:
         stamp = (st.st_mtime_ns, st.st_size)
-        hit = _TAILS.get(str(p))
-        raw = fileio.read_bytes(p) if hit is None or hit[0] != stamp else None
-    except FileNotFoundError:                            # none, or the session settled and the refresh took it between the two
-        return None
-    if raw is not None:
-        cut = raw.index(b"\n")
-        d = json.loads(raw[:cut].decode("utf-8"))
-        d["rows"] = np.frombuffer(raw, dtype=np.int64, offset=cut + 1, count=d["rows"] * len(FIELDS)).reshape(d["rows"], len(FIELDS))
-        hit = (stamp, d)
-        _TAILS.put(str(p), hit)
-    return hit[1]
+        hit = _TAILS.get(p)
+        if hit is None or hit[0] != stamp:
+            try:
+                raw = fileio.read_bytes(p)
+            except FileNotFoundError:                    # the refresh took it down between the two
+                continue
+            cut = raw.index(b"\n")
+            d = json.loads(raw[:cut].decode("utf-8"))
+            d["rows"] = np.frombuffer(raw, dtype=np.int64, offset=cut + 1, count=d["rows"] * len(FIELDS)).reshape(d["rows"], len(FIELDS))
+            hit = (stamp, d)
+            _TAILS.put(p, hit)
+        out.append((Path(p), hit[1]))
+    return out
 
 
-def _tail_standing(size, scope, arch, root):
-    """The tail file of a name asked per name while its session is under way, {session, since, reach, asked, rows}: once the session is in the pack it is the pack's. A frozen instance has none."""
+def archive_asked(size, scope, session, arch=None):
+    """The moment (nanoseconds) the archive last asked one session of a name asked per name and held it settled, NEVER when it has not: asked()'s fact for one session, by the archive's own name for it."""
+    sec = arc.asked(archive_size(size), scope, arch).get(session)
+    return NEVER if sec is None else int(np.rint(sec * XT.NS))
+
+
+def _feed_holds(size, scope, session, asked_at, arch):
+    """THE HOLDER ASKED LAST IS THE ONE READ, said here alone: of a session both the feed and the archive are asked for, whether the feed's answer,
+    asked at `asked_at`, is the one read - asked later than the archive last asked the session, or the archive never
+    asked it settled. A reply holds the trading day so far, so of two the later holds all the earlier does and what came between. Two moments compared, at every read: no file's being there says it."""
+    return int(asked_at) > archive_asked(size, scope, session, arch)   # NEVER lies before every moment
+
+
+def _standing(size, scope, arch, root):
+    """THE TAILS READ OF A NAME ASKED PER NAME, by session: each {session, since, reach, asked, rows} whose session the feed holds (_feed_holds). Its
+    reach is HOW FAR THE SESSION IS SEEN: the later of how far its own reply reached (its last candle's end, when that is earlier than the ask less the
+    delay) and the archive's last ask less the delay - both true, so what a session was seen through never steps back when the feed is asked. A frozen instance has none."""
     if XT.frozen() or market(size, arch) or not published(size, arch):
-        return None
-    t = _tail_file(size, scope, root)
-    return None if t is None or t["session"] in arc.held(archive_size(size), scope, arch) else t
+        return []
+    out = []
+    for _p, t in _tail_files(size, scope, root):
+        if _feed_holds(size, scope, t["session"], t["asked"], arch):
+            last = archive_asked(size, scope, t["session"], arch)
+            out.append(dict(t, reach=max(t["reach"], last - arc.FEED_DELAY)) if last != NEVER else t)
+    return out
 
 
-def tail_of(size, scope, root=None, arch=None, at=None):
-    """The record's session under way - (session, reach, asked_at) - or None when none is known (a frozen instance has none: the feed is not its): of a size kept as whole-market replies, the market's reply as of `at` (reply: a name it holds no candle of
-    has traded nothing yet, as far as the reply reached); of any other, the file's tail."""
+def take_down_tails(arch=None, root=None, failed=None):
+    """A TAIL WHOSE SESSION THE ARCHIVE WAS ASKED FOR LATER IS TAKEN DOWN, THE REFRESH PROCESS'S ALONE (bring_up): the log told from its session, then the
+    file removed - a kept run may have read the feed's numbers, and only the log says they moved. By looking at the tails, never by a file's work: the
+    archive's later ask may have been answered by the same candles, which brings a name's file nothing. Looked at again under the tails' lock, so a reply laid
+    meanwhile stands; a reader before it is taken down reads the archive by the same rule (_standing). `failed(size, scope, ex)`: one name's failure, said, the rest going on. -> how many."""
+    n = 0
     if XT.frozen():
-        return None
+        return n
+    for size in sizes(arch):
+        if market(size, arch):
+            continue
+        d = _root(root) / size / TAILS
+        for stem in sorted(os.listdir(d)) if d.exists() else []:
+            scope = arc.scope_of(stem)
+            try:
+                fallen = lambda: [(p, t) for p, t in _tail_files(size, scope, root) if not _feed_holds(size, scope, t["session"], t["asked"], arch)]
+                if not fallen():
+                    continue
+                with fileio.FileLock(d / stem / "tails.lock"):
+                    for p, t in fallen():
+                        log_fix(size, scope, t["session"], root)
+                        fileio.remove(p)
+                        n += 1
+            except Exception as ex:
+                if failed is None:
+                    raise
+                failed(size, scope, ex)
+    return n
+
+
+def tails_of(size, scope, root=None, arch=None, at=None):
+    """The record's sessions read from the feed - [(session, reach, asked_at)] by session, none when none is known (a frozen instance has none: the feed is not its): of a size kept as whole-market replies, the market's reply as of `at` (reply: a name it holds no candle of
+    has traded nothing yet, as far as the reply reached); of any other, the tails read of it (_standing)."""
+    if XT.frozen():
+        return []
     if market(size, arch):
         rp = reply(size, root, at)
         if rp is None:
-            return None
+            return []
         got = rp["index"].get(scope)
         reach = rp["asked"] - arc.FEED_DELAY
         if got is not None:
             reach = min(reach, int(np.max(rp["rows"][got[0]:got[1], 1])))
-        return rp["session"], reach, rp["asked"]
-    t = _tail_standing(size, scope, arch, root)
-    return None if t is None else (t["session"], t["reach"], t["asked"])
+        return [(rp["session"], reach, rp["asked"])]
+    return [(t["session"], t["reach"], t["asked"]) for t in _standing(size, scope, arch, root)]
 
 
 _REPLIES = Memo(8)                                # str(pointer path) -> (its stat, the reply as this process read it)
@@ -1048,8 +1103,8 @@ def _answered(size, scope, root):
 
 def unread_of(size, scope, root=None, arch=None):
     """THE FEED'S LAST WORD ON A RECORD'S SESSION UNDER WAY, WHEN IT WAS A FAILURE: the Unread kept for it (of the market's reply for a
-    whole-market size, whatever name is read), or None - none kept, an answer asked later than it (a second process's), its session settled in
-    the pack (the store's rows are the archive's then), or a frozen instance (the feed is not its)."""
+    whole-market size, whatever name is read), or None - none kept, an answer for its session asked at its moment or later (a second process's reply, or
+    the archive's own ask), or a frozen instance (the feed is not its)."""
     if XT.frozen():
         return None
     mk = market(size, arch)
@@ -1062,8 +1117,7 @@ def unread_of(size, scope, root=None, arch=None):
         if got["session"] in (market_state(size, root).get("held") or {}) or (rp is not None and rp["asked"] >= got["asked"]):
             return None
         return got
-    tl = _tail_file(size, scope, root)
-    if got["session"] in arc.held(archive_size(size), scope, arch) or (tl is not None and tl["asked"] >= got["asked"]):
+    if any(t["session"] == got["session"] and t["asked"] >= got["asked"] for _p, t in _tail_files(size, scope, root)) or not _feed_holds(size, scope, got["session"], got["asked"], arch):
         return None
     return got
 
@@ -1296,7 +1350,7 @@ def asked(size, scope, arch=None, root=None):
     if not market(size, arch):
         k0, _held, sec = arc.by_session(archive_size(size), scope, arch, cal)
         on = np.flatnonzero(sec > 0)
-        out[k0 + on] = sec[on].astype(np.int64) * XT.NS
+        out[k0 + on] = np.rint(sec[on] * XT.NS).astype(np.int64)   # the moment itself, never its second: what was seen through it is never less than the feed had said before it (_standing)
         return out
     st = _read_state(_mstate_path(size, root))
     key, ck = st["pack_bytes"], (size, str(_mstate_path(size, root)))
@@ -1330,9 +1384,14 @@ UNDER_WAY = _digest(b"the session under way")    # what a read answers of the se
 def read(size, scope, t0, t1, arch=None, root=None, at=None):
     """The rows starting in [t0, t1) (nanoseconds) as real-unit columns {start, end: int64; o h l c v vw n: float64 with NaN for none}: A READER NEVER WRITES A NAME'S FILE (2026-11-04: the first reader after a re-asked month rewrote the name's file and every kept size of it
     under the store's one lock, a cluster pane paying for every member it ever had: an ask stood 2,684 s, 1,212 s of it on that lock, and stopped 1,319 s after its cancel). The file as the last bring-up left it; a session the pack holds and the file lacks, from the pack, in memory;
-    the session under way from the market's reply (as of `at`: reply) or the name's tail. A session the vendor revised reads its older rows until the refresh brings the file up. Empty columns when it holds none.
+    the session under way from the market's reply (as of `at`: reply) or the name's tails; a session the vendor revised, as the pack says it from the moment it does (_behind). Empty columns when it holds none.
     A built file current with its source and the source with its pack is read as its rows alone: two headers, no entry of a table loaded."""
     return _read(size, scope, t0, t1, arch, root, at, False)[0]
+
+
+def _read_settled(size, scope, t0, t1, arch, root):
+    """read of what the archive holds alone, whatever the feed answered since: what a file built from this one is made of (_behind)."""
+    return _read(size, scope, t0, t1, arch, root, None, False, False)[0]
 
 
 def read_reading(size, scope, t0, t1, arch=None, root=None, at=None):
@@ -1352,17 +1411,24 @@ def reading(size, scope, t0, t1, arch=None, root=None, at=None):
     return _read(size, scope, t0, t1, arch, root, at, None)[1]
 
 
-def _read(size, scope, t0, t1, arch, root, at, want):
-    """read (want False), read_reading (True), reading (None: no row read where the table is bound). What it reads from is said by `version`: a source added here is a word added there."""
+def _read(size, scope, t0, t1, arch, root, at, want, feed=True):
+    """read (want False), read_reading (True), reading (None: no row read where the table is bound). What it reads from is said by `version`: a source added here is a word added there.
+    EACH SESSION FROM ITS ONE HOLDER: a session the feed holds (_standing; the market's reply) is its reply's rows, and no row of it is taken from the file or the pack, wherever in the stretch it lies.
+    `feed` False: of the archive alone (_read_settled). A file built from another is made of what the archive holds, and answers that: which record a day is read from is the record's to say (candles.StoreRecord._days)."""
     t1 = XT.by_now(t1)                                       # no row begun after now (a frozen instance's now is its pinned moment; the wall clock holds no later row): the instance's one cut
     t0 = int(t0)
     empty = {f: np.empty(0, dtype=np.int64 if f in ("start", "end") else np.float64) for f in FIELDS}
     path = path_of(size, scope, root)
-    rp = reply(size, root, at) if market(size, arch) else None   # THE SESSION UNDER WAY IS THE MARKET'S ONE REPLY, or the name's tail
-    tl = None if rp is not None else _tail_standing(size, scope, arch, root)
-    since = rp["since"] if rp is not None else (None if tl is None else tl["since"])
-    stop = t1 if since is None else min(t1, since)
-    whole = _whole_sessions_end(t0, stop) if want is not False else stop   # a reading names whole sessions: the rows of one cut at the stop are read through its end
+    rp = reply(size, root, at) if feed and market(size, arch) else None   # THE SESSION UNDER WAY IS THE MARKET'S ONE REPLY, or the name's tails
+    if rp is not None:
+        got = rp["index"].get(scope)
+        under = [(rp["session"], np.asarray(rp["rows"][got[0]:got[1]], dtype=np.int64) if got is not None else None)]
+    else:
+        under = [(t["session"], t["rows"]) for t in _standing(size, scope, arch, root)] if feed else []
+    fed = _session_stretches([d for d, _rows in under])      # the sessions the feed holds, as moments
+    on = (fed[:, 0] < t1) & (fed[:, 1] > t0)
+    under, fed = [u for u, o in zip(under, on) if o], fed[on]
+    whole = _whole_sessions_end(t0, t1) if want is not False else t1   # a reading names whole sessions: the rows of one cut at the end are read through its end
     built = not published(size, arch)
 
     def settled_of(fh, h_):                                  # the rows, and the table where it is asked: one generation
@@ -1370,9 +1436,9 @@ def _read(size, scope, t0, t1, arch, root, at, want):
         if want is False:
             bound = _bound(fh, h_, g, False) if built else None
             current = bool(bound) and _current_with_pack(size, scope, h_, arch, root)
-            return _rows_in(fh, h_, t0, stop), (None if current or not bound else _bound(fh, h_, g)), current
+            return _rows_in(fh, h_, t0, t1), (None if current or not bound else _bound(fh, h_, g)), current
         tab_ = _bound(fh, h_, g)
-        rows_ = _rows_in(fh, h_, t0, stop) if want else None
+        rows_ = _rows_in(fh, h_, t0, t1) if want else None
         own_ = None
         if tab_ is None:                                     # rows written by code that knows no table: what its table would be, from the rows
             got_ = _rows_in(fh, h_, t0, whole)
@@ -1388,34 +1454,27 @@ def _read(size, scope, t0, t1, arch, root, at, want):
         raise ValueError("%s %s: its file is of another format, or a write was left part done; the refresh writes it again" % (size, scope))
     settled, tabs, current = (None, None, False) if got is None else got
     tab = tabs if want is False else (None if tabs is None else tabs[0])
-    behind = _behind(size, scope, h, tab, current, path, arch, root, t0, whole)
+    behind, newer = _behind(size, scope, h, tab, current, path, arch, root, t0, whole)
+    ours = lambda m, by=fed: m if m is None or not len(by) or not len(m) else m[~_inside(m[:, 0], by)]   # the rows (or entries) of the sessions another holder is not read for: the feed's, and of the file's those the pack says anew
+    settled, behind = ours(ours(settled), newer), ours(behind)
     rd = None
     if want is not False:
         held = tab if tab is not None else (None if tabs is None else tabs[1])
-        parts_ = [] if held is None else [held[(held[:, 0] >= t0) & (held[:, 0] < stop)][:, [0, 2]]]
+        parts_ = [] if held is None else [ours(ours(held[(held[:, 0] >= t0) & (held[:, 0] < t1)]), newer)[:, [0, 2]]]
         if behind is not None and len(behind):
             mine = held_sessions(behind)
-            parts_.append(mine[(mine[:, 0] >= t0) & (mine[:, 0] < stop)][:, [0, 2]])
-        if since is not None and since < t1:                 # the session under way: the feed's, no identity
-            sa, sb = _session_stretches(list(_sessions_of([since])))[0]
-            if sb > t0:
-                parts_.append(np.array([[sa, UNDER_WAY]], dtype=np.int64))
+            parts_.append(mine[(mine[:, 0] >= t0) & (mine[:, 0] < t1)][:, [0, 2]])
+        if len(fed):                                         # the sessions the feed holds: no identity
+            parts_.append(np.column_stack([fed[:, 0], np.full(len(fed), UNDER_WAY, dtype=np.int64)]))
         rd = np.concatenate(parts_) if parts_ else np.empty((0, 2), dtype=np.int64)
         rd = rd[rd[:, 1] != _NONE_HELD]
         rd = rd[np.argsort(rd[:, 0], kind="stable")]
         if want is None:
             return None, rd
-    if behind is not None and whole != stop:
-        behind = behind[behind[:, 0] < stop]
-    under = None
-    if rp is not None:
-        got = rp["index"].get(scope)
-        under = np.asarray(rp["rows"][got[0]:got[1]], dtype=np.int64) if got is not None else None
-    elif tl is not None:
-        under = tl["rows"]
-    if under is not None:
-        under = under[(under[:, 0] >= t0) & (under[:, 0] < t1)]
-    pieces = [x for x in (settled, behind, under) if x is not None and len(x)]
+    if behind is not None and whole != t1:
+        behind = behind[behind[:, 0] < t1]
+    fed_rows = [rows_[(rows_[:, 0] >= t0) & (rows_[:, 0] < t1)] for _d, rows_ in under if rows_ is not None]
+    pieces = [x for x in (settled, behind, *fed_rows) if x is not None and len(x)]
     m = np.concatenate(pieces) if len(pieces) > 1 else (pieces[0] if pieces else None)
     if m is None:
         return empty, rd
@@ -1430,7 +1489,7 @@ def version(size, scope, t0, t1, arch=None, root=None, at=None):
     one its header is kept by), and of a file built from another its source's; the newest frame of the pack that holds a session settled
     (both an append-only list's: a frame that holds one stands after every frame before it, so any session newly held or put again moves
     it, and a confirmation, which holds nothing, does not); and, where the stretch reaches the session under way, the market's reply as of
-    `at` or the name's tail, by the moment it was asked. None while a file is being written, or was left part done by a writer that died:
+    `at` or each of the name's tails read, by the moment it was asked. None while a file is being written, or was left part done by a writer that died:
     nothing read then is kept. No writer is asked to say that it wrote."""
     src = size if published(size, arch) else source_of(size, None, arch)
     words = []
@@ -1445,11 +1504,13 @@ def version(size, scope, t0, t1, arch=None, root=None, at=None):
             words.append((z, None))
     words.append(_pack(src, scope, arch, root)[1])
     t1 = XT.by_now(t1)
-    under = reply(size, root, at) if market(size, arch) else _tail_standing(size, scope, arch, root)
-    filling = under is not None and int(under["since"]) < t1
-    if filling:
-        words.append((under["session"], int(under["asked"]), len(under["rows"])))
-    return tuple(words), filling
+    if market(size, arch):
+        rp = reply(size, root, at)
+        under = [rp] if rp is not None else []
+    else:
+        under = _standing(size, scope, arch, root)
+    fed = [(u["session"], int(u["asked"]), len(u["rows"])) for u in under if int(u["since"]) < t1]
+    return tuple(words + fed), bool(fed)
 
 
 def _whole_sessions_end(t0, stop):
@@ -1471,38 +1532,48 @@ _BEHIND = Memo(budget=256 * 1024 * 1024, weigh=lambda v: v[3].nbytes)   # str(pa
 
 
 def _behind(size, scope, h, tab, current, path, arch, root, t0, t1):
-    """THE SESSIONS THE PACK HOLDS AND THE FILE DOES NOT: the rows of those in [t0, t1), made in memory the way the file would make them (encode from the pack; a kept size _reduced from its source), written nowhere, kept here while what they were made from stands; what memory holds grows, so a making that reads a name's history at growing moments pays one reduce in all. What lies behind a file between two bring-ups (an old month asked just now, a day just taken in) and a file not made yet. A session the file holds in an older version is not one of them: its newer version comes with the bring-up, whole. A file not there is asked of the refresh (want_file).
-    A published file: the pack's own derivation, the frames it has not seen. A file built from another (`tab` its table of the read's generation, None where not bound or not loaded): behind nothing when `current` (_current_with_pack, asked by the read in the same generation: two headers, no entry loaded); else the sessions its source holds settled, in its file or behind it, that the built file's table has no entry of (a table not bound: those it holds no row of). A reader never makes a table: where its source's is not bound it asks the pack, as it always has."""
+    """THE SESSIONS THE PACK SAYS OTHERWISE THAN THE FILE, OR THE FILE DOES NOT HOLD: (their rows in [t0, t1), those sessions as moments [n, 2] - the read takes no row of them from the file, so a session the pack now says with
+    no candle has none; None and none where it is behind nothing). Made in memory the way the file would make them (encode from the pack; a kept size _reduced from its source), written nowhere, kept here while what they were made from stands; what memory holds grows, so a making that reads a name's history at growing moments pays one reduce in all.
+    What lies behind a file between two bring-ups (an old month asked just now, a day just taken in, a day asked again and answered with more: THE HOLDER ASKED LAST IS THE ONE READ, and it is the pack - its answer is read from the moment it stands, not from the bring-up's) and a file not made yet. A file not there is asked of the refresh (want_file).
+    A published file: the pack's own derivation, the sessions of the frames it has not seen. A file built from another (`tab` its table of the read's generation, None where not bound or not loaded): behind nothing when `current` (_current_with_pack, asked by the read in the same generation: two headers, no entry loaded); else the sessions whose identity
+    in the source, as its file holds it, is not the one the built file read, or that the source's own file is behind for (a table not bound: those it holds no row of). A reader never makes a table: where its source's is not bound it asks the pack, as it always has."""
+    nothing = None, np.empty((0, 2), dtype=np.int64)
+    still = XT.frozen()                                      # THE FROZEN WORLD reads the machine's file as it is: what the archive was answered since is not its - only a session the file holds nothing of is read from the pack
     if market(size, arch):
-        return None
+        return nothing
     own = published(size, arch)
     if not own and not keepable(size, arch):
         raise ValueError("%s: a size made of trading days is reduced from the day candles on each read, never kept" % size)
     if current:                                              # a built file current with its source, and the source with its pack (the read's own word)
-        return None
+        return nothing
     src = size if own else source_of(size, None, arch)
     pack = _pack(src, scope, arch, root)
     if not pack[0]:
-        return None
+        return nothing
     if h is None:
         want_file(size, scope, root)
     if own:
         n = 0 if h is None or pack[0] < h["frames"] else h["frames"]
         if h is not None and not _behind_pack(h, pack):
-            return None
-        key = (pack[1], n)
+            return nothing
+        key = (pack[1], n, still)
     else:
         n = 0
-        key = (pack[1], None if h is None else (h["src_id"] if tab is not None and h.get("src") == src else ("rows", h["rows"], os.stat(path).st_mtime_ns)))
+        read_it = tab is not None and h.get("src") == src          # its table says which identity of each session it read
+        sh = _head(path_of(src, scope, root)) if read_it and path_of(src, scope, root).exists() else None
+        key = (pack[1], None if h is None else ((h["src_id"], None if sh is None else (sh["id"], sh.get("frames"))) if read_it else ("rows", h["rows"], os.stat(path).st_mtime_ns)), still)
     hit = _LACKS.get(str(path))
     if hit is None or hit[0] != key:
-        tl = None if own else tail_of(src, scope, root, arch)
-        lack = sorted(d for d, i in _held_frames(src, scope, arch, root).items() if i >= n and (tl is None or d != tl[0]))
-        if not own and tab is not None and h.get("src") == src:   # those the built file's table has no entry of
-            have = set(_sessions_of(tab[:, 0]).tolist())
-            lack = [x for x in lack if x not in have]
+        places = _held_frames(src, scope, arch, root)          # by what the archive holds alone: a session the feed holds is told apart by the read, every read (_read)
+        lack = sorted(d for d, i in places.items() if i >= n)
+        if not own and read_it:                                # those the built file read otherwise than the source has them now, or never read
+            sh, stab = _table_at(path_of(src, scope, root))
+            seen = 0 if sh is None or stab is None else sh["frames"] if pack[0] >= sh.get("frames", pack[0] + 1) else pack[0] if market(src, arch) else 0   # the frames the source's own file took in (a whole market's file is brought up with the state its pack is read by)
+            now_ = {} if stab is None else dict(zip(_sessions_of(stab[:, 0]).tolist(), stab[:, 2].tolist()))
+            read_ = dict(zip(_sessions_of(tab[:, 0]).tolist(), tab[:, 3].tolist()))
+            lack = [x for x in lack if x not in read_ or (not still and (places[x] >= seen or now_.get(x) != read_[x]))]
         spans = _session_stretches(lack)
-        if h is not None and (own or tab is None or h.get("src") != src):   # those the file holds no row of
+        if h is not None and (still if own else not read_it):   # those the file holds no row of
             none = [k for k in range(len(lack)) if read_rows(path, int(spans[k, 0]), int(spans[k, 1]))[1] is None]
             lack, spans = [lack[k] for k in none], spans[none]
         hit = (key, lack, spans)
@@ -1510,12 +1581,12 @@ def _behind(size, scope, h, tab, current, path, arch, root, t0, t1):
     lack, spans = hit[1], hit[2]
     i0, i1 = int(np.searchsorted(spans[:, 1], t0, side="right")), int(np.searchsorted(spans[:, 0], t1, side="left"))
     if i0 >= i1:
-        return None
+        return nothing
 
     def made(a, b):
         if own:
             return encode(arc.read_sessions(archive_size(size), scope, lack[a:b], arch), size, "%s %s" % (size, scope))
-        cols = read(src, scope, int(spans[a, 0]), int(spans[b - 1, 1]), arch, root)
+        cols = _read_settled(src, scope, int(spans[a, 0]), int(spans[b - 1, 1]), arch, root)
         return _reduced(cols, _inside(cols["start"], spans[a:b]), size, scope)
     kept_ = _BEHIND.get(str(path))
     a, b, rows = kept_[1:] if kept_ is not None and kept_[0] == hit[0] else (i0, i0, np.empty((0, len(FIELDS)), dtype=np.int64))
@@ -1523,7 +1594,7 @@ def _behind(size, scope, h, tab, current, path, arch, root, t0, t1):
         rows = np.concatenate(([made(i0, a)] if i0 < a else []) + [rows] + ([made(b, i1)] if i1 > b else []))
         a, b = min(a, i0), max(b, i1)
         _BEHIND.put(str(path), (hit[0], a, b, rows))
-    return rows[(rows[:, 0] >= t0) & (rows[:, 0] < t1)]
+    return rows[(rows[:, 0] >= t0) & (rows[:, 0] < t1)], spans[i0:i1]
 
 
 def _rows_in(fh, h, t0, t1):
@@ -1590,21 +1661,25 @@ def want_file(size, scope, root=None):
 
 def bring_up(log=print, arch=None, root=None, asked=()):
     """THE REFRESH PROCESS BRINGS THE FILES UP, AFTER TAKING REPLIES IN (2026-11-04): each file that exists of a size asked per name to its pack, each kept file to its source, each file the serving program's reads asked for (`asked`, the refresh's queue). A pack nobody read gets no file. One name's failure is said and the rest go on. A frozen instance has nothing to do here. -> {what it did}."""
-    done = {"files": 0, "kept": 0, "wanted": 0, "failed": 0}
+    done = {"tails": 0, "files": 0, "kept": 0, "wanted": 0, "failed": 0}
     if XT.frozen():
         return done
     t0 = t_said = time.time()
+
+    def failed(size, scope, ex):
+        done["failed"] += 1
+        log("the store: %s %s: %s: %s" % (size, scope, type(ex).__name__, str(ex)[:200]))
 
     def up(size, scope, kind):
         nonlocal t_said
         try:
             done[kind] += refresh(size, scope, arch, root) is not None
         except Exception as ex:
-            done["failed"] += 1
-            log("the store: %s %s: %s: %s" % (size, scope, type(ex).__name__, str(ex)[:200]))
+            failed(size, scope, ex)
         if time.time() - t_said > 60:
             t_said = time.time()
             log("the store: %s (%.0f s)" % (done, time.time() - t0))
+    done["tails"] = take_down_tails(arch, root, failed)       # first, by looking at the tails: the log told before the files are brought up
     for size in sizes(arch):                                 # EVERY FILE OF EVERY SIZE HAS ITS TABLE: a whole market's file is brought up by refresh_market, and made its table here where it has none
         mk = market(size, arch)
         for scope in scopes(size, root):
@@ -1628,6 +1703,131 @@ def sessions(size, scope, arch=None, root=None):
     return (h["first"], h["last"]) if h and h["rows"] else None
 
 
+def _holder_selftest(chk):
+    """THE HOLDER ASKED LAST IS THE ONE READ, on a hand archive and store: Tuesday's minutes of T kept by the archive once Tuesday settled, then the feed and
+    the archive asked in turn through the evening - a tail rising and falling again and again - and over the day's turn."""
+    import scratch
+    cal, td, size = XT.Calendar.xnys(), Path(scratch.folder(prefix="orchard-holder-")), "1m"
+    A, S = td / "archive", td / "store"
+    mon, tue, wed = "2025-03-03", "2025-03-04", "2025-03-05"
+    built = XT.size_named(5, "minute")
+    end, quiet = int(XT.parts_ns(cal, wed)[3]), lambda *_: None
+
+    def bar(day, hhmm, c):
+        return {"t": XT.et(day, hhmm) // _MS, "o": c, "h": c + 0.5, "l": c - 0.5, "c": c, "v": 10.0, "vw": c, "n": 1}
+
+    def packed(day, bars, at):
+        arc.add({"size": archive_size(size), "scope": "T", "url": "u", "asked": {"from": day, "to": day}, "asked_at": at / XT.NS, "got_at": at / XT.NS, "pages": [json.dumps({"results": bars}).encode()]}, A)
+
+    def fed(day, bars, at):
+        rows = encode(bars, size, "rig", cal)
+        tail(size, "T", day, int(XT.parts_ns(cal, day)[0]), rows, min([at - arc.FEED_DELAY] + [int(x) for x in rows[-1:, 1]]), at, S, A)
+
+    def closes(z=size):
+        return list(read(z, "T", 0, end, A, S)["c"])
+
+    def looked():
+        """What the two say now: each session's identity (a reading, and the same of a read), and version's words."""
+        a_, b_ = reading(size, "T", 0, end, A, S), read_reading(size, "T", 0, end, A, S)[1]
+        return a_.tolist(), np.array_equal(a_, b_), version(size, "T", 0, end, A, S)
+    settled = arc.settled_at(tue, cal)
+    step = 10 * arc.FEED_LEN
+    day_bars = [bar(tue, "09:30", 2.0), bar(tue, "15:59", 3.0)]
+    packed(mon, [bar(mon, "09:30", 1.0)], arc.settled_at(mon, cal) + XT.NS)
+    packed(tue, day_bars, settled + XT.NS)
+    refresh(size, "T", A, S)
+    refresh(built, "T", A, S)
+    was, seq, late = looked(), fix_seq(S), []
+    chk("the hand case: Monday and Tuesday settled, read from the file, a reading what a read is made of", closes() == [1.0, 2.0, 3.0] and closes(built) == [1.0, 2.0, 3.0] and was[1] and not was[2][1], (closes(), closes(built), was))
+    unmade = XT.size_named(2, "minute")                      # a size no file is kept of yet: made in memory at each read
+    turns = []
+    for k in range(4):                                           # THE EVENING: the feed asked, then the archive asked again - twice answered by the very same candles, twice by what came since
+        late = late + [bar(tue, "16:%02d" % (20 + k), 4.0 + k)]
+        t_feed, t_pack = settled + (2 * k + 1) * step, settled + (2 * k + 2) * step
+        words_was, b_held = looked()[2], closes(unmade)
+        fed(tue, day_bars + late, t_feed)
+        _LACKS.clear(), _BEHIND.clear()                           # as a process that read nothing before the tail rose: what it makes now is what it keeps after the fall
+        m_up = closes(unmade)
+        up, tails_up, c_up, b_up = looked(), tails_of(size, "T", S, A), closes(), closes(built)
+        bring_up(quiet, A, S)
+        stands = len(_tail_files(size, "T", S)) == 1 and closes() == c_up
+        now_ = day_bars + (late if k % 2 else late[:max(k, 0)])     # k even: what the pack already holds (an equal reply, a confirmation)
+        packed(tue, now_, t_pack)
+        down, c_down, on_disk, seq_d = looked(), closes(), len(_tail_files(size, "T", S)), fix_seq(S)
+        m_down = closes(unmade)
+        b_down = closes(built)                                    # before the bring-up: the built file's reader reads what the archive says now too
+        done = bring_up(quiet, A, S)
+        b_down = b_down == closes(built) == [1.0, 2.0, 3.0] + ([] if k == 0 else [5.0] if k < 3 else [7.0])
+        after, again = looked(), take_down_tails(A, S)
+        turns.append({"up": c_up == [1.0, 2.0, 3.0] + [4.0 + j for j in range(k + 1)] and up[1] and up[2][1] and up[0][1][1] == UNDER_WAY and [x[0] for x in tails_up] == [tue] and tails_up[0][2] == t_feed,
+                      "built": b_up == [1.0, 2.0, 3.0] + ([] if k < 2 else [5.0]) and closes(built)[:3] == [1.0, 2.0, 3.0], "stands": stands, "unmade": m_up == b_held and m_down == closes(size)[:1] + list({XT.span(cal, x["t"] * _MS, unmade)[0]: x["c"] for x in now_}.values()), "words": len({repr(x) for x in (words_was, up[2], down[2])}) == 3 or (k % 2 == 0 and words_was[0] == down[2][0] != up[2][0]),
+                      "down": b_down and c_down == [1.0, 2.0] + [x["c"] for x in now_[1:]] and on_disk == 1 and tails_of(size, "T", S, A) == [] and not down[2][1] and down[1] and down[0][1][1] != UNDER_WAY,
+                      "taken": done["tails"] == 1 and _tail_files(size, "T", S) == [] and fixes_since(seq_d, S)[0]["first"] == tue and again == 0 and closes() == c_down and after[0] == down[0],
+                      "equal": k % 2 == 1 or done["files"] == 0, "n": [(f["size"], f["first"]) for f in fixes_since(seq_d, S)]})
+    chk("THE HOLDER ASKED LAST IS THE ONE READ: four times over one evening the feed asked after the archive is read - every candle once, the one after the close among them, the session with no identity and its moment among the read's words - and stands through a bring-up",
+        all(t_["up"] and t_["stands"] for t_ in turns), turns)
+    chk("...the archive asked later is read from that ask on, the older tail still on the disk: by the two moments, whether it answered the same candles or more", all(t_["down"] for t_ in turns), turns)
+    chk("...the refresh then takes the tail down: the log told from its session once, the file gone, a second look finding nothing; after an equal reply no name's file is brought up", all(t_["taken"] and t_["equal"] for t_ in turns) and [t_["n"] for t_ in turns] == [[(size, tue)], [(size, tue)] * 2 + [(built, tue)]] * 2, turns)
+    chk("...a file built from the minutes answers what the archive holds alone, the tail standing or not - one with no file yet too, made in memory", all(t_["built"] and t_["unmade"] for t_ in turns), turns)
+    chk("...and every rise and fall moves the words a read is answered from, back to the very ones they were when the archive answered the same", all(t_["words"] for t_ in turns), turns)
+    ids_a = looked()[0]
+    fed(tue, day_bars + late, settled + 9 * step)
+    ids_b = looked()[0]
+    packed(tue, day_bars + late, settled + 10 * step)
+    chk("...AND THE IDENTITY MOVES BOTH WAYS: with the tail's rise and back with its fall to the very one it had, no other session's with it", looked()[0] == ids_a and ids_a[0] == ids_b[0] and ids_a[1] != ids_b[1], (ids_a, ids_b, looked()[0]))
+    take_down_tails(A, S)
+    # AN OLDER TAIL, AND ONE ASKED AT THE ARCHIVE'S OWN MOMENT
+    fed(tue, day_bars, settled + 10 * step - 1)
+    old = tails_of(size, "T", S, A)
+    fed(tue, day_bars, settled + 10 * step)
+    chk("a tail asked before the archive, or at its very moment, is not read: the archive's is", old == [] and tails_of(size, "T", S, A) == [] and closes() == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0], (old, closes()))
+    # HOW FAR THE SESSION IS SEEN: never back, never past what either saw
+    fed(tue, day_bars[:1], settled + 11 * step)
+    thin = tails_of(size, "T", S, A)[0][1]
+    fed(tue, day_bars + late + [bar(tue, "18:10", 9.0)], settled + 12 * step)
+    full = tails_of(size, "T", S, A)[0][1]
+    chk("A SESSION IS SEEN THROUGH THE LATER OF THE TWO: a reply whose last candle ended in the morning leaves it seen as far as the archive's ask saw, less the delay; one whose last candle ended after that, through that candle",
+        thin == settled + 10 * step - arc.FEED_DELAY and full == XT.et(tue, "18:11") and full <= settled + 12 * step - arc.FEED_DELAY, (thin, full, settled))
+    # THE DAY'S TURN
+    turn = int(XT.parts_ns(cal, tue)[3])
+    fed(tue, day_bars + late + [bar(tue, "19:59", 10.0)], turn - arc.FEED_LEN)
+    fed(wed, [], turn + arc.FEED_DELAY + arc.FEED_LEN)
+    two = [x[0] for x in tails_of(size, "T", S, A)]
+    c_two = closes()
+    fed(wed, [bar(wed, "00:01", 11.0)], turn + arc.FEED_DELAY + 120 * XT.NS)
+    c_two2, r_two, only_wed = closes(), looked(), list(read(size, "T", turn, end, A, S)["c"])
+    packed(tue, day_bars + late + [bar(tue, "19:59", 10.0)], turn + arc.FEED_DELAY + 300 * XT.NS)
+    c_wed, one = closes(), [x[0] for x in tails_of(size, "T", S, A)]
+    n_wed = take_down_tails(A, S)
+    base = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 10.0]
+    chk("THE DAY'S TURN: the new day's reply takes nothing of the day before - two tails of one name stand at once, every candle once, both sessions without identity",
+        two == [tue, wed] and c_two == base and c_two2 == base + [11.0] and only_wed == [11.0] and r_two[1] and [x[1] for x in r_two[0][1:]] == [UNDER_WAY] * 2, (two, c_two, c_two2, only_wed, r_two))
+    chk("...the archive asked for the day that ended, that day is the archive's and the new one still the feed's; the refresh takes down the one", c_wed == base + [11.0] and one == [wed] and n_wed == 1 and [t["session"] for _p, t in _tail_files(size, "T", S)] == [wed], (c_wed, one, n_wed))
+    unread(size, "T", tue, turn + arc.FEED_DELAY + 290 * XT.NS, "refused", S)
+    old_un = unread_of(size, "T", S, A)
+    # A REPLY LAID WHILE THE REFRESH TAKES THE OLDER ONE DOWN
+    fed(tue, day_bars, turn + arc.FEED_DELAY + 200 * XT.NS)
+    real, laid, seq_r = fileio.FileLock, [], fix_seq(S)
+
+    def lock(path, *a, **k):
+        if Path(path).name == "tails.lock" and not laid:
+            laid.append(1)
+            fed(tue, day_bars, turn + arc.FEED_DELAY + 400 * XT.NS)
+        return real(path, *a, **k)
+    fileio.FileLock = lock
+    try:
+        n_r = take_down_tails(A, S)
+    finally:
+        fileio.FileLock = real
+    chk("a reply laid between the refresh's look and its lock stands: nothing taken down, nothing logged", laid == [1] and n_r == 0 and fix_seq(S) == seq_r and [x[0] for x in tails_of(size, "T", S, A)] == [tue, wed], (laid, n_r, tails_of(size, "T", S, A)))
+    # THE FEED'S FAILURE, BY THE SAME RULE
+    said = []
+    for at in (300, 500):                                        # before the archive's last ask is over (it was asked at 300 s), and after every answer
+        unread(size, "T", tue, turn + arc.FEED_DELAY + at * XT.NS, "refused", S)
+        said.append(unread_of(size, "T", S, A) is not None)
+    chk("a failure of the feed is its last word only when asked after the archive and after its own reply", old_un is None and said == [False, True], (old_un, said))
+
+
 def _selftest():
     """A temporary archive and store; replies built by hand; the calendar's real sessions."""
     import scratch
@@ -1648,6 +1848,11 @@ def _selftest():
     d = [x for x in cal.dates if x >= "2025-03-03"][:8]
     M1 = XT.span(cal, XT.parts_ns(cal, d[0])[1], "1m")[1] - XT.parts_ns(cal, d[0])[1]   # one minute, as the one cut measures it
     END = 2 ** 62
+
+    _holder_selftest(chk)
+
+    def tail_of(*a, **k):                                    # the newest of its sessions read from the feed
+        return (tails_of(*a, **k) or [None])[-1]
 
     def ns(day, k):                                          # the k-th minute of a session
         return XT.parts_ns(cal, day)[1] + k * M1
@@ -1702,7 +1907,7 @@ def _selftest():
     arc.add(rep("EQ", d[0], d[1], first_q, asked=settled_q + 600), AQ)
     did_q = bring_up(said_q, AQ, SQ)
     chk("AN EQUAL REPLY MAKES NO FILE WORK: the vendor asked again and answering the same moves the moment each session was seen; no file is brought up, the file's bytes and a read's words as they were",
-        pack_q.stat().st_size > bytes_q and seen_q() == settled_q + 600 and did_q == {"files": 0, "kept": 0, "wanted": 0, "failed": 0} and path_q.read_bytes() == raw_q
+        pack_q.stat().st_size > bytes_q and seen_q() == settled_q + 600 and did_q == {"tails": 0, "files": 0, "kept": 0, "wanted": 0, "failed": 0} and path_q.read_bytes() == raw_q
         and word_of_q() == word_q, (did_q, seen_q() - settled_q, path_q.read_bytes() == raw_q))
     arc.add(rep("EQ", d[1], d[1], [bar(d[1], 0, 2.5)], asked=settled_q + 1200), AQ)
     word_q2 = word_of_q()                                        # the pack's word, moved before the file did
@@ -1780,8 +1985,9 @@ def _selftest():
     was_ts = list(read("1m", "TS", 0, END, A, S)["c"])
     arc.add(rep("TS", d[1], d[1], [bar(d[1], 0, 5.5)]), A)
     now_ts = list(read("1m", "TS", 0, END, A, S)["c"])
+    take_down_tails(A, S)
     chk("A TAIL THAT SETTLES IS A LOGGED REWRITE: a cube may have laid the feed's numbers, and with no entry it would hold them for good; the settled rows replace them, the log naming the session",
-        was_ts == [4.0, 5.0] and now_ts == [4.0, 5.5] and [(f["size"], f["scope"], f["first"]) for f in fixes_since(seq_ts, S)] == [("1m", "TS", d[1])], (was_ts, now_ts, fixes_since(seq_ts, S)))
+        was_ts == [4.0, 5.0] and now_ts == [4.0, 5.5] and [(f["size"], f["scope"], f["first"]) for f in fixes_since(seq_ts, S)][-1:] == [("1m", "TS", d[1])] and {f["first"] for f in fixes_since(seq_ts, S)} == {d[1]}, (was_ts, now_ts, fixes_since(seq_ts, S)))
     was_c = list(read(KS, "R", 0, END, A, S)["c"])
     raw4 = path_of(KS, "R", S).read_bytes()
     arc.add(rep("R", d[7], d[7], [bar(d[7], 0, 18.0)], asked=(XT.parts_ns(cal, d[7])[1] // XT.NS) + 30 * 60), A)   # a frame asked inside the session under way: the pack moves, no session settles
@@ -1875,8 +2081,8 @@ def _selftest():
     arc.add(rep("NW", d[2], d[2], [bar(d[2], 0, 6.0)]), A)                      # a new session lands in the pack
     arc.add(rep("NW", d[1], d[1], [bar(d[1], 0, 5.5)]), A)                      # the vendor revises one the file holds
     seen_nw = list(read_plain("1m", "NW", 0, END, A, S)["c"])
-    chk("A READER NEVER WRITES A NAME'S FILE: the pack moved, the file not touched and no fix logged; the new session read from the pack, the revised one as the last bring-up left it",
-        seen_nw == [4.0, 5.0, 6.0] and os.path.getmtime(p_nw) == mt_nw and _head(p_nw) == hd_nw and fix_seq(S) == seq_nw, (seen_nw, _head(p_nw) == hd_nw))
+    chk("A READER NEVER WRITES A NAME'S FILE: the pack moved, the file not touched and no fix logged; the new session and the revised one read from the pack, the holder asked last",
+        seen_nw == [4.0, 5.5, 6.0] and os.path.getmtime(p_nw) == mt_nw and _head(p_nw) == hd_nw and fix_seq(S) == seq_nw, (seen_nw, _head(p_nw) == hd_nw))
     done_nw = bring_up(lambda *_: None, A, S, asked=list(WANTED_FILES))
     chk("...THE REFRESH BRINGS IT UP (bring_up): the revision in the file, logged, the reader's next read the new numbers", done_nw["failed"] == 0 and done_nw["files"] >= 1 and list(read_plain("1m", "NW", 0, END, A, S)["c"]) == [4.0, 5.5, 6.0] and fix_seq(S) == seq_nw + 1, done_nw)
     arc.add(rep("NEVER", d[0], d[0], [bar(d[0], 0, 7.0)]), A)
@@ -1893,8 +2099,9 @@ def _selftest():
     arc.add(rep("NW", d[3], d[3], [bar(d[3], 0, 8.5)]), A)
     settled_nw = list(read_plain("1m", "NW", 0, END, A, S)["c"])
     gone_nw = tail_of("1m", "NW", S, A)
-    refresh("1m", "NW", A, S)
-    chk("...THE SESSION SETTLED: the pack's numbers from that moment, no tail; the bring-up logs it (a cube may have laid the feed's) and the tail file goes", settled_nw == [4.0, 5.5, 6.0, 8.5] and gone_nw is None and [(f["scope"], f["first"]) for f in fixes_since(seq_nw2, S)] == [("NW", d[3])] and not _tail_path("1m", "NW", S).exists(), (settled_nw, gone_nw, fixes_since(seq_nw2, S)))
+    stood_nw = len(_tail_files("1m", "NW", S))
+    done_nw2 = bring_up(lambda *_: None, A, S)
+    chk("...THE SESSION SETTLED: the pack's numbers from that moment, no tail; the bring-up logs it (a kept run may have read the feed's) and the tail file goes", stood_nw == 1 and done_nw2["tails"] == 1 and settled_nw == [4.0, 5.5, 6.0, 8.5] and gone_nw is None and [(f["scope"], f["first"]) for f in fixes_since(seq_nw2, S)] [:1] == [("NW", d[3])] and _tail_files("1m", "NW", S) == [], (settled_nw, gone_nw, fixes_since(seq_nw2, S)))
     wrote_was = {str(p_): os.path.getmtime(p_) for p_ in S.rglob("s~*.bin")}
     KN = XT.size_named(2, "minute")
     mem_k = read_plain(KN, "NW", 0, END, A, S)
@@ -1936,7 +2143,7 @@ def _selftest():
     arc.add(rep("NW", d[4], d[4], [bar(d[4], 0, 9.0)]), A)                      # a new session in the source
     arc.add(rep("NW", d[0], d[0], [bar(d[0], 0, 4.5)]), A)                      # a revision of one the kept file holds
     seen_k = list(read_plain(KN, "NW", 0, END, A, S)["c"])
-    chk("...A KEPT FILE BEHIND ITS SOURCE: the new session from the source, the revised one as the last bring-up left it, the file not touched", seen_k == [4.0, 5.5, 6.0, 8.5, 9.0] and os.path.getmtime(path_of(KN, "NW", S)) == mt_k and head(KN, "NW", S) == hd_k, seen_k)
+    chk("...A KEPT FILE BEHIND ITS SOURCE: the new session from the source, the revised one as the source says it now, the file not touched", seen_k == [4.5, 5.5, 6.0, 8.5, 9.0] and os.path.getmtime(path_of(KN, "NW", S)) == mt_k and head(KN, "NW", S) == hd_k, seen_k)
     bring_up(lambda *_: None, A, S, asked=list(WANTED_FILES))
     chk("...and the bring-up takes both", list(read_plain(KN, "NW", 0, END, A, S)["c"]) == [4.5, 5.5, 6.0, 8.5, 9.0], list(read_plain(KN, "NW", 0, END, A, S)["c"]))
     # A KEPT FILE FROM BEFORE ITS HEADER NAMED ITS SOURCE'S STATE (2026-11-04: a read of one raised KeyError at the pane): another format, read through the source, written again by the refresh
@@ -2075,7 +2282,7 @@ def _selftest():
     chk("...a whole-market size has no file's tail: writing one is refused, nothing written", tail_refused is not None and "one reply" in tail_refused and os.path.getmtime(file_a) == mt_a and rd_c("A")[-1] == 11.0, tail_refused)
     import subprocess as _sp
     import sys as _sys
-    other = _sp.run([_sys.executable, "-c", "import sys, json; sys.path.insert(0, %r); import candle_store as cs; print(json.dumps([list(cs.read('1D', t, 0, 2 ** 62, %r, %r)['c']) for t in ('A', 'N')] + [cs.tail_of('1D', 'A', %r, %r)]))"
+    other = _sp.run([_sys.executable, "-c", "import sys, json; sys.path.insert(0, %r); import candle_store as cs; print(json.dumps([list(cs.read('1D', t, 0, 2 ** 62, %r, %r)['c']) for t in ('A', 'N')] + [cs.tails_of('1D', 'A', %r, %r)[-1]]))"
                      % (str(Path(__file__).resolve().parent), str(MP), str(MR), str(MR), str(MP))], capture_output=True, text=True, timeout=120)
     chk("...another process reads the one file, the same", other.returncode == 0 and json.loads(other.stdout) == [[10.0, 10.0, 11.0], [5.0], [sd, asked_r - arc.FEED_DELAY, asked_r]], (other.stdout[-200:], other.stderr[-300:]))
     held_view = reply("1D", MR)["rows"]                          # a reader in the middle of the old reply

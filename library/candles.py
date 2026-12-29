@@ -230,13 +230,14 @@ class StoreRecord(Record):
     """A SECURITY'S STORED CANDLES OF ONE SIZE IN THE CANDLE STORE: under the names it carried (label_stretches), its splits applied (before
     a split's first session prices x factor, volume / factor), the data's own law checked; a record kept as whole-market replies holds a
     session for every security once its reply is held; another asks the archive for the days it lacks (the on-demand ask, _held); the
-    feed's candles of the session under way when `live` and the security carries its ticker today (the record of the feed's size)."""
+    feed's candles of the session under way when the security carries its ticker today (the record of the feed's size) - asked of the feed
+    when `past`: the read it serves reaches past what the world holds of the name (world.past_held)."""
 
     AHEAD = 64                                       # trading days read at once when a few are asked (the matcher asks a session at a time)
 
-    def __init__(self, sid, size, ds, cal, progress=None):
+    def __init__(self, sid, size, ds, cal, progress=None, past=True):
         import candle_store as cs
-        self.sid, self.size, self.ds, self.cal, self.progress = sid, size, ds, cal, progress
+        self.sid, self.size, self.ds, self.cal, self.progress, self.past = sid, size, ds, cal, progress, past
         self.kept = cs.keepable(size)                        # A KEPT SIZE (2026-10-31): its file reduced from its source's, made at the first read; it serves asks of its own size alone
         self.exact = self.kept
         self.src = size if not self.kept else cs.source_of(size, cal)   # the published size its sessions come from: the archive's facts (held, asked, the on-demand ask) are the source's
@@ -253,10 +254,10 @@ class StoreRecord(Record):
             if lo <= hi:
                 yield lab, lab.replace("-", "."), lo, hi
 
-    def _under_way(self, lab):
-        """The calendar index of the trading day under way - the one the feed's reach (now less its delay) lies in - when it belongs to
-        this record under `lab` (the security carries `lab` now), else None."""
-        if self.m is None or dq.ticker_now(self.m) != lab:
+    def _under_way(self, lab=None):
+        """The calendar index of the trading day under way - the one the feed's reach (now less its delay) lies in, None when it lies in none -
+        and of `lab`, only when it belongs to this record under it (the security carries `lab` now)."""
+        if lab is not None and (self.m is None or dq.ticker_now(self.m) != lab):
             return None
         k = int(XT.days_of(self.cal, np.array([XT.now_ns() - arc.FEED_DELAY], dtype=np.int64))[0])
         return k if k >= 0 else None
@@ -282,7 +283,7 @@ class StoreRecord(Record):
 
     def seen(self, k0, k1, held, at=None):
         """A stored session is seen up to the moment the archive last asked it less the feed's delay (candle_store.asked: what traded
-        later had not reached the feed); the session under way - the file's tail - as far as the feed's reply reached (candle_store.tail);
+        later had not reached the feed); a session read from the feed as far as it was seen, by its reply or by the archive before it (candle_store.tails_of);
         a day of the security's life not held is not seen; a day outside its life (no ticker of it covers the day) is whole."""
         import candle_store as cs
         out = np.full(k1 - k0 + 1, WHOLE, dtype=np.int64)
@@ -291,28 +292,29 @@ class StoreRecord(Record):
             a = cs.asked(self.size, scope)[ks]
             have = np.isin(ks, np.fromiter(held, dtype=np.int64, count=len(held))) if held else np.zeros(len(ks), dtype=bool)
             out[lo - k0:hi - k0 + 1] = np.where(have & (a != cs.NEVER), a - arc.FEED_DELAY, NEVER)
-            tl = cs.tail_of(self.size, scope, at=at)
-            fk = self._tail_k(scope, tl)
-            if fk is not None and lo <= fk <= hi and fk in held:      # the session under way: as far as the feed's reply reached
-                out[fk - k0] = tl[1]
-            lost = have & (a == cs.NEVER) & (ks != (fk if fk is not None else -1))
+            fed = {fk: reach for fk, reach in self._fed(scope, at) if lo <= fk <= hi and fk in held}
+            for fk, reach in fed.items():
+                out[fk - k0] = reach
+            lost = have & (a == cs.NEVER) & ~np.isin(ks, list(fed))
             if lost.any():
                 k = int(ks[np.flatnonzero(lost)[0]])
                 raise ValueError("%s %s %s: a session held with no moment it was asked" % (self.sid, self.size, self.cal.dates[k]))
         return out
 
     def _tail_k(self, scope, tl):
-        """The calendar index of the file's tail session (its header's), None without one."""
+        """The calendar index of a tail's session, None without one."""
         return self.cal.index(tl[0]) if (tl is not None and self.cal.has(tl[0])) else None
 
-    def tail_reach(self, k, at=None):
-        """The reach of this record's tail session (candle_store.tail_of) when trading day k is it, else None."""
+    def _fed(self, scope, at=None):
+        """The trading days whose source's candles are the feed's (candle_store.tails_of), each with how far it is seen: [(its calendar index, the reach)]."""
         import candle_store as cs
-        for _lab, scope, _lo, _hi in self._labels(k, k):
-            tl = cs.tail_of(self.size, scope, at=at)
-            if self._tail_k(scope, tl) == k:
-                return int(tl[1])
-        return None
+        return [(k, int(tl[1])) for tl in cs.tails_of(self.src, scope, at=at) for k in [self._tail_k(scope, tl)] if k is not None]
+
+    def tail_reach(self, k, at=None):
+        """How far trading day k is seen when this record reads it from the feed (candle_store.tails_of), else None."""
+        if self.kept:
+            return None                                      # a day read from the feed is its source's to serve (_days)
+        return next((reach for _lab, scope, _lo, _hi in self._labels(k, k) for fk, reach in self._fed(scope, at) if fk == k), None)
 
     def unread(self, k0, k1):
         import candle_store as cs
@@ -346,9 +348,10 @@ class StoreRecord(Record):
         if got is None:
             got = self._market_sessions(self.src) if cs.market(self.src) else _scope_days(cs.archive_size(self.src), scope, self.cal)   # the sessions the source holds settled (a published size is its own source)
             if self.kept:
-                fk = self._tail_k(scope, cs.tail_of(self.src, scope))      # the source's tail, the session under way: not kept, the source's own
-                if fk is not None:
-                    got = got - {fk}
+                out = {fk for fk, _reach in self._fed(scope)}              # A SESSION THE FEED MAY STILL SAY MORE OF IS THE SOURCE'S TO SERVE, a kept file being made of what the archive holds: one read from the feed, and the trading day the feed's reach lies in - the source asks it (held); were it this record's, no one would
+                if not XT.frozen():                                        # a frozen instance has no feed: every session is as the archive holds it
+                    out.add(self._under_way())
+                got = got - out
             self._dcache[scope] = got
         return got
 
@@ -372,8 +375,8 @@ class StoreRecord(Record):
                     q = _lack()
                     if q is not None and any(k not in have for k in need):
                         q.lacked = True                                  # a noting read: a session wanted is still missing after the ask
-            k = None if self.kept else self._under_way(lab)              # the session under way is the source's to serve, never a kept file's
-            if k is not None and lo <= k <= hi and k not in have and (want is None or k in want):   # THE SESSION UNDER WAY: the file's tail - asked of the feed when it has none, or one older than the feed's candle length (_live: the reply written into the store, read like any rows)
+            k = None if self.kept or not self.past else self._under_way(lab)   # the session under way is the source's to serve, never a kept file's; a read inside what the world holds asks the feed nothing
+            if k is not None and lo <= k <= hi and (want is None or k in want):   # THE TRADING DAY THE FEED'S REACH LIES IN, whether or not the archive holds its close: candles still come into it - asked of the feed when its last answer, or the archive's, is older than the feed's candle length (_live: the reply written into the store, read like any rows)
                 _live(self.size, scope)
         return self.holds(k0, k1, want, at)
 
@@ -388,8 +391,7 @@ class StoreRecord(Record):
             out |= {k for k in range(lo, hi + 1) if k in have} if hi - lo < len(have) else {k for k in have if lo <= k <= hi}
             k = None if self.kept else self._under_way(lab)
             if k is not None and lo <= k <= hi and k not in out and (want is None or k in want):
-                tl = cs.tail_of(self.size, scope, at=at)
-                if tl is not None and tl[0] == self.cal.session_of(XT.now_ns() - arc.FEED_DELAY)[0]:   # the tail is the trading day under way's (_live's day: the day the feed's reach falls in, by the calendar's one rule)
+                if any(fk == k for fk, _reach in self._fed(scope, at)):   # the feed's reply is for the trading day under way
                     out.add(k)
         return out
 
@@ -569,10 +571,10 @@ def largest_first(cal, sizes):
     return list(hit[1])
 
 
-def store_records(sid, ds=None, cal=None, progress=None, size=None):
+def store_records(sid, ds=None, cal=None, progress=None, size=None, past=True):
     """A security's records in the candle store, the largest size first: the published sizes, the kept ones (candle_store.kept_sizes),
     and `size` when it is asked and not published - THE SIZE ASKED IS KEPT (2026-10-31): its record exists before its file does; the
-    first read makes the file."""
+    first read makes the file. `past`: whether the read they serve reaches past what the world holds of it (StoreRecord)."""
     import candle_store as cs
     cal = cal or _cal()
     ds = ds or dq._load()
@@ -581,7 +583,7 @@ def store_records(sid, ds=None, cal=None, progress=None, size=None):
     szs = set(cs.sizes()) | set(cs.kept_sizes())
     if size is not None and cs.keepable(size):
         szs.add(size)
-    return [StoreRecord(sid, s, ds, cal, progress) for s in largest_first(cal, szs)]
+    return [StoreRecord(sid, s, ds, cal, progress, past) for s in largest_first(cal, szs)]
 
 
 def named_records(ticker, ds=None, cal=None, progress=None):
@@ -918,14 +920,17 @@ def rows(sid, size, t0=None, t1=None, parts=SESSION, pool=False, flow=False, pro
     if world is None and not pool:
         import world as W                                # (world imports this module: resolved lazily, never at import time)
         held = W.held_rows(ds, sid, size, t0, t1, parts)
+    if held is not None and not flow and t1 is not None and held[1] >= int(t1):
+        return held[0]                                   # the world's whole answer
+    past = world is not None or pool or bool(W.past_held(ds, [sid], size, t1))   # THE FEED IS ASKED FOR WHAT THE WORLD DOES NOT HOLD: the laying's candles and a pooled ask's are none of the world's; any other read asks where its stretch reaches past what is held of the name
     if held is None:
-        return _stored(sid, ds, cal, size, t0, t1, parts, pool, flow, progress) if (flow or world is not None) else _past_held(sid, ds, cal, size, t0, t1, parts, pool, progress)
+        return _stored(sid, ds, cal, size, t0, t1, parts, pool, flow, progress, past=past) if (flow or world is not None) else _past_held(sid, ds, cal, size, t0, t1, parts, pool, progress, past)
     out, after = held
     if t1 is None or after < int(t1):
-        more = _past_held(sid, ds, cal, size, after, t1, parts, pool, progress)
+        more = _past_held(sid, ds, cal, size, after, t1, parts, pool, progress, past)
         out = {k: np.concatenate([out[k], more[k]]) for k in out}
     if flow:                                           # the flow columns are the candle's own FLOW_SIZE candles', on the candles the world holds
-        fl = _stored(sid, ds, cal, size, t0, t1, parts, pool, True, progress)
+        fl = _stored(sid, ds, cal, size, t0, t1, parts, pool, True, progress, past=past)
         at = np.searchsorted(fl["start"], out["start"])
         on = at < len(fl["start"])
         on[on] = fl["start"][at[on]] == out["start"][on]
@@ -1030,17 +1035,18 @@ def _tail_made(sids, size, msz, rp, ds, cal, parts, pool):
     return out
 
 
-def _past_held(sid, ds, cal, size, t0, t1, parts, pool, progress):
-    """A security's candles of `size` over [t0, t1) past what the world holds: the candle the market's one reply lands on read from its
-    table (tail - the session under way's record, every name's at once), every other from the store (_stored)."""
+def _past_held(sid, ds, cal, size, t0, t1, parts, pool, progress, past):
+    """A security's candles of `size` over [t0, t1) the world does not answer: the candle the market's one reply lands on read from its
+    table (tail - the session under way's record, every name's at once), every other from the store (_stored). `past`: whether the read
+    reaches past what the world holds of the name (world.past_held); a candle it ends inside of, which the world holds whole, does not."""
     tb = tail([sid], size, t1, parts, pool).get(sid)
     if tb is not None and len(tb["start"]):
         s0, e0 = int(tb["start"][0]), int(tb["end"][0])
         if (t0 is None or int(t0) < e0) and (t1 is None or int(t1) > s0):
             _note_market_unread(sid, ds, size, int(tb["seen"][-1]))
-            before =_stored(sid, ds, cal, size, t0, s0, parts, pool, False, progress) if (t0 is None or int(t0) < s0) else _empty_rows(ok=True)
+            before =_stored(sid, ds, cal, size, t0, s0, parts, pool, False, progress, past=past) if (t0 is None or int(t0) < s0) else _empty_rows(ok=True)
             return {k: np.concatenate([before[k], tb[k]]) for k in before}
-    return _stored(sid, ds, cal, size, t0, t1, parts, pool, False, progress)
+    return _stored(sid, ds, cal, size, t0, t1, parts, pool, False, progress, past=past)
 
 
 def read_reading(sid, size, t0, t1, parts, world):
@@ -1113,10 +1119,10 @@ def _held_reading(recs, size, cal, k0, k1, t1, ids):
         rest -= have
 
 
-def _stored(sid, ds, cal, size, t0, t1, parts, pool, flow, progress, rd=None):
+def _stored(sid, ds, cal, size, t0, t1, parts, pool, flow, progress, rd=None, past=True):
     """The security's candles of `size` over [t0, t1) from the store and the feed's reply (see rows). `rd`: a reading asked
     (read_reading, reading) - its days' first index and their identities written into it; {"rows": False} reads no row; with a "version"
-    asked, what it is answered from alone is written (version)."""
+    asked, what it is answered from alone is written (version). `past`: whether the feed is asked for the session under way (StoreRecord)."""
     k0, k1 = days_for(cal, size, t0, t1)
     ids = None
     if rd is not None and "version" in rd:
@@ -1131,7 +1137,7 @@ def _stored(sid, ds, cal, size, t0, t1, parts, pool, flow, progress, rd=None):
             return None
     if k1 < k0:
         return _empty_rows(flow, ok=True)
-    recs = store_records(sid, ds, cal, progress, size)
+    recs = store_records(sid, ds, cal, progress, size, past)
     out = reduce(cover(recs, size, cal, k0, k1, t1, ids), size, cal, t0, t1, parts, pool)
     if flow:
         out = dict(out)
@@ -1667,22 +1673,21 @@ def _held(size, scope, a, b, progress=None):
 
 
 def _live(size, scope):
-    """THE SESSION UNDER WAY ASKED (2026-10-13): when the record's file has no tail of the trading day under way, or one asked longer ago
-    than the feed's candle length, the feed's reply for that day's candles of the name is written into the store as the file's tail (ingest.live_tail); one ask per record at a time. AN ASK'S ANSWER STANDS
-    FOR THE FEED'S CANDLE LENGTH, A REPLY OR A FAILURE (2026-12-15): a failed ask is the feed's answer too (candle_store.unread, kept beside the tail - the tail stands as it was, and the read says
-    the failure: noted), asked again once it is that old - never at every read in between. A record kept as whole-market replies asks nothing: the refresh keeps the market's one reply current (ingest.live_feed) and this name's session under way is a slice of it. A session the archive
-    holds settled is asked never. Returns the trading day under way as the store labels it."""
+    """THE TRADING DAY THE FEED'S REACH LIES IN, ASKED (2026-10-13): when the last answer for that day of the name is older than the feed's candle length, or there is none, the feed's reply for
+    the day's candles is written into the store as its tail (ingest.live_tail); one ask per record at a time. AN ASK'S ANSWER STANDS
+    FOR THE FEED'S CANDLE LENGTH, WHOEVER ASKED AND WHATEVER CAME (2026-12-15): the feed's reply, its failure (candle_store.unread, kept beside the tail - the tail stands as it was, and the read says
+    the failure: noted), or the archive's own ask of the settled session - asked again once it is that old, never at every read in between. ONE RULE UNTIL THE FEED'S REACH LEAVES THE DAY: a session the archive holds
+    has its close, and candles still come into it until the day ends. A record kept as whole-market replies asks nothing: the refresh keeps the market's one reply current (ingest.live_feed) and this name's session under way is a slice of it.
+    Returns the trading day the feed's reach lies in as the store labels it."""
     import candle_store as cs
     import ingest
     ny = _cal().session_of(XT.now_ns() - arc.FEED_DELAY)[0]         # the trading day the feed's reach falls in (the calendar's one rule)
     if XT.frozen() or cs.market(size):
         return ny                                           # THE FROZEN WORLD: nothing is asked of the feed; the market's reply: nothing is asked by a reader
-    if ny in arc.held(cs.archive_size(size), scope):
-        return ny                                           # THE ARCHIVE HOLDS THE SESSION SETTLED: there is no session under way to ask - its candles are the pack's, a tail is no longer read (candle_store._tail_standing), so a reply asked now would never be read, and asked again at every read until the next session began
 
-    def fresh():                                            # the feed's last answer for the day under way - its reply or its failure - asked within its candle length
-        tl, un = cs.tail_of(size, scope), cs.unread_of(size, scope)
-        answers = ([(tl[0], tl[2])] if tl is not None else []) + ([(un["session"], un["asked"])] if un is not None else [])
+    def fresh():                                            # the last answer for the day - the feed's reply or its failure, or the archive's - asked within the feed's candle length
+        un = cs.unread_of(size, scope)
+        answers = [(day, asked) for day, _reach, asked in cs.tails_of(size, scope)] + ([(un["session"], un["asked"])] if un is not None else []) + [(ny, cs.archive_asked(size, scope, ny))]
         return any(day == ny and XT.now_ns() - asked <= FEED_LEN for day, asked in answers)
     if fresh():
         return ny
@@ -1801,12 +1806,16 @@ def reached_through(size, sids, ds=None, parts=EVERY_PART, records=None):
             return int(S[0])                                               # back to the calendar's first slot: no candle reached
 
 
-def live_ahead(sids, size, workers=16):
+def live_ahead(sids, size, t1, workers=16):
     """THE SESSION UNDER WAY FOR MANY NAMES AT ONCE (2026-10-13): for each name, the record a read of `size` will take the day from (the
     largest whose size nests in it) has its tail asked, several at once - a set's matrix over a stretch reaching now asks this first, so
-    500 names cost seconds rather than a feed ask apiece in turn. Names kept as whole-market replies ask nothing: the market's one reply is the refresh's."""
+    500 names cost seconds rather than a feed ask apiece in turn. A read ending (`t1`) by the start of the trading day the feed's reach lies in holds
+    no candle the feed could say. Names kept as whole-market replies ask nothing: the market's one reply is the refresh's."""
     if XT.frozen():
         return                                              # THE FROZEN WORLD: nothing is asked of the feed
+    day = XT.parts_at(_cal(), XT.now_ns() - arc.FEED_DELAY)
+    if day is None or int(t1) <= int(day[0]):
+        return
     from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
     import candle_store as cs
     ds = dq._load()
@@ -2015,8 +2024,7 @@ def _accessor_selftest(chk):
         day_rec = []                                                   # F's record of the day so far, as the market's one reply holds it (live_stub)
 
         def live_stub(size, scope):                                # THE FEED'S REPLY INTO THE STORE'S TAIL, in the archive's two shapes: the market's one reply (F's candle of the day so far, as Polygon's day record would read it) or the name's own minutes; a fresh tail asks nothing (_live's rule)
-            tl = cs.tail_of(size, scope)
-            if tl is not None and tl[0] == week[4]:
+            if any(day == week[4] for day, _reach, _asked in cs.tails_of(size, scope)):
                 return week[4]
             asked.append((size, scope))
             sess = feed[1:]
@@ -2040,7 +2048,7 @@ def _accessor_selftest(chk):
             "minutes (the pre-market minute is not the session's) and the file's tail holds them - at 11:00 a candle ending past what the feed's data reaches is still under way, one ended by it is not",
             n_live == 1 and asked[0][1] == "F" and cs.market(asked[0][0]) and live[-1]["date"] == week[4] and live[-1].get("forming") is True and near(vals(live[-1]), by_hand(feed[1:]))
             and [c["date"] for c in sett] == week[:4] and n_sett == n_live and lw[-1]["c"] == feed[-1]["c"] and lw[-1].get("forming") is True
-            and asked[-1][1] == "F" and not cs.market(asked[-1][0]) and len(f1) == 6 and f1[0]["o"] == feed[1]["o"] and f1[-1].get("forming") is True and not f1[0].get("forming") and all((c.get("forming") is True) == (c["tEnd"] * 1_000_000 > known_by(XT.now_ns())[0]) for c in f1) and cs.tail_of("1m", "F") is not None and cs.tail_of("1m", "F")[0] == week[4],
+            and asked[-1][1] == "F" and not cs.market(asked[-1][0]) and len(f1) == 6 and f1[0]["o"] == feed[1]["o"] and f1[-1].get("forming") is True and not f1[0].get("forming") and all((c.get("forming") is True) == (c["tEnd"] * 1_000_000 > known_by(XT.now_ns())[0]) for c in f1) and [day for day, _reach, _asked in cs.tails_of("1m", "F")] == [week[4]],
             (asked, len(f1)))
         # ONE TABLE FOR THE CANDLE UNDER WAY (candles.tail): the market's one reply read once for every name - the chart's candle (the one
         # accessor), the matrix's live row (the table's row where its stretch begins at the candle, the accessor's elsewhere) and the engine's
@@ -2516,38 +2524,98 @@ def _cut_selftest(chk):
         set(got.get("days_reach", {}).values()) == {cal.index(week[2])}, got.get("days_reach"))
 
 
-def _settled_selftest(chk):
-    """THE FEED IS NOT ASKED FOR A SESSION THE ARCHIVE HOLDS, on a hand store: Wednesday's minutes of A kept by the archive once Wednesday
-    settled, B's not; later that evening - Wednesday still the trading day the feed's reach falls in - A's session under way is asked of no
-    one, and B's still is."""
+def _evening_selftest(chk):
+    """THE HOLDER ASKED LAST IS THE ONE READ, THROUGH THE ONE ACCESSOR, on a hand store: a name's Wednesday kept by the archive half an hour after its close, then read through the
+    evening - its candles as they form, the archive's own asks in between - and over the day's turn. The vendor is a stand-in: a reply at a moment holds the candles the feed had by it."""
     import scratch
     import paths as _p
     import ingest
     import candle_store as cs
     cal = _cal()
-    td = Path(scratch.folder(prefix="orchard-settled-"))
-    week = ["2024-03-04", "2024-03-05", "2024-03-06", "2024-03-07", "2024-03-08"]
-    MS = 1_000_000
-    asked_at = arc.settled_at(week[2], cal)                           # asked as Wednesday settled
-    now = (asked_at + int(XT.parts_ns(cal, week[2])[3])) // 2          # read halfway from then to Wednesday's end
-    rep = {"size": cs.archive_size(FINEST), "scope": "A", "url": "rig", "asked": {"from": week[2], "to": week[2]}, "asked_at": asked_at // XT.NS, "got_at": asked_at // XT.NS,
-           "pages": [json.dumps({"results": [{"t": XT.et(week[2], "10:00") // MS, "o": 10.0, "h": 10.5, "l": 9.5, "c": 10.0, "v": 10.0, "vw": 10.0, "n": 1}]}).encode()]}
-    real = (_p.ARCHIVE, _p.DERIVED, XT.now, XT.frozen, ingest.live_tail)
-    asks = []
+    td = Path(scratch.folder(prefix="orchard-evening-"))
+    tue, wed, thu = "2024-03-05", "2024-03-06", "2024-03-07"
+    MS, five = 1_000_000, XT.size_named(5, "minute")
+    trades = [(wed, h) for h in ("09:30", "15:59", "16:10", "16:40", "17:20", "18:05", "19:59")] + [(thu, "04:01"), (thu, "09:31")]
+    said = {XT.et(d, h): float(k + 2) for k, (d, h) in enumerate(trades)}
+    clock, asks, real_lt = {"now": 0}, [], ingest.live_tail
+
+    def reply(day):
+        """The vendor's reply for `day` asked now: the candles ended by now less its delay."""
+        now = clock["now"]
+        bars = [{"t": t // MS, "o": c, "h": c, "l": c, "c": c, "v": 10.0, "vw": c, "n": 1} for t, c in said.items() if cal.session_of(t)[0] == day and t + FEED_LEN <= now - arc.FEED_DELAY]
+        return {"size": cs.archive_size(FINEST), "scope": "T", "url": "rig", "asked": {"from": day, "to": day}, "asked_at": now / XT.NS, "got_at": now / XT.NS, "pages": [json.dumps({"results": bars}).encode()]}
+
+    def feed(asz, scope):
+        asks.append(clock["now"])
+        return reply(cal.session_of(clock["now"] - arc.FEED_DELAY)[0])
+
+    def read(day, hhmm, size):
+        """The chart's read of Wednesday and Thursday at a moment: its closes, and how many asks of the feed it made."""
+        clock["now"] = XT.et(day, hhmm)
+        n = len(asks)
+        got = candles("T", size, int(XT.parts_ns(cal, wed)[0]), clock["now"], eth="1")
+        return [c["c"] for c in got], len(asks) - n
+
+    def pack(day, hhmm, of):
+        clock["now"] = XT.et(day, hhmm)
+        arc.add(reply(of))
+
+    def seen(size, asking=False):
+        """How far Wednesday is seen for candles of `size` by what the records hold now."""
+        k = cal.index(wed)
+        return int(seen_of(store_records("T", dq._load(), cal, size=size), size, cal, k, k, asking=asking)[0])
+    real = (_p.ARCHIVE, _p.DERIVED, dq._load, globals()["_held"], XT.now, XT.frozen)
+    got, reach = {}, []
     try:
         _p.ARCHIVE, _p.DERIVED = td / "archive", td / "derived"
         XT.frozen = lambda: False
-        arc.add(rep)
-        XT.now = lambda: XT.moment(now)
-        ingest.live_tail = lambda size, scope, *a, **k: asks.append((size, scope))
-        under = cal.session_of(now - arc.FEED_DELAY)[0]
-        _live(FINEST, "A")
-        _live(FINEST, "B")
+        globals()["_held"] = lambda *a, **k: None                       # the archive is asked by this rig's hand alone
+        XT.now = lambda: XT.moment(clock["now"])
+        ingest.live_tail = lambda size, scope, cal_=None, fetch=None: real_lt(size, scope, cal_, feed)
+        rec = {"t": "T", "label": "T", "holder": True, "labels": [["T", tue, wed]], "life": [1, None], "first": 0, "last": 0, "splits": []}
+        dq._load = lambda: {"dates": [tue], "by_t": {"T": rec}, "recs": [rec]}
+        pack(wed, "16:31", wed)
+        cs.refresh(FINEST, "T")
+        cs.refresh(five, "T")                                            # the 5-minute file kept, Wednesday in it
+        for size in (FINEST, five):
+            got[size, "just asked"] = read(wed, "16:31", size)
+        steps = [("16:56", None), ("16:56", None), ("17:36", None), ("17:40", "pack"), ("17:42", None), ("18:21", None), ("18:40", "pack"), ("18:40", None), ("18:45", None)]
+        for n, (at, what) in enumerate(steps):
+            if what == "pack":
+                pack(wed, at, wed)
+                if n == 6:
+                    cs.bring_up(lambda *_: None)
+            else:
+                for size in ((FINEST, five) if n == 2 else (five, FINEST)):
+                    got[size, n] = read(wed, at, size)
+            reach.append((seen(FINEST), seen(five), clock["now"]))
+        got["last"] = read(wed, "23:59", five)
+        got["turn"] = [read(thu, "00:16", z)[0] for z in (five, FINEST)]
+        before = (seen(FINEST), seen(five))
+        got["both"] = [day for day, _r, _a in cs.tails_of(FINEST, "T")]
+        got["thursday"] = [read(thu, "04:30", z)[0] for z in (five, FINEST)]
+        n_turn = len(asks)
+        pack(thu, "04:31", wed)
+        got["whole"] = [read(thu, "04:31", z)[0] for z in (five, FINEST)]
+        after = (seen(FINEST), seen(five))
+        cs.bring_up(lambda *_: None)
+        got["brought"] = [read(thu, "04:31", z)[0] for z in (five, FINEST)] + [[day for day, _r, _a in cs.tails_of(FINEST, "T")], len(asks) - n_turn]
     finally:
-        _p.ARCHIVE, _p.DERIVED, XT.now, XT.frozen, ingest.live_tail = real
-    chk("THE FEED IS NOT ASKED FOR A SESSION THE ARCHIVE HOLDS: the evening after Wednesday settled, Wednesday still the day the feed's reach falls in, A's minutes of it kept "
-        "by the archive ask the feed nothing; B's, which the archive lacks, are asked",
-        under == week[2] and asks == [(FINEST, "B")], (under, asks))
+        _p.ARCHIVE, _p.DERIVED, dq._load, globals()["_held"], XT.now, XT.frozen = real
+        ingest.live_tail = real_lt
+    day = [2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    want = {0: 4, 1: 4, 2: 5, 4: 5, 5: 6, 7: 6, 8: 6}
+    chk("THE EVENING, AS IT FORMS: a name kept by the archive at 16:31 and read after, at the finest candles and at the kept 5-minute ones - each read holds every candle the feed had by then, once, whether the feed or the archive was asked last, and none is ever lost again",
+        all(got[z, "just asked"] == (day[:3], 0) for z in (FINEST, five)) and all(got[z, n][0] == day[:v] for n, v in want.items() for z in (FINEST, five)), got)
+    chk("...an answer stands for the feed's candle length whoever asked: a second read asks nothing, nor one within it of the archive's own ask; past it the feed is asked once, by whichever size read first",
+        [sum(got[z, n][1] for z in (FINEST, five)) for n in (0, 1, 2, 4, 5, 7, 8)] == [1, 0, 1, 1, 1, 0, 1], got)
+    chk("HOW FAR THE DAY IS SEEN never steps back through an evening of asks, is the same for both sizes, and never passes the asking moment less the feed's delay",
+        [x[:2] for x in reach] == sorted(x[:2] for x in reach) and all(a == b <= now - arc.FEED_DELAY for a, b, now in reach) and reach[0][0] >= XT.et(wed, "16:16"), reach)
+    chk("THE DAY'S TURN: at 00:16 the feed's reach is in Thursday, whose reply takes nothing of Wednesday - both read from the feed until the archive is asked, every candle of both once",
+        got["last"][0] == day and got["turn"] == [day, day] and got["both"] == [wed, thu] and got["thursday"] == [day + [9.0]] * 2, got)
+    end = int(XT.parts_ns(cal, wed)[3])
+    chk("...Wednesday is seen whole by the archive's first ask past its end and the delay, at both sizes, and not by the feed's last before it; the refresh takes its tail down and the candles stand",
+        max(before) < end and min(after) >= end and got["whole"] == [day + [9.0]] * 2 and got["brought"] == [day + [9.0]] * 2 + [[thu], 0], (before, after, end, got["whole"], got["brought"]))
 
 
 def _feed_said_selftest(chk):
@@ -2601,8 +2669,8 @@ def _feed_said_selftest(chk):
         none_c, none_u, none_log = read()                                 # 10:00: Monday's first ask refused
         clock.update(now=XT.et(mon, "11:00"), fails=False)
         a_c, a_u, _ = read()                                              # 11:00: the reply, beginning Sunday 21:00
-        tf_ = cs._tail_file(FINEST, "T")
-        tail_rows = np.array(tf_["rows"]) if tf_ is not None else np.empty((0, len(cs.FIELDS)), dtype=np.int64)   # none: the reply was not laid
+        tf_ = cs._tail_files(FINEST, "T")
+        tail_rows = np.array(tf_[-1][1]["rows"]) if tf_ else np.empty((0, len(cs.FIELDS)), dtype=np.int64)   # none: the reply was not laid
         clock.update(now=XT.et(mon, "11:02"), fails=True)
         b_c, b_u, b_log = read()                                          # 11:02: refused, the 11:00 reply standing
         clock["now"] += 10 * XT.NS
@@ -2774,7 +2842,7 @@ def _selftest():
         day = _live("1m", "X")
         dq._load = _no_world
         try:
-            live_ahead(["X"], "1m")
+            live_ahead(["X"], "1m", XT.now_ns())
         except _Reached:
             pass
     finally:
@@ -2785,7 +2853,7 @@ def _selftest():
     _reach_selftest(chk)                                    # THE END OF THE LAST CANDLE THE RECORDS REACH (2026-11-07)
     _cut_selftest(chk)                                      # A READ CUT AT A MOMENT READS NO DAY BEGUN AFTER IT
     _answerers_selftest(chk)                                # THE ANSWERERS WRITE WHAT THEY ANSWER, over a scratch store and world
-    _settled_selftest(chk)                                  # THE FEED IS NOT ASKED FOR A SESSION THE ARCHIVE HOLDS
+    _evening_selftest(chk)                                  # THE HOLDER ASKED LAST IS THE ONE READ, through an evening and the day's turn
     _feed_said_selftest(chk)                                # THE FEED'S REPLY CUT BY THE ONE RULE, AND ITS FAILURE SAID
     import candle_store as _cs
     cal_s = _cal()
