@@ -1858,12 +1858,7 @@ def _members_kept(ds, kind, floor):
         folder.mkdir(parents=True, exist_ok=True)
         tmp = fileio.tmp_of(p)
         made.tofile(tmp)
-        try:
-            fileio.replace(tmp, p)                                               # two makers lay the same bytes: whichever lands
-        except PermissionError:                                                  # the other landed and has it mapped (found 2026-11-04, a new set's two first asks together: a 500): the name says what it read, so that file is this one
-            if not p.exists():
-                raise
-            tmp.unlink()
+        fileio.lay_once(tmp, p)                                                  # the name says what it read: another maker's file there is this one
     return np.memmap(p, dtype=bool, mode="r", shape=shape)
 
 
@@ -4812,27 +4807,38 @@ def _rig_selftest():
             len(f_at) == 1 and name_at in f_at and name_past == name_plain != name_at and not f_past and len(keys_at) == 1 and len(keys_past) == 1 and keys_again == keys_at
             and name_again == name_at and not f_again and (n_at, n_past, n_again) == (n0_m + 1, n0_m + 1, n0_m + 1),
             (name_plain, name_at, name_past, name_again, sorted(f_past), len(keys_at), len(keys_past), (n0_m, n_at, n_past, n_again)))
-        replace_was = fileio.replace
-
-        def other_landed(tmp, dest):                                           # the other maker landed its bytes and has its file mapped: the replace is refused
-            Path(dest).write_bytes(Path(tmp).read_bytes())
-            raise PermissionError(5, "mapped by the other maker")
-        try:
-            fileio.replace = other_landed
-            m_race = members_of(world_m(file_="@world~race.bin"), "sp500", 50e6)
-            race_left = [p_.name for p_ in (member_root / "members").iterdir() if p_.suffix == ".tmp"]
-
-            def refused_alone(tmp, dest):
-                raise PermissionError(5, "denied")
-            fileio.replace = refused_alone
-            race_raised = False
-            try:
-                members_of(world_m(file_="@world~alone.bin"), "sp500", 50e6)
-            except PermissionError:
-                race_raised = True
-        finally:
-            fileio.replace = replace_was
-        chk("...TWO MAKERS OF ONE FILE: the loser's replace refused because the winner's file is mapped reads the winner's file, its name says what it read, and leaves no tmp behind; refused with no file there, the error travels", np.asarray(m_race).tolist() == [[True, True, True, False], [False, True, True, False]] and not race_left and race_raised, (np.asarray(m_race).tolist(), race_left, race_raised))
+        # FOUR PROCESSES MAKE ONE MEMBERSHIP AT ONCE (2026-12-30: the refresh, the server, the maker and the trader each made the world set's in one second, and the refresh's map of it was
+        # refused): forty names, each absent, asked of members_of at the same moment by each - no process meets an exception, all map the same bytes, one file a name and nothing part-written stays
+        import subprocess as _spm
+        child_m = ("import sys, time, json, hashlib; sys.path.insert(0, %r)\n"
+                   "import env, numpy as np, paths, world\n"
+                   "from pathlib import Path\n"
+                   "paths.KEPT = Path(%r)\n"
+                   "st = np.arange(1, 1001, dtype=np.int64) * 100\n"
+                   "recs = [{'t': 'T%%d' %% i, 'row': i, 'first': 0, 'last': 999, 'sp': [[100, 50000 + i * 10]], 'holder': True, 'label': 'T%%d' %% i, 'kind': 'stock', 'type': 'CS'} for i in range(1000)]\n"
+                   "w = lambda k: {'matrix': {'starts': st, 'ends': st + 100, 'file': '@world~at-once%%d.bin' %% k, 'digests': None}, 'recs': recs, 'mtime': ('rig', k)}\n"
+                   "world.members_of(w(-1), 'sp500', 50e6)\n"
+                   "print('ready', flush=True); t0 = float(sys.stdin.readline()); met, held, h = [], [], hashlib.sha256()\n"
+                   "for k in range(40):\n"
+                   "    d = w(k)\n"
+                   "    while time.time() < t0 + k * 0.1:\n"
+                   "        pass\n"
+                   "    try:\n"
+                   "        held.append(world.members_of(d, 'sp500', 50e6)); h.update(np.asarray(held[-1]).tobytes())\n"
+                   "    except OSError as e:\n"
+                   "        met.append(str(e))\n"
+                   "print(json.dumps([met, h.hexdigest(), int(sum(int(x.sum()) for x in held))]))\n") % (str(HERE.parent), str(member_root / "at once"))
+        ps_m = [_spm.Popen([sys.executable, "-c", child_m], stdin=_spm.PIPE, stdout=_spm.PIPE, text=True) for _k in range(4)]
+        for p_ in ps_m:
+            p_.stdout.readline()
+        at_m = time.time() + 0.3
+        for p_ in ps_m:
+            p_.stdin.write("%r\n" % at_m)
+            p_.stdin.flush()
+        outs_m = [json.loads(p_.communicate()[0]) for p_ in ps_m]
+        met_m, files_at = [m_ for o_ in outs_m for m_ in o_[0]], [p_.name for p_ in (member_root / "at once" / "members").iterdir()]
+        chk("...MADE BY FOUR PROCESSES AT ONCE, ONE FILE A NAME AND NO ONE REFUSED: forty absent memberships asked at the same moment by each - no exception, the same bytes in all four, 41 files, none part-written",
+            not met_m and len({o_[1] for o_ in outs_m}) == 1 and outs_m[0][2] > 0 and len(files_at) == 41 and all(n_.endswith(".bin") for n_ in files_at), (len(met_m), met_m[:1], [o_[1:] for o_ in outs_m], len(files_at)))
         listed_ = member_root / "members" / ("sp500~%s~w0.bin" % ("k9" * 20)[:CODE_IN_NAME])
         gone_ = member_root / "members" / ("sp500~%s~w0.bin" % ("zz" * 20)[:CODE_IN_NAME])
         listed_.write_bytes(b"x")

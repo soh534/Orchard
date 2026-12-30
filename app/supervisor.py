@@ -870,7 +870,7 @@ class Probe:
         asks = over = 0
         slowest, slow_path, routes = 0.0, "", {}
         try:
-            with open(path, "rb") as f:
+            with fileio.open_read(path) as f:
                 f.seek(max(0, path.stat().st_size - 400_000))
                 tail = f.read().decode("utf-8", "replace").splitlines()[1:]
         except OSError:
@@ -1590,7 +1590,7 @@ class Code:
         out = []
         for f in (sup_dir() / "reviews.jsonl.1", sup_dir() / "reviews.jsonl"):
             if f.exists():
-                for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+                for line in fileio.read_bytes(f).decode("utf-8", "replace").splitlines():
                     try:
                         out.append(json.loads(line))
                     except ValueError:
@@ -2195,7 +2195,7 @@ def wait_alert(start=None, every=5.0):
         if size < at:
             at = 0                                     # the file rolled
         if size > at:
-            with open(path, "rb") as f:
+            with fileio.open_read(path) as f:              # met as the supervisor rolls it, tried again
                 f.seek(at)
                 for raw in f.read(size - at).decode("utf-8", "replace").splitlines():
                     a = json.loads(raw)

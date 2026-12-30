@@ -17,6 +17,7 @@ import json
 import os
 from dataclasses import dataclass, field, asdict
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
+import fileio
 
 MODES = ("sim", "ibkr-paper", "ibkr-live")
 REPICK = ("never", "monthly", "quarterly", "yearly")
@@ -337,8 +338,7 @@ def book_rules(path=None):
     folder = str(path or paths.BOOKS)
     for fn in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
         if fn.endswith(".json"):
-            with open(os.path.join(folder, fn), encoding="utf-8") as f:
-                d = json.load(f)
+            d = fileio.read_json(os.path.join(folder, fn))
             yield str(d.get("name") or fn[:-5]), d.get("rule")
 
 
@@ -348,7 +348,6 @@ def fill_books(old, new, named, saved=None):
     `named` gives it ({book: saved strategy}), the rest of it as it stands. Every book is checked in its new form before anything is
     written, and a book of a spec that `named` does not name is refused in words: the whole folder is written, or nothing. Safe to run
     twice. Returns the books written. Deleted in the change after it lands."""
-    import fileio
     out = {}
     for fn in sorted(os.listdir(old)):
         if not fn.endswith(".json"):
@@ -373,8 +372,7 @@ def load(path):
     out = []
     for fn in sorted(os.listdir(path)):
         if fn.endswith(".json"):
-            with open(os.path.join(path, fn), encoding="utf-8") as f:
-                out.append(validate(json.load(f)))
+            out.append(validate(fileio.read_json(os.path.join(path, fn))))        # the server replaces a book's file whole as it is saved
     names = [b.name for b in out]
     if len(set(names)) != len(names):
         raise ValueError("two books share a name: %s" % sorted(n for n in names if names.count(n) > 1))

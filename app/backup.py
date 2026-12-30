@@ -98,7 +98,7 @@ def _pack(src, keep, into):
                 if (keep is None or keep(p)) and not fileio.in_flight(p):
                     info = tarfile.TarInfo(p.relative_to(src).as_posix())
                     info.size = p.stat().st_size
-                    with open(p, "rb") as fh:
+                    with fileio.open_read(p) as fh:
                         tar.addfile(info, fh)
     if into.exists() and _sha(tmp) == _sha(into):
         tmp.unlink()
@@ -168,7 +168,9 @@ def _sync(entries, kinds, root):
                 continue
             dst.parent.mkdir(parents=True, exist_ok=True)
             before = src.stat()
-            shutil.copy2(src, tmp)
+            with fileio.open_read(src) as fh, open(tmp, "wb") as out:      # its owner replaces it whole
+                shutil.copyfileobj(fh, out)
+            shutil.copystat(src, tmp)
             after = src.stat()
         except FileNotFoundError:                        # gone since the listing: its owner took it away (a rename, a delete); the next pass lists what is there
             tmp.unlink(missing_ok=True)

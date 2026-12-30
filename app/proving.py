@@ -29,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))   # THE one hop: app -> library
 import env as _env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 
+import fileio
 import paths
 import settings
 import scratch
@@ -89,21 +90,21 @@ def prepare(state, at):
     state.mkdir(parents=True, exist_ok=True)
     e = named(state)
     strat, mixes, bdefs, lns, wl = Path(e["ORCHARD_STRATEGIES"]), Path(e["ORCHARD_MIXES"]), Path(e["ORCHARD_BOOKS"]), Path(e["ORCHARD_LINES"]), Path(e["ORCHARD_WATCHLIST"])
-    strat.write_text(paths.STRATEGIES.read_text(encoding="utf-8") if paths.STRATEGIES.exists() else "{}\n", encoding="utf-8")
+    strat.write_text(fileio.read_text(paths.STRATEGIES) if paths.STRATEGIES.exists() else "{}\n", encoding="utf-8")
     its = paths.machine_made(strat)                               # the machine's half of the list, beside the copy of the user's (WHO MADE A SAVED STRATEGY): derived from the copy's place, never the real one
-    its.write_text(paths.STRATEGIES_MACHINE.read_text(encoding="utf-8") if paths.STRATEGIES_MACHINE.exists() else "{}\n", encoding="utf-8")
-    mixes.write_text(paths.MIXES.read_text(encoding="utf-8") if paths.MIXES.exists() else "{}\n", encoding="utf-8")
+    its.write_text(fileio.read_text(paths.STRATEGIES_MACHINE) if paths.STRATEGIES_MACHINE.exists() else "{}\n", encoding="utf-8")
+    mixes.write_text(fileio.read_text(paths.MIXES) if paths.MIXES.exists() else "{}\n", encoding="utf-8")
     if paths.LINES.exists():                                       # the user's saved lines, as the machine has them; the shipped ones are this code's
-        lns.write_text(paths.LINES.read_text(encoding="utf-8"), encoding="utf-8")
+        lns.write_text(fileio.read_text(paths.LINES), encoding="utf-8")
     elif lns.exists():
         lns.unlink()
     bdefs.mkdir(parents=True, exist_ok=True)
     for f in bdefs.glob("*.json"):
         f.unlink()
     for f in paths.BOOKS.glob("*.json"):
-        (bdefs / f.name).write_bytes(f.read_bytes())
+        (bdefs / f.name).write_bytes(fileio.read_bytes(f))
     halted_book(state, bdefs, at)
-    wl.write_text(paths.WATCHLIST.read_text(encoding="utf-8") if paths.WATCHLIST.exists() else "", encoding="utf-8")
+    wl.write_text(fileio.read_text(paths.WATCHLIST) if paths.WATCHLIST.exists() else "", encoding="utf-8")
     return e
 
 

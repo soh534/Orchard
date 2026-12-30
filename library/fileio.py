@@ -4,7 +4,8 @@ On Windows a replace is refused while another process holds the destination open
 PermissionError for milliseconds (2026-09-22: 11 of 24,384 identity-ledger replaces met each other) - it is tried again for up to two
 seconds; after that it is a real failure and raises. The temp name carries the process and the thread, so two writers never share one.
 
-  replace(tmp, dest)            the commit
+  replace(tmp, dest)            the commit of a file that has versions: the newest stands
+  lay_once(tmp, dest)           the commit of a file whose name says what it holds: laid if absent, never replaced
   open_read / read_bytes / read_text / read_json / stat - the read side: a file another process replaces whole, met mid-replace, tried again
   write_text(path, text)        text, utf-8
   write_json(path, obj, **kw)   JSON (json.dumps keywords pass through)
@@ -49,6 +50,23 @@ def remove(path):
 
 def replace(tmp, dest):
     _held_past(lambda: os.replace(tmp, dest), "replacing %s" % dest)
+
+
+def lay_once(tmp, dest):
+    """A FILE WHOSE NAME SAYS WHAT IT HOLDS HAS NO SECOND VERSION, SO NOTHING REPLACES IT (2026-12-30: four processes made one membership
+    file in the same second, and one of them opened it while another replaced it by the same bytes - refused, the refresh's pass failed): the
+    whole file at `tmp` takes the name `dest` if nothing has it; where the name stands, the file there is the one. tmp's own name is gone
+    either way. The name is given as a second name of the written file (a hard link), never by a move: a move holds the file for removal
+    until it ends, so on Windows a reader opening the name the instant it appears is refused even where nothing stood before (measured: 166 of
+    750 opens after a move that never replaces, none after a link). So a plain open of such a file meets no writer. -> whether this
+    writer's file is the one."""
+    try:
+        _held_past(lambda: os.link(tmp, dest), "laying %s" % dest)
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        remove(tmp)
 
 
 def _again(fn):
@@ -390,6 +408,53 @@ def _selftest():
             break
     w.wait()
     print("  race: plain reads refused %d times beside the writer; the read side 0" % plain)
+    # A FILE LAID ONCE (lay_once): five processes make each of sixty names at the same moment and open it plainly the instant they have laid it -
+    # no process meets an exception, one file of the five is the one, everyone reads its bytes whole, no part-written file stays. The same by a
+    # move over the name (its loser's own refusal passed over) refuses some opens (the rig's own check: the race is real)
+    def layers(word):
+        home = d / ("laid-" + word.split(".")[-1])
+        home.mkdir()
+        code = ("import sys, time, os, json, mmap; sys.path.insert(0, %r); import fileio\n"
+                "me, met, won, read = int(sys.argv[1]), [], 0, []\n"
+                "print('ready', flush=True); t0 = float(sys.stdin.readline())\n"
+                "maps = []\n"
+                "def moved(tmp, p):\n"
+                "    try:\n"
+                "        os.replace(tmp, p); return True\n"
+                "    except PermissionError:\n"
+                "        os.unlink(tmp)\n"
+                "for k in range(60):\n"
+                "    p = os.path.join(%r, '%%d.bin' %% k); tmp = fileio.tmp_of(p)\n"
+                "    with open(tmp, 'wb') as f:\n"
+                "        f.write(bytes([me]) * 500000)\n"
+                "    while time.time() < t0 + k * 0.03:\n"
+                "        pass\n"
+                "    try:\n"
+                "        won += %s(tmp, p) is True\n"
+                "        with open(p, 'rb') as f:\n"
+                "            maps.append(mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ))\n"
+                "        read.append([maps[-1][0], maps[-1][:].count(maps[-1][:1])])\n"
+                "    except OSError as e:\n"
+                "        met.append(str(e)); read.append(None)\n"
+                "print(json.dumps([met, won, read]))\n") % (str(Path(__file__).resolve().parent), str(home), word)
+        ps = [subprocess.Popen([sys.executable, "-c", code, str(n + 1)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for n in range(5)]
+        for p_ in ps:
+            p_.stdout.readline()
+        at = time.time() + 0.3
+        for p_ in ps:
+            p_.stdin.write("%r\n" % at)
+            p_.stdin.flush()
+        outs = [json.loads(p_.communicate()[0]) for p_ in ps]
+        return [m for o in outs for m in o[0]], sum(o[1] for o in outs), [o[2] for o in outs], sorted(x.name for x in home.iterdir() if x.suffix == ".tmp")
+    met, won, read, left = layers("fileio.lay_once")
+    one_whole = all(r[k] is not None and r[k] == read[0][k] and r[k][1] == 500000 for r in read for k in range(60))
+    print("  laid once: %d of 300 opens refused, %d names won, %d part-written files left" % (len(met), won, len(left)))
+    if met or won != 60 or not one_whole or left:
+        fails.append("A FILE LAID ONCE: five processes laying each of sixty names at once meet no exception, one lays each, all read its bytes, no tmp stays (%d met: %s; %d won; one and whole %s; left %s)" % (len(met), met[:1], won, one_whole, left[:3]))
+    met_r = layers("moved")[0]
+    print("  ...the same by a move over the name: %d of 300 opens refused" % len(met_r))
+    if os.name == "nt" and not met_r:
+        fails.append("...the rig's own check: the same laid by a move over the name refuses some open (none was: the race was not met)")
     # ONE WRITER FOR A FOLDER OF STORES (2026-11-10): six processes each change one store of a folder fifteen times at once - under the folder's
     # lock every change is kept; the same without it loses some (the rig's own check: the race is real)
     def changers(locked):
