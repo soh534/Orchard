@@ -700,7 +700,7 @@ def members(kind="sp500", floor=FLOOR, at=None, ds=None):
                "members": [_meta_moments(ds, ds["recs"][r]) for r in np.flatnonzero(inside.any(axis=1))]}
     else:
         at = int(at)
-        i = int(np.searchsorted(mx["starts"], at, side="right")) - 1
+        i = int(np.searchsorted(mx["starts"], at, side="left")) - 1   # the last day BEGUN BEFORE the moment: between two trading days in a row one's end is the other's start, and it names the day that ended
         if i < 0 or i >= len(mx["starts"]):
             raise ValueError("the moment %s lies outside the kept trading days" % XT.wall(at))
         out = {"set": kind, "at": at // 1_000_000, "names": [ds["recs"][r]["t"] for r in np.flatnonzero(np.asarray(inside[:, i]))]}
@@ -1008,11 +1008,15 @@ def _selftest():
         umask = lambda ds_, m, kind, floor: (ruled.append(m["t"]), real_umask(ds_, m, kind, floor))[1]
         whole = json.loads(members("full", 0, ds=full))
         as_of = {k_: json.loads(members("full", 0, int(starts[k_]) + 1, ds=full))["names"] for k_ in range(5)}
+        at_end = {k_: json.loads(members("full", 0, int(ends[k_]), ds=full))["names"] for k_ in range(5)}
     finally:
         umask = real_umask
     if not ([m_["t"] for m_ in whole["members"]] == [full["recs"][r]["t"] for r in np.flatnonzero(made.any(axis=1))] == ["A", "B", "C"]
             and as_of == {k_: [full["recs"][r]["t"] for r in np.flatnonzero(made[:, k_])] for k_ in range(5)} and as_of[1] == ["A", "B"] and as_of[3] == ["A", "B", "C"] and not ruled):
         fails.append("THE SET'S MEMBERSHIP IS ONE FACT: /members answers the kept membership's rows and columns, the rule not worked out again: %s %s ruled %s" % ([m_["t"] for m_ in whole["members"]], as_of, ruled))
+    # A DAY'S END NAMES THAT DAY: d2 ends at the moment d3 starts, and C is listed at d3 - as of d2's end the set is d2's (A, B), never the next day's
+    if not (int(ends[2]) == int(starts[3]) and at_end == as_of and at_end[2] == ["A", "B"] and at_end[3] == ["A", "B", "C"]):
+        fails.append("A DAY'S END NAMES THAT DAY: /members as of the end of a day answers that day's set, the next day's never: at the ends %s, inside the days %s" % (at_end, as_of))
     w2 = _view(full, int(ends[2]))
     a2 = series(w2, w2["by_t"]["A"], "px")
     ok_cut = (w2["dates"] == week[:3] and "C" not in w2["by_t"] and len(a2) == 3 and abs(a2[0] - 0.31 * 100) < 1e-9

@@ -321,6 +321,12 @@ def _selftest():
             and names("sp500", E(dates[5]), "return", 3) == ["C", "A", "B", "D"], members(dict(R, as_of=E(dates[5]))))
         S = {"kind": "sector", "set": "sp500", "as_of": E(dates[1]), "name": "Energy", "res": "1D"}
         chk("a sector as of a moment: the universe's members of that sector then (E, listed on 2025-01-06, absent before it)", members(S) == ["B", "C"] and members(dict(S, as_of=E(dates[4]))) == ["B", "C", "E"], members(S))
+        said = {}
+        for d in dates:                                                      # the names ranked and those left out with a reason, beside the members the page is served at the same moment
+            rk = ranked("sp500", E(d), "return", 3)
+            said[d] = (sorted([t for t, _v in rk["order"]] + list(rk["why"])), sorted(json.loads(dq.members("sp500", dq.FLOOR, E(d) * 1_000_000, ds=full))["names"]))
+        chk("THE RANKING AND THE MAP HOLD ONE SET AT A DAY'S END: every name ranked or left out with a reason is a member the page is served there, and no other - 01-07 ends at the moment 01-08 starts, the day E joins, and neither holds E",
+            all(a == b for a, b in said.values()) and int(ends[3]) == int(starts[4]) and "E" not in said[dates[3]][0] and "E" in said[dates[4]][0], said)
         at_close = XT.et(dates[5], "16:00") // 1_000_000
         chk("CHOSEN AT ITS OWN MOMENT (2026-10-15): at 2025-01-10's close, inside its candle, the recipe is chosen there - from the candle as it stands; at a candle's end, there; past the data, at the moment named",
             chosen(dict(R, as_of=at_close)) == at_close * 1_000_000 and chosen(dict(R, as_of=E(dates[5]))) == E(dates[5]) * 1_000_000 and chosen(dict(R, as_of=E("2025-01-14"))) == E("2025-01-14") * 1_000_000,
