@@ -61,6 +61,10 @@ const { html, setHtml } = (() => {
   function setHtml(el, v) { el.innerHTML = v == null ? "" : markupOf(v); }   // THE ONE WRITE OF MARKUP INTO THE PAGE
   return { html, setHtml };
 })();
+// A LINE'S WORDS ARE CUT BY THE LAYOUT AND WHOLE IN ITS TITLE: the two halves of the page's one rule for the words a frame writes (.oneline,
+// app/index.html). The title is the whole of what the line says, then what stands behind it where the line has more to tell (data-more).
+function lineTitle(el, whole = el.textContent.trim()) { el.title = whole + (el.dataset.more ? " - " + el.dataset.more : ""); }
+function lineSays(el, words) { el.textContent = words; lineTitle(el, words); }
 
 const S = reactive({});                              // THE PAGE'S STATE: every fact the reader chose or the page decided
 let _drawing = null;                                 // the view drawing now (null outside a draw)
