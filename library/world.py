@@ -1438,7 +1438,7 @@ class _NameReads:
         self.whole = sp is not None and int(sp[1]) == b                  # the stretch ends at a candle's end
         self.tb = {}
         if self.past:                                                    # THE FEED IS ASKED FOR WHAT THE WORLD DOES NOT HOLD: those names' tails at once (candles.live_ahead), then read - by who wants the identity too: an answer kept is no reason to leave the feed unasked
-            candles.live_ahead([t for t in names if t in self.past], size, b)
+            candles.live_ahead([t for t in names if t in self.past], size, b, self.parts)
 
     def ahead(self, names):
         """THE CANDLE UNDER WAY FROM THE MARKET'S ONE REPLY, of every name about to be read past what the world holds of it, at once (candles.tail): what the one accessor answers for it."""
@@ -1642,17 +1642,28 @@ def laid_through(ds, size):
     return int(ds["matrix"]["ends"][-1]) if H is None else H[5]
 
 
-def past_held(ds, names, size, b):
-    """THE NAMES WHOSE STRETCH TO THE MOMENT b (None open) REACHES PAST WHAT THE WORLD HOLDS OF THEM at a size, in their order: past the cube's
-    reach where it has laid the name, past the world's last candle where none has; every name while there is no world. What a read asks the
-    feed for is what this names (_NameReads, candles.rows): a stretch inside what is held is the world's one version, whoever reads it."""
+def holds_to(ds, size):
+    """HOW FAR THE WORLD HOLDS A NAME'S CANDLES OF A SIZE: name -> the moment - the cube's reach where a cube has laid the name, the end of the
+    world's last candle where none has, candles.NEVER while there is no world."""
+    import candles
     mx = ds.get("matrix")
-    if mx is None or b is None:
-        return list(names)
+    if mx is None:
+        return lambda t: candles.NEVER
     H = _holder(ds, size)
     last = int(mx["ends"][-1])
-    through = lambda t: H[5] if H is not None and t in H[2] and t in H[1] else last
-    return [t for t in names if int(b) > through(_own(ds, t))]
+
+    def to(t):
+        t = _own(ds, t)
+        return H[5] if H is not None and t in H[2] and t in H[1] else last
+    return to
+
+
+def past_held(ds, names, size, b):
+    """THE NAMES WHOSE STRETCH TO THE MOMENT b (None open) REACHES PAST WHAT THE WORLD HOLDS OF THEM at a size (holds_to), in their order; every
+    name while there is no world. The names a read may ask the feed for (_NameReads): a stretch inside what is held is the world's one version,
+    whoever reads it; of one reaching past it, the feed is asked for the moments no answer has seen (candles._live)."""
+    to = holds_to(ds, size)
+    return [t for t in names if b is None or int(b) > to(t)]
 
 
 def held_rows(ds, name, size, t0, t1, parts):
@@ -3614,10 +3625,14 @@ def _rig_identity(chk, market):
         step("the feed's next answer, again", [], b_u)
         step("the laid stretch beside it", [], laid)
         if not market:                                                        # a tail grown old: the feed is asked for it by the look that reads no candle
+            when["t"], b_o = now + 2 * candles.FEED_LEN, b_u + 2 * candles.FEED_LEN
+            look(b_o)                                                         # read once to the moment the feed's reach has come to
             del fed[:]
-            when["t"] = now + 2 * candles.FEED_LEN
-            step("a tail grown old", [], b_u)
+            step("a tail grown old", [], b_o)
             chk("AN ANSWER KEPT LEAVES THE FEED NO LESS ASKED: a look that reads no candle asks for every name's tail grown old (%s)" % kind, set(fed) == set(names), fed)
+            del fed[:]
+            look(b_u)
+            chk("...and a look ending where those tails reach asks for none, however old they are (%s)" % kind, fed == [], fed)
             when["t"] = now + 1
         chk("THE FEED'S NEXT ANSWER MOVES WHO IT ANSWERS FOR, ONCE, AND NO SETTLED STRETCH (%s): %s" % (kind, sorted(moved_)), (moved_ <= {"A"}) if not market else moved_ <= set(names), said["the feed's next answer"][0])
         try:
@@ -3646,11 +3661,15 @@ def _rig_identity(chk, market):
     chk("...AND THE NAMES READ TO SAY IT ARE THOSE WHOSE CANDLES MOVED, each once (%s)" % kind, not wrong, wrong)
 
 
-def _feed_asked_selftest(chk):
-    """THE FEED IS ASKED FOR WHAT THE WORLD DOES NOT HOLD, through the real archive, store, accessor and lay in a scratch folder: a universes' cube laid
-    into the trading day under way over three names, a fourth it does not hold, the feed a stand-in that notes who is asked. Every read is made with the
-    feed's last answers grown old, so whatever is asked, is asked."""
+@contextlib.contextmanager
+def _rig_fed(every, laid):
+    """A SCENE WITH A FEED, through the real archive, store, accessor, lay and engine in a scratch folder (`with _rig_fed(every, laid) as R:`): the
+    names `every`, their minutes of three trading days in the archive, a world of those days, a universes' cube of the names `laid` (R.lay: laid as
+    far as the records reach), and the feed a stand-in that notes who is asked. R.at(day, hh:mm) sets the clock; R.asked(read) makes a read with
+    nothing kept from the read before and every answer of the feed's grown old, so whatever is asked, is asked -> (who, the answer); R.pack(name,
+    day) is the archive's ask of a day now."""
     import json as _json
+    import types
     import scratch
     import candles
     import candle_store as cs
@@ -3659,93 +3678,198 @@ def _feed_asked_selftest(chk):
     import ingest
     import paths as _p
     cal, G, ms = XT.Calendar.xnys(), globals(), 1_000_000
-    z, src = XT.size_named(1, "hour"), candles.FINEST
-    days = [d for d in cal.dates if d >= "2024-03-04"][:4]
-    today, sl = days[-1], XT.stretches(cal, [(d, d) for d in days[:-1]])
-    st, en = np.array([s_ for s_, _e in sl], dtype=np.int64), np.array([e_ for _s, e_ in sl], dtype=np.int64)
-    laid, every = ["A", "B", "C"], ["A", "B", "C", "X"]
-    when, fed, live_real = {"t": 0}, [], ingest.live_tail
-    facts = {"built": "rig-feed-asked", "span": [int(st[0]), int(en[-1])],
-             "securities": [{"t": nm, "holder": True, "stretches": [[nm, int(st[0]), int(en[-1])]], "split_moments": [], "life": [int(st[0]), None]} for nm in every]}
+    src = candles.FINEST
+    R = types.SimpleNamespace(cal=cal, z=XT.size_named(1, "hour"), src=src, every=list(every), laid=list(laid), when={"t": 0}, fed=[], asz=cs.archive_size(src))
+    R.days = [d for d in cal.dates if d >= "2024-03-04"][:4]
+    R.today, R.next = R.days[-1], cal.dates[cal.index(R.days[-1]) + 1]
+    sl = XT.stretches(cal, [(d, d) for d in R.days[:-1]])
+    R.st, R.en = np.array([s_ for s_, _e in sl], dtype=np.int64), np.array([e_ for _s, e_ in sl], dtype=np.int64)
+    facts = {"built": "rig-feed-asked", "span": [int(R.st[0]), int(R.en[-1])],
+             "securities": [{"t": nm, "holder": True, "stretches": [[nm, int(R.st[0]), int(R.en[-1])]], "split_moments": [], "life": [int(R.st[0]), None]} for nm in R.every]}
     by_t = dq.identity_of(cube_inputs(facts))["by_t"]
-    ds = {"matrix": {"size": candles.DATASET_SIZE, "starts": st, "ends": en, "cube": np.zeros((len(every), len(st), len(FIELDS))), "row": {nm: i for i, nm in enumerate(every)}},
-          "by_t": by_t, "recs": list(by_t.values()), "dates": days[:-1], "built": facts["built"], "mtime": facts["built"]}
+    R.ds = {"matrix": {"size": candles.DATASET_SIZE, "starts": R.st, "ends": R.en, "cube": np.zeros((len(R.every), len(R.st), len(FIELDS))), "row": {nm: i for i, nm in enumerate(R.every)}},
+            "by_t": by_t, "recs": list(by_t.values()), "dates": R.days[:-1], "built": facts["built"], "mtime": facts["built"]}
 
     def reply(nm, d):
         """The vendor's reply for a name's day asked now: its candles ended by now less the feed's delay."""
         at = [XT.et(d, "%02d:%02d" % (h, m)) for h in range(9, 20) for m in (30, 59)]
-        base = 50.0 + every.index(nm)
-        bars = [{"t": t // ms, "o": base, "h": base + 1, "l": base - 1, "c": base + i / 100, "v": 100.0 + i, "vw": base, "n": 10} for i, t in enumerate(at) if t + candles.FEED_LEN <= when["t"] - arc.FEED_DELAY]
-        return {"size": cs.archive_size(src), "scope": nm, "url": "rig", "asked": {"from": d, "to": d}, "asked_at": when["t"] / XT.NS, "got_at": when["t"] / XT.NS, "pages": [_json.dumps({"results": bars}).encode()]}
+        base = 50.0 + R.every.index(nm)
+        bars = [{"t": t // ms, "o": base, "h": base + 1, "l": base - 1, "c": base + i / 100, "v": 100.0 + i, "vw": base, "n": 10} for i, t in enumerate(at) if t + candles.FEED_LEN <= R.when["t"] - arc.FEED_DELAY]
+        return {"size": R.asz, "scope": nm, "url": "rig", "asked": {"from": d, "to": d}, "asked_at": R.when["t"] / XT.NS, "got_at": R.when["t"] / XT.NS, "pages": [_json.dumps({"results": bars}).encode()]}
 
     def feed(_size, scope):
-        fed.append(scope)
-        return reply(scope, today)
+        R.fed.append(scope)
+        return reply(scope, cal.session_of(R.when["t"] - arc.FEED_DELAY)[0])
 
     def asked(read):
-        """Who the feed is asked for by a read, nothing kept from the read before and every answer of the feed's grown old."""
-        when["t"] += 2 * candles.FEED_LEN
+        R.when["t"] += 2 * candles.FEED_LEN
         _KEPT.clear()
         _READ_AS.clear()
-        del fed[:]
+        del R.fed[:]
         got = read()
-        return sorted(fed), got
+        return sorted(R.fed), got
 
-    def both(b, ids, flow=False):
-        """The two reads of one stretch, each with who it asked, and whether the identity is the matrix's own."""
-        who_i, I = asked(lambda: identity(ds, "full", 0.0, z, int(st[0]), b, EVERY_PART, ids=ids))
-        who_m, M = asked(lambda: matrix(ds, "full", 0.0, z, int(st[0]), b, EVERY_PART, ids=ids, flow=flow))
-        return who_i, who_m, flow or (I.m == M.m > 0 and np.array_equal(read_ids(I, I.m), read_ids(M, M.m)))
+    def lay():
+        keep_cube(R.z, log=lambda *_: None)
+        _CUBES.clear()
+        return laid_through(R.ds, R.z)
+    R.asked, R.lay, R.pack = asked, lay, (lambda nm, d: arc.add(reply(nm, d)))
+    R.at = lambda d, hhmm: R.when.update(t=XT.et(d, hhmm))
     td = Path(scratch.folder(prefix="orchard-feed-asked-"))
-    real = (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, candles.known_by, G["load_facts"], G["universe_names"], G["_hold_facts"], G["WORLD"])
-    got, reach = {}, {}
+    live_real = ingest.live_tail
+    real = (_p.ARCHIVE, _p.DERIVED, _p.KEPT, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, candles.known_by, G["load_facts"], G["universe_names"], G["_hold_facts"], G["WORLD"])
     try:
-        _p.ARCHIVE, _p.DERIVED, G["WORLD"] = td / "archive", td / "derived", td / "world"
+        _p.ARCHIVE, _p.DERIVED, _p.KEPT, G["WORLD"] = td / "archive", td / "derived", td / "kept", td / "world"
         for m_ in (cs._MARKET, _KEPT, _READ_AS, _CUBES):
             m_.clear()
         candles._held, candles.known_by = (lambda *a, **k: None), (lambda t: (int(t), None))
         ingest.live_tail = lambda size, scope, cal_=None, fetch=None: live_real(size, scope, cal_, feed)
-        XT.frozen, XT.now = (lambda: False), (lambda: XT.moment(when["t"]))
-        dq._load, G["load_facts"], G["universe_names"], G["_hold_facts"] = (lambda: ds), (lambda built=None: facts), (lambda ds_: list(laid)), (lambda built, hold: facts)
-        when["t"] = XT.et(today, "02:00")
-        for nm in every:
-            for d in days[:-1]:
-                arc.add(reply(nm, d))
-        for phase, at in (("before the archive holds the session", "12:05"), ("after it does", "18:35")):
-            when["t"] = XT.et(today, at)
-            if phase == "after it does":
-                for nm in every:
-                    arc.add(reply(nm, today))
-            asked(lambda: matrix(ds, "full", 0.0, z, int(st[0]), when["t"], EVERY_PART, ids=every))   # someone reads through now: every name is seen as far as the feed goes
-            keep_cube(z, log=lambda *_: None)
-            _CUBES.clear()
-            R = reach[phase] = laid_through(ds, z)
-            inside = XT.slot_at(cal, R - 1, z, EVERY_PART)[0] + (R - XT.slot_at(cal, R - 1, z, EVERY_PART)[0]) // 2   # a moment inside the last candle laid
-            for name, b in (("to the reach", R), ("inside the last candle laid", inside), ("to the world's last candle", int(en[-1]))):
-                got[phase, name, "held"], got[phase, name, "one more"] = both(b, laid), both(b, every)
-                got[phase, name, "with its flow"] = both(b, laid, True)
-                got[phase, name, "a name's own read"] = asked(lambda: candles.rows("A", z, int(st[0]), b, EVERY_PART)["c"].tolist())
-            got[phase, "past"] = both(when["t"], every)
-            got[phase, "past, one name"] = asked(lambda: len(candles.rows("A", z, int(st[0]), when["t"], EVERY_PART)["c"]))[0]
-            got[phase, "in the pack"] = today in arc.held(cs.archive_size(src), "A")
+        XT.frozen, XT.now = (lambda: False), (lambda: XT.moment(R.when["t"]))
+        dq._load, G["load_facts"], G["universe_names"], G["_hold_facts"] = (lambda: R.ds), (lambda built=None: facts), (lambda ds_: list(R.laid)), (lambda built, hold: facts)
+        R.at(R.today, "02:00")
+        for nm in R.every:
+            for d in R.days[:-1]:
+                R.pack(nm, d)
+        yield R
     finally:
-        (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, candles.known_by, G["load_facts"], G["universe_names"], G["_hold_facts"], G["WORLD"]) = real
+        (_p.ARCHIVE, _p.DERIVED, _p.KEPT, dq._load, XT.now, XT.frozen, candles._held, ingest.live_tail, candles.known_by, G["load_facts"], G["universe_names"], G["_hold_facts"], G["WORLD"]) = real
         for m_ in (cs._MARKET, _KEPT, _READ_AS, _CUBES):
             m_.clear()
+
+
+def _feed_asked_selftest(chk):
+    """THE FEED IS ASKED FOR WHAT THE WORLD DOES NOT HOLD (_rig_fed): a universes' cube laid into the trading day under way over three names, a fourth
+    it does not hold, before the archive holds the day's session and after."""
+    import candles
+    import candle_store as cs
+    import candles_archive as arc
+    laid, every = ["A", "B", "C"], ["A", "B", "C", "X"]
+    got, reach = {}, {}
+    with _rig_fed(every, laid) as R:
+        ds, z, cal, a0, en, asked = R.ds, R.z, R.cal, int(R.st[0]), R.en, R.asked
+
+        def both(b, ids, flow=False):
+            """The two reads of one stretch, each with who it asked, and whether the identity is the matrix's own."""
+            who_i, I = asked(lambda: identity(ds, "full", 0.0, z, a0, b, EVERY_PART, ids=ids))
+            who_m, M = asked(lambda: matrix(ds, "full", 0.0, z, a0, b, EVERY_PART, ids=ids, flow=flow))
+            return who_i, who_m, flow or (I.m == M.m > 0 and np.array_equal(read_ids(I, I.m), read_ids(M, M.m)))
+        for phase, at in (("before the archive holds the session", "12:05"), ("after it does", "18:35")):
+            R.at(R.today, at)
+            if phase == "after it does":
+                for nm in laid:                                           # the fourth stays as its last reply left it
+                    R.pack(nm, R.today)
+            asked(lambda: matrix(ds, "full", 0.0, z, a0, R.when["t"], EVERY_PART, ids=laid))   # someone reads the three through now: each is seen as far as the feed goes
+            L = reach[phase] = R.lay()
+            for p_, _t in cs._tail_files(R.src, "A"):                     # A's replies lost: what the world holds of it no answer says any more
+                p_.unlink()
+            inside = XT.slot_at(cal, L - 1, z, EVERY_PART)[0] + (L - XT.slot_at(cal, L - 1, z, EVERY_PART)[0]) // 2   # a moment inside the last candle laid
+            for name, b in (("to the reach", L), ("inside the last candle laid", inside), ("to the world's last candle", int(en[-1]))):
+                got[phase, name, "held"], got[phase, name, "one more"] = both(b, laid), both(b, every)
+                got[phase, name, "with its flow"] = both(b, laid, True)
+                got[phase, name, "a name's own read"] = asked(lambda: candles.rows("A", z, a0, b, EVERY_PART)["c"].tolist())
+                got[phase, name, "a name's own flow"] = asked(lambda: candles.rows("A", z, a0, b, EVERY_PART, flow=True)["c"].tolist())
+            got[phase, "past"] = both(R.when["t"], every)
+            got[phase, "past, one name"] = asked(lambda: len(candles.rows("A", z, a0, R.when["t"], EVERY_PART)["c"]))[0]
+            got[phase, "in the pack"] = R.today in arc.held(R.asz, "A")
     phases = list(reach)
     chk("the scene: a cube laid into the trading day under way, before the archive holds its session and after",
         [got[p, "in the pack"] for p in phases] == [False, True] and int(en[-1]) < reach[phases[0]] < reach[phases[1]], {p: XT.wall(r) for p, r in reach.items()})
     for p in phases:
         ends = [k[1] for k in got if k[0] == p and k[-1] == "held"]
-        asks = {e: [got[p, e, w][:2] for w in ("held", "with its flow")] + [got[p, e, "a name's own read"][0]] for e in ends}
-        chk("A STRETCH INSIDE WHAT THE WORLD HOLDS ASKS THE FEED NOTHING, %s: the identity, the matrix, the matrix with its flow and a name's own read (%s)" % (p, ", ".join(ends)),
-            all(a == [([], []), ([], []), []] for a in asks.values()), asks)
+        asks = {e: [got[p, e, w][:2] for w in ("held", "with its flow")] + [got[p, e, w][0] for w in ("a name's own read", "a name's own flow")] for e in ends}
+        chk("A STRETCH INSIDE WHAT THE WORLD HOLDS ASKS THE FEED NOTHING, %s: the identity, the matrix, the matrix with its flow, a name's own read and its flow - of a name whose replies are lost too (%s)" % (p, ", ".join(ends)),
+            all(a == [([], []), ([], []), [], []] for a in asks.values()), asks)
         more = {e: got[p, e, "one more"][:2] for e in ends}
-        chk("...ONE NAME MORE, WHICH THE CUBE DOES NOT HOLD, IS THE ONE NAME ASKED, %s, and none where the stretch ends with the world's last candle" % p,
-            all(a == (([], []) if e == "to the world's last candle" else (["X"], ["X"])) for e, a in more.items()), more)
+        chk("...ONE NAME MORE, WHICH THE CUBE DOES NOT HOLD, IS THE ONE NAME ASKED, %s - once: its answer has seen the stretch, so the next read of it and one ending sooner ask nothing" % p,
+            more == {"to the reach": (["X"], []), "inside the last candle laid": ([], []), "to the world's last candle": ([], [])}, more)
         chk("...A STRETCH REACHING PAST IT ASKS FOR EVERY NAME, %s, and a name's own read for that name" % p,
             got[p, "past"][:2] == (every, every) and got[p, "past, one name"] == ["A"], (got[p, "past"], got[p, "past, one name"]))
         chk("...the identity the matrix's own at each, %s" % p, all(v[2] for k, v in got.items() if k[0] == p and k[-1] in ("held", "one more", "past")), [k for k, v in got.items() if k[0] == p and k[-1] in ("held", "one more", "past") and not v[2]])
+
+
+def _feed_unseen_selftest(chk):
+    """A NAME'S FEED IS ASKED ONLY FOR MOMENTS THE READ TAKES THAT NO ANSWER HAS SEEN (_rig_fed), by every reader: a look at one name, a map and the lines
+    over a set, a run of the engine made and continued twice, the finest candles, a first candle, the lay - in the session, after the archive was asked for the closed session with the
+    feed's reach still in its trading day, before the next session and with every part of the day shown."""
+    import candles
+    import kept as KP
+    import rule_strategy as RS
+    import timeline as TL
+    names = ["A", "B", "C"]
+    line = lambda what, n: {"while": [{"src": "close~s/%s" % XT.size_named(1, "hour"), "what": what, "obj": {"num": n}}], "exec": "next_open"}
+    rule = {"buy": [line("above", 1)], "sell": [line("below", 1)]}
+    got, fell = {}, []
+    with _rig_fed(names, names) as R:
+        ds, z, a0, asked, fine = R.ds, R.z, int(R.st[0]), R.asked, XT.size_named(15, "minute")   # a size the cube holds, and one no cube holds
+
+        def over(size, b, parts):
+            M = matrix(ds, "full", 0.0, size, a0, b, parts, ids=names)
+            return M.m, read_ids(M, M.m).tobytes()
+
+        def run(tag):
+            """The run over the names, kept and continued as a book's (rule_strategy.kept_piece): what it is keyed by."""
+            S_, end = TL.StoreSource(), candles.run_reach(z, candles.SESSION, R.when["t"])
+            Rd = RS.Reads(rule, names, z)
+            with KP.holding():
+                t_ = KP.tally()
+                for nm in names:
+                    RS.kept_piece(("rig unseen", tag, nm), lambda nm=nm: RS.rule_runs(nm, rule, z, R.cal, drawn=False)[0], nm, Rd, S_, end)
+                fell.append((t_["made"], t_["continued"]))
+                return [Rd.of(nm, Rd.reach(), S_) for nm in names] + [Rd.whole(end)]
+
+        def outright(nm):
+            """The session's walk of today as the matcher reads it, its records largest first."""
+            import matcher as M_
+            k = R.cal.index(R.today)
+            op, cl = R.cal.open(R.today), R.cal.close(R.today)
+            return M_._Levels(TL.StoreSource().records(nm), k, R.today, op, cl).get(0) is not None
+
+        def again():
+            """One name's series read by two sources in one making: the second is the first's, kept (timeline._Series._adopt)."""
+            with KP.holding():
+                return [len(TL.Door(TL.Clock(R.when["t"]), TL.StoreSource(), R.cal).candles("A", z)) for _i in range(2)]
+        import types
+        from brokers import sim
+        hour = 60 * candles.FEED_LEN
+        for phase, d, at in (("session", R.today, "12:05"), ("evening", R.today, "18:35"), ("morning", R.next, "08:05")):
+            R.at(d, at)
+            if phase != "session":
+                for nm in names:
+                    R.pack(nm, R.today)
+            g = got[phase] = {}
+            g["a look at the session"] = asked(lambda: candles.rows("A", fine, a0, R.when["t"], candles.SESSION)["c"].tolist())
+            g["a map of the session"] = asked(lambda: over(fine, R.when["t"], candles.SESSION))
+            g["the lines"], g["the lines again"] = (asked(lambda: over(fine, R.when["t"], candles.SESSION)) for _i in range(2))
+            g["the run made"], g["the run continued"], g["the run continued again"] = (asked(lambda: run(phase)) for _i in range(3))
+            g["the matcher's session"] = asked(lambda: outright("A"))
+            g["the finest"] = asked(lambda: len(candles.under("A", z, a0, R.when["t"])["c"]))
+            g["the first candle"] = asked(lambda: candles.first_moment("A", z))
+            g["the reach of an hour's reader"] = asked(lambda: TL.StoreSource().reached("A", R.when["t"], z))
+            g["a series read again"] = asked(again)
+            g["the candle so far"] = asked(lambda: TL.Door(TL.Clock(R.when["t"]), TL.StoreSource(), R.cal).so_far("A", XT.size_named(1, "day")))
+            g["the sim broker's carry"] = asked(lambda: sim.Sim._target(types.SimpleNamespace(cal=R.cal), "A", R.today, TL.StoreSource()))
+            g["a look at every part"] = asked(lambda: candles.rows("A", fine, a0, R.when["t"], EVERY_PART)["c"].tolist())
+            g["a map of every part"] = asked(lambda: over(fine, R.when["t"], EVERY_PART))
+            g["a look to an hour ago"] = asked(lambda: candles.rows("A", fine, a0, R.when["t"] - hour, EVERY_PART)["c"].tolist())
+            g["a map to an hour ago"] = asked(lambda: over(fine, R.when["t"] - hour, EVERY_PART))
+            g["a run cut an hour ago"] = asked(lambda: TL.Truncated(TL.StoreSource(), R.cal, R.when["t"] - hour).reached("A", R.when["t"], z))
+            g["the lay"] = asked(R.lay)
+    who = {p: {k: v[0] for k, v in g.items()} for p, g in got.items()}
+    one, all_, now_ = ["A"], names, ("a look at every part", "a map of every part")
+    singles = ("a look at the session", "the matcher's session", "the finest", "the first candle", "the reach of an hour's reader", "a series read again", "the candle so far", "the sim broker's carry")
+    many = ("a map of the session", "the lines", "the lines again", "the run made", "the run continued", "the run continued again")
+    past = ("a look to an hour ago", "a map to an hour ago", "a run cut an hour ago", "the lay")
+    chk("IN THE SESSION EVERY READ TO NOW ASKS EACH OF ITS NAMES, ONCE EACH TIME ITS LAST ANSWER HAS GROWN OLD: a look one name, a map, the lines and a run over a set every name of it",
+        all(who["session"][k] == one for k in singles) and all(who["session"][k] == all_ for k in many) and [who["session"][k] for k in now_] == [one, all_], who["session"])
+    for p, words_ in (("evening", "AFTER THE ARCHIVE'S ASK OF THE CLOSED SESSION, THE FEED'S REACH STILL IN ITS TRADING DAY"), ("morning", "BEFORE THE NEXT SESSION, NOTHING OF ITS DAY ASKED YET")):
+        chk("%s, A READ OF THE SESSION'S PRICES ASKS NOTHING: a look, a map, the matcher's session, the finest candles, a first candle, how far an hour's reader sees, a series read again, the candle so far, a sim broker's carry" % words_,
+            all(who[p][k] == [] for k in singles + ("a map of the session",)), who[p])
+        chk("...the lines of a set made twice ask nothing and say the same" + " (%s)" % p, who[p]["the lines"] == who[p]["the lines again"] == [] and got[p]["the lines"][1] == got[p]["the lines again"][1], who[p])
+        chk("...a run over the names, made and continued twice, asks nothing, and what it is keyed by is the same at each" + " (%s)" % p,
+            who[p]["the run made"] == who[p]["the run continued"] == who[p]["the run continued again"] == [] and got[p]["the run made"][1] == got[p]["the run continued"][1] == got[p]["the run continued again"][1], who[p])
+        chk("...AND A READ THAT SHOWS EVERY PART OF THE DAY TO NOW STILL ASKS: a look its name, a map every name" + " (%s)" % p, [who[p][k] for k in now_] == [one, all_], who[p])
+    chk("A READ WHOSE STRETCH ENDS BEFORE WHAT THE ANSWERS HAVE SEEN ASKS NOTHING, at any hour: a look, a map, a run cut there, the lay", all(who[p][k] == [] for p in who for k in past), {p: {k: who[p][k] for k in past} for p in who})
+    chk("the run was made once at each hour and continued after, every name of it", fell == [(3, 0), (0, 3), (0, 3)] * 3, fell)
 
 
 def _one_version_selftest(chk):
@@ -3779,7 +3903,7 @@ def _one_version_selftest(chk):
     saved = (candles.store_records, candles.cover, candles.reduce, dq._load, candles._cal)
     state = {}
 
-    def cover_(recs, size_, cal_, k0, k1, t1=None, ids=None):
+    def cover_(recs, size_, cal_, k0, k1, takes, t1=None, ids=None):
         return ("the store", size_)
 
     def reduce_(cov, size_, cal_, t0=None, t1=None, parts=(False, True, False), pool=False):
@@ -5345,6 +5469,7 @@ def _rig_selftest():
     _reading_selftest(chk)
     _identity_selftest(chk)
     _feed_asked_selftest(chk)                               # THE FEED IS ASKED FOR WHAT THE WORLD DOES NOT HOLD
+    _feed_unseen_selftest(chk)                              # ...AND ONLY FOR MOMENTS THE READ TAKES THAT NO ANSWER HAS SEEN
     g_ = np.array([[True, True, True, False], [True, True, True, True]])
     r_ = np.array([[1.0, np.nan, 2.0, 3.0], [np.nan, 5.0, np.nan, 6.0]])
     chk("WHO A CALCULATION COUNTS (counted, the one owner): in the group by its own rule AND with information at the slot - a gap, before a first candle and after leaving the group are one case, never counted as unchanged",

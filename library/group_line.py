@@ -1190,7 +1190,7 @@ def _selftest():
         chk("the engine's records: one at the recipe's size, one at the finest; the first's candles equal the columns", [r_.size for r_ in recs] == [day, _c.FINEST]
             and recs[0].read(cal.index("2025-01-02"), cal.index("2025-01-10"))["c"].tolist() == got)
         chk("the record at the recipe's size begins at the first candle with a level (01-02); the finest begins at the candle after it (01-03) - the inside rule reads the level before its candle, so a run at a finer size starts there and never asks a day the line cannot price",
-            recs[0].first() == cal.index("2025-01-02") and recs[1].first() == cal.index("2025-01-03") and recs[1].held(cal.index("2025-01-02"), cal.index("2025-01-02")) == set(), (recs[0].first(), recs[1].first()))
+            recs[0].first() == cal.index("2025-01-02") and recs[1].first() == cal.index("2025-01-03") and recs[1].held(cal.index("2025-01-02"), cal.index("2025-01-02"), _c.NEVER) == set(), (recs[0].first(), recs[1].first()))
         _rig_line_key(chk, R, px, rows15, q15, S, cal, day)
         # EACH MEMBER ÷ THE OTHERS (the preset): each member's own close over the geometric average of the others' growth, by hand
         flat = [(10, 10)] * 6

@@ -973,8 +973,8 @@ class Instruments(TL.Source):
     def first(self, name, size):
         return TL.Source.first(self, name, size) if (self._row(name) is not None or self._line_on(name) is not None) else self._in.first(name, size)
 
-    def reach(self, name, k, size):
-        return TL.Source.reach(self, name, k, size) if (self._row(name) is not None or self._line_on(name) is not None) else self._in.reach(name, k, size)
+    def reach(self, name, k, size, t):
+        return TL.Source.reach(self, name, k, size, t) if (self._row(name) is not None or self._line_on(name) is not None) else self._in.reach(name, k, size, t)
 
 
 def member_line(g, lid, spec, X, parts):

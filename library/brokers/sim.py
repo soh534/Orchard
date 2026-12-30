@@ -141,10 +141,11 @@ class Sim(Broker):
         if not self.cal.has(t):
             return None
         k = self.cal.index(t)
-        r = src.reach(tk, k, _SESSION_SIZE)                       # how far the trading day's candle is seen - the matcher settles a session from the largest record holding it, opened to finer ones only where it must
+        end = XT.day_parts(self.cal)[3][k]
+        r = src.reach(tk, k, _SESSION_SIZE, end)                       # how far the trading day's candle is seen - the matcher settles a session from the largest record holding it, opened to finer ones only where it must
         if r == C.NEVER:
             return None
-        return min(r, XT.day_parts(self.cal)[3][k])
+        return min(r, end)
 
     def _carry(self, tk, target, src):
         """Name tk's book carried to `target`, every placement up to it applied at its own moment, in order. Returns the new fills."""

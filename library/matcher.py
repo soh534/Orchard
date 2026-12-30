@@ -809,7 +809,7 @@ class _Levels:
         while len(self._got) <= i and self._next < len(self._recs):
             r = self._recs[self._next]
             self._next += 1
-            if self.k in r.held(self.k, self.k):
+            if self.k in r.held(self.k, self.k, TL._c().taken_through(self.cl, TL.SESSION)):   # the session's own prices, to its close
                 self._got.append(r)
         return self._got[i] if i < len(self._got) else None
 

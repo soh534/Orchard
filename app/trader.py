@@ -197,7 +197,7 @@ def _close_of(door, src, name, t, end):
     day = days.last() if len(days) else None
     if day is not None and day["date"] == t:
         return day["c"]
-    known = src.reach(name, B._calendar().index(t), size)
+    known = src.reach(name, B._calendar().index(t), size, end)
     if known >= end:
         return None
     raise TL.NotKnownYet([{"name": name, "size": size, "known": known, "asked": int(end)}])
@@ -1612,7 +1612,20 @@ def _rig_known(chk, _cmd_at, _at, DAY, tape_of, tape):
     _new_round()
     w2 = cycle(bk("ka"), make_broker(bk("ka"), {}, rootA, data=short), short, rootA, _at(t), log=saidA.append)
     chk("(a) THE 11-21 CASE: T's finest record seen past t's end, its 1-day record (the one holding the day) asked 4 min 25 s short - the reach for the 1-day reader is short, the finest one's whole; the book waits, its ledger's bytes unchanged, said once over two rounds",
-        src.reach("T", k, DAY) < end <= src.reach("T", k, FINE) and waiting_on(w1) and waiting_on(w2) and ledger_of(rootA, "ka") == before and len(saidA) == 1 and "T" in w1, str((w1, saidA)))
+        src.reach("T", k, DAY, end) < end <= src.reach("T", k, FINE, end) and waiting_on(w1) and waiting_on(w2) and ledger_of(rootA, "ka") == before and len(saidA) == 1 and "T" in w1, str((w1, saidA)))
+    through = []
+
+    class _Noting(TL.TapeSource):
+        def reach(self, name, k_, size, t_):
+            through.append(t_)
+            return TL.TapeSource.reach(self, name, k_, size, t_)
+    noted = _Noting.of_records({"T": [TL.rig_asked_rows(DAY, tape[:K + 1], end - 265 * 10 ** 9, t), TL.rig_asked_rows(FINE, fine, end + 600 * 10 ** 9, t)]})
+    try:
+        _close_of(TL.Door(TL.Clock(end), noted, B._calendar()), noted, "T", t, end)
+        late_ = False
+    except TL.NotKnownYet:
+        late_ = True
+    chk("...the mark's own read of how far the day is seen is through the day's end, the door's moment", late_ and through[-1:] == [end], (late_, through))
     _new_round()
     w3 = cycle(bk("ka"), make_broker(bk("ka"), {}, rootA, data=whole), whole, rootA, _at(t), log=quiet)
     oA = next((r for r in L.read(rootA, "ka") if r["kind"] == "orders" and r["from"] == t), {"orders": []})

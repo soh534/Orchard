@@ -3095,8 +3095,8 @@ def _selftest():
         def __init__(self, r):
             self.r, self.size = r, r.size
 
-        def held(self, k0, k1, want=None, at=None):
-            return self.r.held(k0, k1, want, at)
+        def held(self, k0, k1, takes, want=None, at=None):
+            return self.r.held(k0, k1, takes, want, at)
 
         def read(self, k0, k1, at=None):
             if k0 <= kB <= k1:
