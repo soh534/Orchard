@@ -243,15 +243,47 @@
   // work waits out its budget. Each pane named is shown by the page's own showPane (present, and asked to the
   // front of its stack by the dock's rule), in the order named - of two named in one stack the later shows; a pane that never comes to the front fails
   // the stage, naming the pane its stack shows. The function it returns puts back the open set and the layout, each stack's tab with it.
-  const showPanes = async pids => {
+  const keepPanes = () => {                        // the open set and the layout as they stand -> the function that puts them back
     const was = { dock: { ..._dockOpen }, panel: panelOpen, tree: _dockTree ? JSON.parse(JSON.stringify(_dockTree)) : null };
+    return () => { Object.assign(_dockOpen, was.dock); panelOpen = was.panel; sigHideApply(); _dockTree = was.tree; _dockVer++; paint(); };
+  };
+  const showPanes = async pids => {
+    const back = keepPanes();
     const shows = p => { const f = _dockTree ? dockFind(_dockTree, p) : null; return f ? f.stack.panels[f.stack.active] : null; };
     for (const p of pids) {
       showPane(p); paint();
       if (!(await until(() => shows(p) === p, 10000))) { throw new Error("the stage: " + p + " never came to the front of its stack (it shows " + shows(p) + ")"); }
     }
-    return () => { Object.assign(_dockOpen, was.dock); panelOpen = was.panel; _dockTree = was.tree; _dockVer++; paint(); };
+    return back;
   };
+  // THE PANES A STEP LAYS OUT ARE THE ONLY ONES PRESENT: the layout asked for is the layout drawn. Which panes are present is the dock's own
+  // fact (dockPresent: the Strategy pane is present by a flag of its own), so every pane present and not in the layout is closed by the page's
+  // own closePanel. One left present is placed into the layout by the dock's rule: beside its panes, or in one's stack and in front of it.
+  // The function it returns puts back what was there before.
+  const layPanes = async tree => {
+    const back = keepPanes(), pids = dockPids(tree), want = dockShape(tree);
+    for (const [p, there] of Object.entries(dockPresent.value)) { if (there && !pids.includes(p)) { closePanel(p); } }
+    _dockTree = tree; _dockVer++;
+    for (const p of pids) { showPane(p); }
+    _dockFocusPanel = null;                          // the layout says itself which tab each stack shows
+    paint();
+    if (!(await until(() => dockShape() === want, 10000))) { const drawn = dockShape(); back(); throw new Error("the stage: the panes asked for are " + want + ", the panes drawn " + drawn); }
+    return back;
+  };
+  // A WAIT THAT GIVES UP NAMES THE FACT IT WAITED FOR: facts() -> { a fact in words: [is it true, what was seen] }, read at every look; when the
+  // time is spent the error says each fact not true at the last look with what was seen, the panes drawn and the task layer.
+  const awaitFacts = async (what, facts, ms) => {
+    let F = {}, threw = "";
+    const all = () => { paint(); threw = ""; try { F = facts(); } catch (e) { threw = " · the look itself threw: " + (e && e.message || e); return false; } return Object.values(F).every(([yes]) => yes); };
+    if (await until(all, ms)) { return; }
+    throw new Error(what + " never stood: " + Object.entries(F).filter(([, [yes]]) => !yes).map(([fact, [, seen]]) => "not true that " + fact + " (" + seen + ")").join(", ") + threw + " · the panes drawn " + dockShape() + " · " + layerState());
+  };
+  const treeFacts = more => ({                       // the cluster tree asked for is the tree drawn, and what else a step needs of that picture
+    "the frame asked for is the frame drawn": [mapLanded(), "the map waits '" + waitText("map").slice(0, 80) + "'"],
+    "the frame drawn is a cluster tree": [mapStamp("group") === "tree", "grouped by " + mapStamp("group")],
+    "the clustering is ready": [mapCluGate() === "ready", String(mapCluGate())],
+    ...more,
+  });
   const stage = async o => {
     const was = { dock: { ..._dockOpen }, panel: panelOpen, tk: selectedTicker, view: { ...view } };
     if (o.chart) {                                   // the name charted first (a panel sharing the chart's area - Fundamentals - would hide it)
@@ -4637,13 +4669,16 @@
   // pick's note wrapped the header bar, the map's canvas shrank by a row, the next full render re-laid the tiles into it and the
   // note's expiry moved them back). Rigged: a status line far longer than the header is wide; real: the search's own note.
   await step("status line: one line always - the header and the map's canvas keep their size whatever the frame says, so a search moves no tile", async () => {
-    const wasG = $("mapGroup").value, dockWas = { ..._dockOpen }, selWas = selectedTicker, tileWas = $("tileWindow").value;
-    let ok = false, note = "";
+    const wasG = $("mapGroup").value, selWas = selectedTicker, tileWas = $("tileWindow").value;
+    let ok = false, note = "", back = () => {};
     try {
-      for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === "map"; } selectedTicker = null;   // the treemap showing, the chart closed, nothing pinned (a pin would chart again on the next render): the pick's no-chart note
+      back = await layPanes({ t: "stack", active: 0, panels: ["map"] }); selectedTicker = null;   // the treemap showing, the chart closed, nothing pinned (a pin would chart again on the next render): the pick's no-chart note
       $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); paint();
-      const landed = await mapFrameIs(() => { paint(); return mapStamp("group") === "tree" && mapCluGate() === "ready" && $("legClu").style.display !== "none" && /^clusters · /.test($("legClu").textContent) && $("map").querySelectorAll("g.leaf").length > 50; }, 400000); paint();   // the tree asked for is the tree drawn, and its words are shown: words of a tree drawn before do not count
-      if (!landed) { throw new Error("the cluster tree never drew: " + layerState()); }
+      await awaitFacts("the cluster tree", () => {                      // the tree asked for is the tree drawn, and its words are shown: words of a tree drawn before do not count
+        const words = $("legClu").textContent, leaves = $("map").querySelectorAll("g.leaf").length;
+        return treeFacts({ "the legend says the clustering": [$("legClu").style.display !== "none" && /^clusters · /.test(words), "it says '" + words.slice(0, 80) + "'"], "more than 50 names are drawn": [leaves > 50, leaves + " drawn"] });
+      }, 400000);
+      paint();
       const bar0 = $("bar").clientHeight, h0 = $("map").clientHeight, w0 = $("map").clientWidth;
 
       say("a status line far longer than the header is wide " + "x ".repeat(600)); flush();   // said: the status line's view draws it, its title the whole of it
@@ -4661,7 +4696,7 @@
       ok = rigOk && bar1 === bar0 && h1 === h0 && $("map").clientWidth === w0 && said && moved === 0;
       note = "rigged 600-word line: header " + bar0 + "px, canvas " + h0 + "px kept=" + rigOk + " · search " + tk + ": note said=" + said + ", header " + bar1 + "px, canvas " + h1 + "px, tiles moved on the next render " + moved + why + " · " + readF;
     } catch (e) { note = "THREW: " + (e && e.message || e); }
-    finally { $("search").value = ""; selectedTicker = selWas; $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); flush(); if ($("tileWindow").value !== tileWas) { $("tileWindow").value = tileWas; $("tileWindow").dispatchEvent(new Event("change")); flush(); } Object.assign(_dockOpen, dockWas); paint(); }
+    finally { $("search").value = ""; selectedTicker = selWas; $("mapGroup").value = wasG; $("mapGroup").dispatchEvent(new Event("input")); flush(); if ($("tileWindow").value !== tileWas) { $("tileWindow").value = tileWas; $("tileWindow").dispatchEvent(new Event("change")); flush(); } back(); paint(); }
     log(ok, "status line: one line always - the header and the map's canvas keep their size whatever the frame says, so a search moves no tile", note);
   });
 
@@ -4672,28 +4707,31 @@
   // clustering pane's and the List's lines, over their own pictures.
   const WORDS_STEP = "a frame's words take no height from their picture: the map's bar and canvas, the clustering pane's and the List's keep their size under words far longer than the pane, whole and at half its width; the 'not in the tree' box stands for the whole grouping, greyed where a frame has no such name";
   await step(WORDS_STEP, async () => {
-    const treeWas = JSON.parse(JSON.stringify(_dockTree)), openWas = { ..._dockOpen }, tkWas = selectedTicker, was = ["mapGroup", "mapUniverse", "sizeMetric", "colorMetric"].map(id => [id, $(id).value]);
+    const back = keepPanes(), tkWas = selectedTicker, was = ["mapGroup", "mapUniverse", "sizeMetric", "colorMetric"].map(id => [id, $(id).value]);
     const LONG = "words far longer than the pane is wide " + "x ".repeat(600), notes = [];
     const pick = (id, v) => { $(id).value = v; $(id).dispatchEvent(new Event("input", { bubbles: true })); $(id).dispatchEvent(new Event("change", { bubbles: true })); flush(); };
-    const lay = (pane, share) => {
-      for (const dk of Object.keys(_dockOpen)) { _dockOpen[dk] = dk === pane || (share < 1 && dk === "events"); }
-      selectedTicker = null;
-      _dockTree = share < 1 ? { t: "row", sizes: [share, 1 - share], kids: [pane, "events"].map(p => ({ t: "stack", active: 0, panels: [p] })) } : { t: "stack", active: 0, panels: [pane] };
-      _dockVer++; paint(); paint();
+    const lay = async (pane, share) => {
+      const stack = p => ({ t: "stack", active: 0, panels: [p] });
+      selectedTicker = null;                         // nothing pinned: a pin would chart again
+      await layPanes(share < 1 ? { t: "row", sizes: [share, 1 - share], kids: [stack(pane), stack("events")] } : stack(pane));
+      paint();
     };
     const box = () => $("mapBar").offsetHeight + "/" + $("map").clientHeight;
     const treeOf = async set => {
-      if (!(await mapFrameIs(() => { paint(); return $("mapUniverse").value === set && mapStamp("group") === "tree" && mapCluGate() === "ready" && !!treemapShown.value && !!treemapShown.value.tree && $("map").querySelectorAll("g.leaf").length > 5; }, 400000))) { throw new Error("the cluster tree of " + set + " never drew: " + layerState()); }
+      await awaitFacts("the cluster tree of " + set, () => {
+        const T = treemapShown.value, leaves = $("map").querySelectorAll("g.leaf").length;
+        return treeFacts({ "the universe picked is the one asked for": [$("mapUniverse").value === set, $("mapUniverse").value], "the frame shown holds its tree": [!!T && !!T.tree, T ? "no tree in it" : "no frame"], "more than 5 names are drawn": [leaves > 5, leaves + " drawn"] });
+      }, 400000);
       paint(); paint();
     };
     let ok = true;
     try {
-      lay("map", 1); pick("mapGroup", "tree");
+      await lay("map", 1); pick("mapGroup", "tree");
       const seen = {};
       for (const set of ["sp500macro", "sectorfunds"]) {   // two universes whose controls are the same: names outside the tree in the first, none in the second
         pick("mapUniverse", set);
         for (const share of [1, 0.5]) {
-          lay("map", share); await treeOf(set);
+          await lay("map", share); await treeOf(set);
           const M = treemapShown.value, legendWas = M.legend, cluWas = M.clu, b0 = box(), wide = $("mapBar").clientWidth;
           M.legend = { ...legendWas, names: LONG, bands: LONG, at: LONG, asOf: LONG }; M.clu = { text: LONG }; _themeVer++;   // the shown frame's facts, drawn by their own views
           const boxes = []; for (let k = 0; k < 4; k++) { flush(); boxes.push(box()); await new Promise(res => requestAnimationFrame(res)); }
@@ -4713,8 +4751,11 @@
       }
       for (const [pane, ids, pic] of [["comove", ["cmAt"], "comovemap"], ["rank", ["rankAt", "rankInfo"], "rankBody"]]) {
         for (const share of [1, 0.5]) {
-          lay(pane, share);
-          if (!(await until(() => { paint(); return $(pic).clientHeight > 0 && $(ids[0]).textContent.length > 0; }, 60000))) { throw new Error("the " + pane + " pane never stood"); }
+          await lay(pane, share);
+          await awaitFacts("the " + pane + " pane", () => ({
+            "its picture has height": [$(pic).clientHeight > 0, $(pic).clientHeight + " px"],
+            "its cursor's moment is written": [$(ids[0]).textContent.length > 0, "'" + $(ids[0]).textContent + "'"],
+          }), 60000);
           const h0 = $(pic).clientHeight, kept = ids.map(id => $(id).textContent);
           ids.forEach(id => { $(id).textContent = LONG; });
           const h1 = $(pic).clientHeight;
@@ -4724,7 +4765,7 @@
         }
       }
     } catch (e) { ok = false; notes.push("THREW: " + (e && e.message || e)); }
-    finally { was.slice().reverse().forEach(([id, v]) => pick(id, v)); _dockTree = treeWas; Object.assign(_dockOpen, openWas); selectedTicker = tkWas; _dockVer++; paint(); }
+    finally { was.slice().reverse().forEach(([id, v]) => pick(id, v)); selectedTicker = tkWas; back(); }
     log(ok, WORDS_STEP, notes.join(" · "));
   });
 
