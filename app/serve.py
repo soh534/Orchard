@@ -928,30 +928,131 @@ def _trader_round():
     return {"at": d.get("at"), "phase": d.get("phase"), "age_s": d["age_s"], "silent": d["stale"], "wait_s": rounds.ROUND_SECS}
 
 
-def _relaunch():
-    """Open a new console running app/launch.bat (the keeper, orphaned from this process tree through `start`), then end the
-    supervisor's tree named by its pid file two seconds later (this server dies with it); the keeper's next attempt starts the
-    new supervisor with its children. The stop flag is cleared first so the keeper does not end. Returns what it is doing."""
-    import subprocess, threading, paths as _p
-    if os.name != "nt":
-        raise ValueError("relaunch: the keeper is launch.bat - a Windows machine's")
-    root = _p.CHECKOUT; sup = _p.STATE / "supervisor"       # the live checkout, whichever version's folder this server runs from
-    flag = sup / "stop"
+def _start_apart(bat, root, *words):
+    """Start `bat`, named from `root`, in a console of its own titled Orchard, standing in `root`, a child of no process here: cmd's `start`
+    starts it and is gone.
+    THE LINE IS WRITTEN WHOLE: `start` takes its first word as the title only when that word is in quotes, and an unquoted one as the program to
+    run - and a list of words is quoted by Python only where a word holds a space. The launcher is named from `root` because the cmd that `start` opens for it
+    loses the quotes of a whole path. `words`: more of `start`'s own (a rig's /B: no window)."""
+    import subprocess
+    line = 'cmd /c start "Orchard" %s/D "%s" %s' % ("".join(w + " " for w in words), root, bat)
+    return subprocess.Popen(line, cwd=str(root), stdin=subprocess.DEVNULL if words else None, creationflags=subprocess.CREATE_NO_WINDOW if words else subprocess.CREATE_NEW_CONSOLE, close_fds=True)
+
+
+def _launcher_of(sup, root):
+    """THE LAUNCHER THAT KEEPS THIS SUPERVISOR: the process that started it, alive now, when that is a cmd running `root`'s app/launch.bat -> Proc, else
+    None. Read from the supervisor upward (procs.parent), never from a window's title. A virtual environment's python.exe starts the interpreter with its
+    own words, so a process of the supervisor's own words is the supervisor still. The launcher's file is the one its command line names, from
+    `root` where it names it so: what started this root's supervisor by that name is this root's."""
+    import ntpath
+    if sup is None or not procs.running(sup):
+        return None
+    words, up = procs.command(sup), procs.parent(sup)
+    while up is not None and words and procs.command(up) == words:
+        up = procs.parent(up)
+    if up is None or ntpath.basename(procs.program(up) or "").lower() != "cmd.exe":
+        return None
+    runs = re.search(r"\s/[ck]\s+(.+)$", procs.command(up) or "", re.I)
+    file = runs.group(1).strip('" ') if runs else ""
+    same = lambda p: ntpath.normcase(ntpath.normpath(str(p)))
+    return up if file and same(ntpath.join(str(root), file)) == same(Path(root) / "app" / "launch.bat") else None
+
+
+def _relaunch_in(root, state, *words):
+    """THE SUPERVISOR OF `root` STARTED AGAIN, ITS TREE WITH IT (this server too, two seconds on). THE LAUNCHER'S LOOP IS WHAT STARTS A SUPERVISOR
+    (app/launch.bat): the supervisor named by its pid file is ended, and the launcher that keeps it starts the next. A launcher is opened only where none
+    is known to stand - no supervisor heard, or started by something else. Not known opens one: a launcher too many says the port is held and tries again,
+    a launcher too few leaves the machine down. The launcher itself is never ended. The stop flag is cleared first, so its loop goes on.
+    -> (what it is doing, the thread that ends the old one)."""
+    import threading
+    flag = state / "stop"
     if flag.exists():
         flag.unlink()
     old = None
     try:
-        old = procs.heard(fileio.read_text(sup / "supervisor.pid"))      # the supervisor as it said itself: its pid and its moment
+        old = procs.heard(fileio.read_text(state / "supervisor.pid"))      # the supervisor as it said itself: its pid and its moment
     except OSError:
         pass
-    subprocess.Popen(["cmd", "/c", "start", "Orchard", "/D", str(root), str(root / "app" / "launch.bat")],
-                     cwd=str(root), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0), close_fds=True)
+    keeper = _launcher_of(old, root)
+    if keeper is None:
+        _start_apart(r"app\launch.bat", root, *words)
+
     def end_old():
         time.sleep(2.0)
         if old is not None:
             procs.kill_tree(old)                                       # only while it is that supervisor, and its tree by birth
-    threading.Thread(target=end_old, daemon=True).start()
-    return {"ok": True, "keeper": "a new console running app/launch.bat", "ending": None if old is None else old.pid, "note": "this server goes with the old supervisor; the new one answers in about half a minute"}
+    ending = threading.Thread(target=end_old, daemon=True)
+    ending.start()
+    return {"ok": True, "keeper": "a new console running app/launch.bat" if keeper is None else "the launcher that runs (process %d) starts it again" % keeper.pid, "ending": None if old is None else old.pid,
+            "note": "this server goes with the old supervisor; the new one answers in about half a minute"}, ending
+
+
+def _relaunch():
+    """This machine's supervisor started again (_relaunch_in), whichever version's folder this server runs from. Returns what it is doing."""
+    import paths as _p
+    if os.name != "nt":
+        raise ValueError("relaunch: the keeper is launch.bat - a Windows machine's")
+    return _relaunch_in(_p.CHECKOUT, _p.STATE / "supervisor")[0]
+
+
+def _start_apart_selftest(chk):
+    """A RELAUNCH, ON STAND-INS: a root of the rig's own with a launcher that loops as the real one does and a supervisor that says its pid, each writing a
+    line when it starts; and a program by the window title's own name, which a title `start` does not take as one would run. No window; nothing of
+    the machine's is read, started or ended. What it does not see: a console on the screen, and the real supervisor under the real launcher."""
+    if os.name != "nt":
+        return
+    import scratch
+    import subprocess
+    loop = ('@echo off\r\ncd /d "%~dp0.."\r\necho up>> launchers.txt\r\n:again\r\n"' + sys.executable + '"  "app\\supervisor.py" --run\r\nif exist over exit\r\ngoto again\r\n').encode("mbcs")
+    sup_py = ("import sys, time\nfrom pathlib import Path\nsys.path.insert(0, %r)\nimport procs\nroot = Path(__file__).resolve().parent.parent\n"
+              "(root / 'state').mkdir(exist_ok=True)\nwith open(root / 'supervisors.txt', 'a') as f:\n    f.write(procs.said(procs.me()) + '\\n')\n"
+              "(root / 'state' / 'supervisor.pid').write_text(procs.said(procs.me()))\nend = time.time() + 120\n"
+              "while time.time() < end and not (root / 'over').exists():\n    time.sleep(0.05)\n" % str(HERE.parent / "library"))
+
+    def lines(f):
+        return f.read_text(encoding="utf-8").split() if f.exists() else []
+
+    def until(true, secs=30):
+        end = time.time() + secs
+        while time.time() < end and not true():
+            time.sleep(0.05)
+        return true()
+    hidden = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "creationflags": subprocess.CREATE_NO_WINDOW}
+    words = lambda root, name: 'cmd /c ""%s" "' % (root / "app" / name)            # as Windows starts a .bat that is opened
+    starts = {"a launcher opened by its file": lambda root: subprocess.Popen(words(root, "launch.bat"), cwd=str(root), **hidden),
+              "a launcher a relaunch opened": lambda root: _start_apart(r"app\launch.bat", root, "/B"),
+              "no supervisor": None,
+              "a supervisor no launcher started": lambda root: subprocess.Popen([sys.executable, str(root / "app" / "supervisor.py")], **hidden),
+              "a supervisor another file's loop started": lambda root: subprocess.Popen(words(root, "other.bat"), cwd=str(root), **hidden)}
+    for (what, start), folder in zip(starts.items(), ("plain", "a name of words", "a & b (c)", "plain", "plain")):
+        root = Path(scratch.folder(prefix="orchard-relaunch-")).resolve() / folder
+        (root / "app").mkdir(parents=True)
+        (root / "app" / "launch.bat").write_bytes(loop)
+        (root / "app" / "other.bat").write_bytes(loop.replace(b"launchers.txt", b"others.txt"))
+        (root / "app" / "supervisor.py").write_text(sup_py, encoding="utf-8")
+        (root / "Orchard.bat").write_bytes(b'@echo off\r\necho x > "%~dp0title.txt"\r\nexit\r\n')
+        ups, sups = (lambda: len(lines(root / "launchers.txt"))), (lambda: [procs.heard(x) for x in lines(root / "supervisors.txt")])
+        stands = what.startswith("a launcher")
+        try:
+            if start is not None:
+                start(root)
+                until(lambda: len(sups()) == 1 and lines(root / "state" / "supervisor.pid"))
+            first, were = sups(), ups()
+            keeper = _launcher_of(first[0], root) if first else None
+            said, ending = _relaunch_in(root, root / "state", "/B")
+            ending.join(60)
+            again = until(lambda: len(sups()) > len(first) and (stands or ups() > were))
+            time.sleep(1.0)                                                     # a launcher too many would have said so by now
+            new = ups() - were
+            if stands:
+                ok = len(first) == 1 and were == 1 and keeper is not None and new == 0 and procs.running(keeper) and again and _launcher_of(sups()[-1], root) == keeper and ("process %d" % keeper.pid) in said["keeper"]
+            else:
+                ok = keeper is None and new == 1 and again and said["keeper"].startswith("a new console")
+            chk("A RELAUNCH, %s (in a folder named %r): %s; the old supervisor is ended and a new one stands" % (what.upper(), folder, "nothing is started beside it, and it starts the next" if stands else "one launcher is started"),
+                ok and not procs.alive(first) and len(first) == (start is not None) and not (root / "title.txt").exists(), (said, were, new, again, first, keeper, sups(), (root / "title.txt").exists()))
+        finally:
+            (root / "over").write_text("x")
+            until(lambda: not procs.alive([p for p in sups() if p is not None]), 20)
 
 
 def _ticker_now(sid):
@@ -2196,7 +2297,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         except ValueError as ex:
             self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
 
-    def _write_relaunch(self):   # THE MACHINE RESTARTED FROM THE PAGE (2026-09-29): a new console runs launch.bat (the keeper), then the old supervisor's tree ends - this server included - and the keeper brings the new one up
+    def _write_relaunch(self):   # THE SUPERVISOR STARTED AGAIN, by an ask of this computer's (2026-09-29): its tree ends - this server included - and its launcher, or one opened where none stands, starts the next (_relaunch_in)
         try:
             self._reply(json.dumps(_relaunch()).encode(), code=200)
         except Exception as ex:
@@ -4937,6 +5038,7 @@ def _selftest():
     _rig_stretch(chk)
     _asked_rig(chk)
     _one_door_selftest(chk)
+    _start_apart_selftest(chk)
     _writes_selftest(chk)
     _hops_selftest(chk)
     _device_reads_selftest(chk)

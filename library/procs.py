@@ -18,6 +18,7 @@ nothing outside this module can: every fact below takes or gives a Proc, carried
   program(p)           the program it runs: the full path of its image, only while it is that process (None for anyone else)
   tree(p)              the process and every descendant, read from the system's own table now (Windows: a ToolHelp snapshot and each
                        process's own creation time; elsewhere: ps) - [Proc], the process first, [] when it is not running
+  parent(p)            the process that started it, while both run as themselves; None where it has ended, or its pid is another's now
   alive(procs)         those of them still running as themselves; kinds(procs) their program names, counted
   end(p)               the process ended by its own handle, only while it is that process
   kill_tree(p)         the process and every descendant ended, each by its own handle and only while it is the process read; True when
@@ -171,6 +172,21 @@ def tree(p):
     if not any(p_ == p.pid and b == p.born for p_, _pp, b in table):
         return []
     return [p] + _descendants(table, [p])
+
+
+def _parent(table, p):
+    """The process of `table` [(pid, parent pid, born)] that started `p`: the holder of its parent's pid, when it was born no later than `p` (born
+    after it, the pid was taken again and the parent is gone) -> Proc or None."""
+    up = next((parent for p_, parent, b in table if p_ == p.pid and b == p.born), None)
+    got = next((Proc(p_, b) for p_, _pp, b in table if p_ == up and p_ != p.pid), None)
+    return got if got is not None and got.born is not None and got.born <= p.born else None
+
+
+def parent(p):
+    """THE PROCESS THAT STARTED IT, read from the system's own table now -> Proc; None when `p` is not running as itself, or what started it is gone."""
+    if not isinstance(p, Proc) or p.born is None:
+        return None
+    return _parent(_table(), p)
 
 
 def alive(procs_):
@@ -623,6 +639,17 @@ def _selftest():
         fails.append("a child is born after its parent: the older 'child' of a reused pid and the holder's own child taken: %s %s" % (_descendants(hand, [Proc(100, 50)]), _descendants(hand, [Proc(500, 20)])))
     if holds(naive):
         fails.append("the rig is blind: a walk by parent pid alone passes it")
+    # THE PARENT IS THE SAME LINK READ UPWARD: the root's child names it; the older process naming a reused pid, the orphan whose dead parent's pid
+    # a newer process holds, a process under another moment and one not there name no one; the holder's own child names the holder.
+    up = [_parent(hand, p_) for p_ in (Proc(200, 60), Proc(300, 10), Proc(600, 30), Proc(700, 90), Proc(200, 61), Proc(999, 5))]
+    if up != [Proc(100, 50), None, None, Proc(500, 80), None, None]:
+        fails.append("a parent is born no later than its child, and is the process that holds the pid: %s" % (up,))
+    mid = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    mp = of(mid.pid)
+    up = (parent(mp), parent(Proc(mp.pid, mp.born + 1)), parent(mid.pid))
+    kill_tree(mp)
+    if up != (me(), None, None) or parent(mp) is not None:
+        fails.append("this process started its child, and no one's is another moment, a bare pid or one ended: %s" % (up,))
     # ...and on real processes: a parent that starts a child and ends, the child left naming a dead pid - still that parent's child by its
     # birth, and no tree of an unrelated process takes it, nor ends it
     script = ("import os, subprocess, sys; sys.path.insert(0, %r); import procs; "
