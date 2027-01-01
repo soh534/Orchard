@@ -14,16 +14,8 @@ newest page open (serve's opens.json), or, until the page has opened since the s
 record) - are made at now: a structure's tree is the one of the last candle ended by its moment, so a candle that ended, or a close the
 official record changed, is made here within a round, and an unmoved one is a look.
 
-THE USER'S RUNS ARE MADE BEFORE THEY ARE ASKED (2026-12-16: a rule over a long history costs one decision per candle, and a landing that moves
-the engine drops every kept run, so the first ask after it waited for each whole): a run is a derivation of the world, the rule and the code, like
-a tree, and becomes new when one of them moves. Each round, after the tables and the trees, the user's runs are made: every /backtest ask of each
-browser's newest page open (a rule on a chart, the Strategy pane) - at each choice of the chart's candle-size menu (index.html's, read where it is defined), the one the ask stands on first, then by the count of
-candles, fewest first - each through the very door the ask reads it by (strategy.runs_asked of strategy.asked: the runs strategy.served reads), so the kept files are the ones the
-ask reads. The saved strategies' books are not among them: the refresh makes each with the world (refresh._books), one maker of one
-fact. THE MACHINE'S WORK GIVES WAY: the maker stands below the servers that answer the user (env), and a making of a key that a process above it asks lets go
-at its next step, what it crossed kept, the ask going on from there (kept.outranked). A GATE, A LANDING AND THE NIGHTLY ARE NEVER DISTURBED:
-while the supervisor's status on disk says one runs (supervisor_doing.written), no run starts, and the one in hand is let go - the status
-read once as the round's runs begin and by one watch each COUNT_EVERY while they go, so a round of looks reads it once.
+A BACKTEST IS NOT MADE HERE (2027-01-02): a strategy's run is made when someone asks for it, kept by what it read, and read as kept while that
+has not moved (strategy.served) - whoever asks is its one maker.
 
   python app/maker.py --loop       the supervisor's child: a round each ROUND_S seconds
   python app/maker.py --once       one round now, said
@@ -156,149 +148,10 @@ def one_round(reads, log=print):
     return made
 
 
-CHART_SIZES = "stockInterval"                           # the chart's candle-size menu: its id in the page (index.html), where its choices are defined
-
-
-def menu_of(select_id, page=None):
-    """[value]: the choices of a menu of the page as the page offers them - the options of its <select id=...> in app/index.html, read at
-    their one definition."""
-    from html.parser import HTMLParser
-    page = HERE / "index.html" if page is None else page
-    got, inside = [], [False]
-
-    class _P(HTMLParser):
-        def handle_starttag(self, tag, attrs):
-            a = dict(attrs)
-            if tag == "select":
-                inside[0] = a.get("id") == select_id
-            elif tag == "option" and inside[0]:
-                got.append(a.get("value"))
-
-        def handle_endtag(self, tag):
-            if tag == "select":
-                inside[0] = False
-    _P().feed(fileio.read_text(page))
-    if not got:
-        raise ValueError("the page offers no menu %r" % select_id)
-    return got
-
-
-def by_candles(sizes, first, end):
-    """`sizes` by the count of their candles from `first` to `end` (the calendar's own count), fewest first."""
-    import candles as C
-    import exchange_time as XT
-    cal = XT.Calendar.xnys()
-    return sorted(sizes, key=lambda z: XT.count(cal, int(first), int(end), z, C.SESSION))
-
-
-def what_the_user_runs(menu=None, first=None, end=None):
-    """[query ({name: [value]})]: the user's runs, each once - every /backtest ask of each browser's newest page open (opens.json), each at every
-    choice of the chart's size menu: first every one at the size the ask stands on, then the others, by the count of candles, fewest first.
-    Nothing the user has not opened; the saved strategies' books are the refresh's (refresh._books)."""
-    import paths
-    from urllib.parse import urlsplit, parse_qs
-    if first is None:
-        import dataset_query as dq
-        import exchange_time as XT
-        first, end = int(dq._load()["matrix"]["starts"][0]), XT.now_ns()
-    menu = menu_of(CHART_SIZES) if menu is None else menu
-    try:
-        opens = fileio.read_json(paths.STATE / "opens.json")      # ABSENT AND UNREADABLE ARE TWO FACTS: no open kept yet is none; unreadable fails the round, said
-    except FileNotFoundError:
-        opens = {}
-    asks, seen = [], set()
-    for o in opens.values():
-        for p in o.get("asks", []):
-            u = urlsplit(p)
-            if u.path != "/backtest":
-                continue
-            q = {k: v for k, v in parse_qs(u.query).items() if k not in ("job", "t0", "t1")}   # the run is the data's through now: the window and the job are the reply's
-            if q.get("res"):
-                asks.append(q)
-    order = by_candles(menu, first, end)
-    out = list(asks)                                     # the size each stands on, first
-    for z in order:                                      # then every other choice, fewest candles first
-        for q in asks:
-            out.append(dict(q, res=[z]))
-    uniq = []
-    for q in out:
-        k = json.dumps(q, sort_keys=True)
-        if k not in seen:
-            seen.add(k)
-            uniq.append(q)
-    return uniq
-
-
-def _runs_door():
-    """THE DOOR A ROUND MAKES THE USER'S RUNS THROUGH: an ask read as the server reads it (strategy.asked) and the runs its reply is made from
-    made (strategy.runs_asked), each once a round however many asks name it - a book over a universe is one run on a chart of any candles.
-    The reply is the page's to ask for: nothing of it is worked out here."""
-    import strategy as S
-    looked = set()
-
-    def door(q):
-        for name, make in S.runs_asked(S.asked(q)).items():
-            if name not in looked:
-                make()
-                looked.add(name)
-    return door
-
-
-_REFUSED = set()                                         # the runs whose ask is refused (a size past what the machine runs, a strategy no ask can make): said once by this process
-
-
-def make_runs(asks, log=print, door=None, doing=None):
-    """Each of the user's runs made where the world moved it, a look where it did not - none started while the supervisor's status says a gate, a
-    landing or the nightly runs, and the one in hand let go when one begins (its job cancelled: what it crossed is kept). The status is read
-    as the runs begin, then by one watch for the round each COUNT_EVERY: a round of looks reads it once. -> what was made, said."""
-    import threading
-    import derivations as D
-    import supervisor_doing as SD
-    door = _runs_door() if door is None else door
-    doing = SD.written if doing is None else doing
-    made = []
-    d = doing()
-    held, job, over = [d if d.word in SD.HOLDS else None], [None], threading.Event()
-
-    def watch():
-        while not over.wait(fileio.COUNT_EVERY):
-            d_ = doing()
-            if d_.word in SD.HOLDS:
-                held[0] = d_                             # said before the cancel: the next run's start reads it
-                D.cancel_job(job[0])                     # the run in hand lets go at its next step
-                return
-    th = threading.Thread(target=watch, name="the maker's watch", daemon=True)
-    th.start()
-    try:
-        for i, q in enumerate(asks):
-            job[0] = "maker-%d-%d" % (os.getpid(), i)    # named before the hold is read: a hold said after this read cancels this job
-            if held[0] is not None:
-                made.append("held, %d of %d runs left: %s" % (len(asks) - i, len(asks), held[0].said))
-                break
-            D.bind(job[0])
-            t0 = time.time()
-            what = "a run at %s" % q["res"][0]
-            try:
-                door(q)
-            except D.JobCancelled:
-                made.append("%s let go after %.1f s: %s" % (what, time.time() - t0, held[0].said if held[0] is not None else doing().said))
-                break
-            except ValueError as ex:
-                k = json.dumps(q, sort_keys=True)
-                if k not in _REFUSED:
-                    _REFUSED.add(k)
-                    made.append("%s refused: %s" % (what, " ".join(str(ex)[:160].split())))
-                continue
-            finally:
-                D.bind(None)
-            if time.time() - t0 >= 1.0:
-                made.append("%s made in %.1f s" % (what, time.time() - t0))
-    finally:
-        over.set()
-        th.join()
-    for line in made:
-        log(line)
-    return made
+def the_round(log=print):
+    """WHAT ONE ROUND MAKES: the tables and the lines the saved work reads, then the trees the user's page opens on - nothing else."""
+    one_round(what_saved_work_reads(), log=log)
+    make_trees(what_the_page_opens_on(), log=log)
 
 
 def loop():
@@ -323,9 +176,7 @@ def loop_round(say, round_=None):
         if round_ is not None:
             round_()
         else:
-            one_round(what_saved_work_reads(), log=say)
-            make_trees(what_the_page_opens_on(), log=say)
-            make_runs(what_the_user_runs(), log=say)
+            the_round(say)
     except Exception as ex:
         import traceback
         at = traceback.extract_tb(ex.__traceback__)[-1]                  # the innermost frame: where it rose, in the error's own words
@@ -420,70 +271,43 @@ def _rig_trees(chk):
         paths.STATE, C.Struct, C.world_tree = was
 
 
-def _rig_runs(chk):
-    """THE USER'S RUNS ARE MADE BEFORE THEY ARE ASKED, on a hand page: which runs, in what order; a round makes every one and
-    the same asks after it step no decision (an unmoved world, a look); nothing started while the supervisor's work is under way, and the
-    run in hand let go when it begins."""
+def _rig_no_run(chk):
+    """A ROUND MAKES NO RUN AND NO BOOK, on a hand page and hand saved work: the page open holds a rule on a chart and the Strategy pane, the list
+    a strategy over a universe and one over a lifelong clustering; the loop's whole round, its trees and its tables counted by hand, every door
+    of a run and of a book watched."""
     import scratch
+    import comove as C
+    import lineage as L
     import paths
-    import supervisor_doing as SD
-    import derivations as D
-    was = paths.STATE
+    import saved_strategies as SS
+    import strategy as S
+    was = (paths.STATE, C.Struct, C.world_tree, L.table, L.lines, SS.every, S._rule_of, S._keyed_run, S.book_fills)
     home = Path(scratch.folder(prefix="orchard-maker-runs-"))
-    D1 = 86_400 * 10 ** 9
-    first, end = 1_700_000_000 * 10 ** 9, 1_700_000_000 * 10 ** 9 + 400 * D1
-    menu = ["1h", "1D", "1W"]                             # a hand menu: its order is the page's, never the round's
+    trees, tables, runs, said = [], [], [], []
+    clustering = {"g": "cluster", "set": "sp500", "window": "all", "res": "1D", "cadence": "1W"}
+    rules = {"over a universe": {"universe": {"kind": "sp500"}}, "over a clustering": {"universe": {"lineages": clustering, "avg": "rebal"}}}
+
+    class _S:
+        def __init__(self, kind, floor, res, win, b, eth, cad=None):
+            self.end = b
+            trees.append((kind, win))
     try:
         paths.STATE = home
         (home / "opens.json").write_text(json.dumps({"laptop": {"life": "a", "at": 1, "asks": [
-            "/candles?ticker=X&res=1D&t0=1&eth=off", "/backtest?strategy=signal&t0=1&t1=2&res=1D&ticker=X&spec=R&view=chart&job=j-1",
-            "/backtest?strategy=signal&t0=5&t1=9&res=1D&ticker=X&spec=R&view=chart&job=j-2"]}}), encoding="utf-8")
-        asks = what_the_user_runs(menu=menu, first=first, end=end)
-        said = [(q.get("spec", [""])[0], q["res"][0]) for q in asks]
-        chk("THE USER'S RUNS, IN ORDER: every /backtest ask of the page open (the window and the job are the reply's: one run), each at every choice of the chart's "
-            "menu - the size the ask stands on first, then the others by their count of candles, fewest first; nothing else, no saved strategy's book (%s)" % said,
-            said == [("R", "1D"), ("R", "1W"), ("R", "1h")], said)
-        stepped, runs_ = [0], {}
-
-        def door(q):                                       # a hand door: a run made once, kept; asked again, a look
-            k = json.dumps(q, sort_keys=True)
-            if k not in runs_:
-                runs_[k] = 1
-                stepped[0] += 10
-        looked = [0]
-
-        def free():
-            looked[0] += 1
-            return SD.Doing("nothing under way", None, None, None, "none runs")
-        make_runs(asks, log=lambda *_: None, door=door, doing=free)
-        first_round = stepped[0]
-        looked[0] = 0
-        make_runs(asks, log=lambda *_: None, door=door, doing=free)
-        chk("A ROUND MAKES EVERY ONE OF THE USER'S RUNS, and the same asks after it step no decision (an unmoved world: a look) - the supervisor's status read once by "
-            "that round of %d looks (%d reads)" % (len(asks), looked[0]),
-            len(runs_) == len(asks) and first_round == 10 * len(asks) and stepped[0] == first_round and looked[0] == 1, (len(runs_), first_round, stepped[0], looked[0]))
-        called = []
-        busy = lambda: SD.Doing("under way", "gate", "abc", "now", "the supervisor's gate for abc runs")
-        held = make_runs(asks, log=lambda *_: None, door=lambda q: called.append(q), doing=busy)
-        chk("NOTHING STARTED WHILE THE SUPERVISOR'S WORK IS UNDER WAY: no run asked, the round said held", not called and held and held[0].startswith("held"), (called, held))
-        reads, began = [0], []
-
-        def turning():                                     # the supervisor's gate begins once the first run is in hand
-            reads[0] += 1
-            return busy() if began else free()
-
-        def long_door(q):
-            began.append(q)
-            t0 = time.time()
-            while time.time() - t0 < 30:
-                D.check()                                  # the run's next step
-                time.sleep(0.01)
-        t0 = time.time()
-        let = make_runs(asks, log=lambda *_: None, door=long_door, doing=turning)
-        chk("...AND THE RUN IN HAND LETS GO WHEN A GATE BEGINS: at its next step after the status says so, no other run started",
-            len(began) == 1 and let and "let go" in let[0] and time.time() - t0 < 5, (len(began), let, time.time() - t0))
+            "/world?set=sp500&win=6M&res=1D&b=1&prev=2", "/backtest?strategy=signal&t0=1&t1=2&res=1D&ticker=X&spec=R&view=chart&job=j-1",
+            "/backtest?strategy=signal&t0=5&t1=9&res=1D&ticker=X&spec=R&job=j-2"]}}), encoding="utf-8")
+        C.Struct, C.world_tree = _S, lambda S_: {"ms": 0}
+        L.table, L.lines = (lambda g: tables.append("table")), (lambda g, avg: tables.append("lines"))
+        SS.every = lambda path=None: {n: {"spec": n, "universe": r["universe"]} for n, r in rules.items()}
+        S._rule_of = lambda cfg: rules[cfg["spec"]]
+        S._keyed_run = lambda cfg, cut: runs.append("a run")
+        S.book_fills = lambda spec, res: runs.append("a book")
+        passed = loop_round(said.append)
     finally:
-        paths.STATE = was
+        paths.STATE, C.Struct, C.world_tree, L.table, L.lines, SS.every, S._rule_of, S._keyed_run, S.book_fills = was
+    chk("A ROUND MAKES NO RUN AND NO BOOK: the page open holds a rule on a chart and in the Strategy pane and a strategy is saved over a universe - the loop's round makes the "
+        "page's tree and the saved clustering's table and lines, and comes to no door of a run or a book", passed and trees == [("sp500", "6M")] and tables == ["table", "lines"] and runs == [],
+        (passed, trees, tables, runs, said))
 
 
 def _selftest():
@@ -557,7 +381,7 @@ def _selftest():
         L.TREES, L.BIRTHS, L.MATRIX, L.TABLE_DIR, L.VERSION = saved
         L._TABLES.clear(); L._LINES.clear()
     _rig_trees(chk)
-    _rig_runs(chk)
+    _rig_no_run(chk)
     import scratch
     was_state, said_ = paths.STATE, []
     try:
@@ -583,8 +407,7 @@ if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(0 if _selftest() else 1)
     if "--once" in sys.argv:
-        one_round(what_saved_work_reads())
-        make_runs(what_the_user_runs())
+        the_round()
         sys.exit(0)
     if "--loop" in sys.argv:
         loop()

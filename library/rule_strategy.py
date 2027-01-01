@@ -285,7 +285,7 @@ def read_sizes(rule, chart_res):
 
 
 def own_res(rule):
-    """THE RULE'S OWN CANDLE SIZE WITHOUT A CHART (2026-11-03, the books made with the world): decision_res when every word names the candles it
+    """THE RULE'S OWN CANDLE SIZE WITHOUT A CHART (2026-11-03): decision_res when every word names the candles it
     reads; None when a word reads the chart's (its book is the chart's to ask)."""
     if rule.get("board"):
         return decision_res(rule, None)

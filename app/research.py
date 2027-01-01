@@ -187,7 +187,7 @@ def ask_of(spec, t0=None, t1=None):
     strategy=signal, its spec, its column the spec itself (signalCol of a strategy chip), its fill 'close' (a reader's), the window two moments
     - an end left out is the server's own (the data's first candle, the world's reach); what the pane takes from its page and not from the
     strategy (the lookback W and the benchmark: measured on the real run, neither moves the four figures) is left out, so the server's own
-    default answers; the candle size is the strategy's own (rule_strategy.own_res, as the books made with the world read it) -
+    default answers; the candle size is the strategy's own (rule_strategy.own_res) -
     refused, in words, where a word of it reads the chart's candles: its figures would be the chart's, and a result is reproducible from
     the saved strategy alone."""
     import urllib.parse

@@ -14973,22 +14973,22 @@
     t = render(Object.assign({}, base, { state: "syncing", world_through: last, shows: { session: last, from: "world" }, shows_said: last, work: [piece("the pass", "sync", 0, 1, "sessions")], store: { expected: 2168, present: 2167, missing: 1, through: last } }));
     if (!/data → .* · syncing · the pass: 0 of 1 session/.test(t) || /first-time/.test(t)) { bad.push("syncing 1: " + t); }
     // THE WORK UNDER WAY, ONE ORDER (refresh.work_under_way, oldest first): the face is the state's words, the first piece with a count, then +N; the hover all of them
-    const lay = piece("the universes' cube at one week", "laying from nothing", 812, 2455, "names", now.slice(0, 11) + "09:00:00"), pass_ = piece("the pass", "sync", 3, 9, "sessions", now.slice(0, 11) + "09:05:00"), books = piece("the saved strategies' books", null, 0, 0, null, now.slice(0, 11) + "09:06:00");
-    t = render(Object.assign({}, base, { state: "syncing", world_through: last, shows: { session: last, from: "world" }, shows_said: last, work: [lay, pass_, books], store: { expected: 2168, present: 2167, missing: 1, through: last } }));
+    const lay = piece("the universes' cube at one week", "laying from nothing", 812, 2455, "names", now.slice(0, 11) + "09:00:00"), pass_ = piece("the pass", "sync", 3, 9, "sessions", now.slice(0, 11) + "09:05:00"), reply = piece("the market's reply", null, 0, 0, null, now.slice(0, 11) + "09:06:00");
+    t = render(Object.assign({}, base, { state: "syncing", world_through: last, shows: { session: last, from: "world" }, shows_said: last, work: [lay, pass_, reply], store: { expected: 2168, present: 2167, missing: 1, through: last } }));
     const hover = el.title;
     if (!/data → .* · syncing · the universes' cube at one week: 812 of 2455 names.* · \+2$/.test(t)
-        || !hover.includes(" — the universes' cube at one week: laying from nothing, 812 of 2455 names, since 09:00:00 — the pass: sync, 3 of 9 sessions, since 09:05:00 — the saved strategies' books: since 09:06:00")) { bad.push("the work under way, one order: " + t + " | " + hover); }
+        || !hover.includes(" — the universes' cube at one week: laying from nothing, 812 of 2455 names, since 09:00:00 — the pass: sync, 3 of 9 sessions, since 09:05:00 — the market's reply: since 09:06:00")) { bad.push("the work under way, one order: " + t + " | " + hover); }
     // THE CHIP SAYS ITS WORDS WHOLE ON THE LINE OF PASSING WORDS: with a counted piece and +N it has its words' width, in one line, and nothing of the header moves with the work - its height and the watchlist's lines as they were idle
     const laid = () => ({ cut: el.scrollWidth > el.clientWidth, need: el.scrollWidth, has: el.clientWidth, h: Math.round(el.getBoundingClientRect().height), bar: Math.round($("bar").getBoundingClientRect().height),
                           lines: new Set([...$("watchlist").children].map(c => Math.round(c.getBoundingClientRect().top))).size });
     render(Object.assign({}, base, { state: "current", world_through: last, shows: { session: last, from: "world" }, shows_said: last, work: [], store: { expected: 2167, present: 2167, missing: 0, through: last } }));
     const idleL = laid();
-    render(Object.assign({}, base, { state: "syncing", world_through: last, shows: { session: last, from: "world" }, shows_said: last, work: [lay, pass_, books], store: { expected: 2168, present: 2167, missing: 1, through: last } }));
+    render(Object.assign({}, base, { state: "syncing", world_through: last, shows: { session: last, from: "world" }, shows_said: last, work: [lay, pass_, reply], store: { expected: 2168, present: 2167, missing: 1, through: last } }));
     const workL = laid();
     if (workL.cut || workL.h !== idleL.h || workL.bar !== idleL.bar || workL.lines !== idleL.lines) { bad.push("the chip says its words whole, in one line, and the header does not move with the work: needs " + workL.need + " px, has " + workL.has + " · its height " + idleL.h + " -> " + workL.h + " · the header's " + idleL.bar + " -> " + workL.bar + " · the watchlist's lines " + idleL.lines + " -> " + workL.lines); }
     const files = piece("the store's files", null, 0, 0, null, now.slice(0, 11) + "09:07:00");
-    t = render(Object.assign({}, base, { state: "current", world_through: last, shows: { session: last, from: "world" }, shows_said: last, work: [books, files], store: { expected: 2167, present: 2167, missing: 0, through: last } }));
-    if (t !== "● data → " + last + " · the saved strategies' books · +1") { bad.push("pieces with no count: the first named by its words, then +1: " + t); }
+    t = render(Object.assign({}, base, { state: "current", world_through: last, shows: { session: last, from: "world" }, shows_said: last, work: [reply, files], store: { expected: 2167, present: 2167, missing: 0, through: last } }));
+    if (t !== "● data → " + last + " · the market's reply · +1") { bad.push("pieces with no count: the first named by its words, then +1: " + t); }
     t = render(Object.assign({}, base, { state: "current", world_through: last, shows: { session: last, from: "world" }, shows_said: last, work: [], store: { expected: 2167, present: 2167, missing: 0, through: last } }));
     if (t !== "● data → " + last) { bad.push("idle: nothing of the work on the face: " + t); }
     t = render(Object.assign({}, base, { state: "building", world_through: last, shows: { session: last, from: "world" }, shows_said: last, store: { expected: 2168, present: 2168, missing: 0, through: "2099-01-01" } }));

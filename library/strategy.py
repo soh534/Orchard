@@ -669,7 +669,7 @@ class _Turn:
 
 
 def _above_waits():
-    """A PROCESS STANDING ABOVE THIS ONE WAITS IN THE MAKINGS' COUNT (2026-12-16, A RUN IS MADE BEFORE IT IS ASKED FOR): its want held on the
+    """A PROCESS STANDING ABOVE THIS ONE WAITS IN THE MAKINGS' COUNT (2026-12-16): its want held on the
     turn it waits for (kept.wanting) - for the same run, being made, or for a turn the machine's memory does not hold yet. While one does, a
     making below lets go at its next count (_Turn._say) and none below takes a turn (_turn): one rule for both reasons of a wait."""
     import kept as KP
@@ -1032,8 +1032,8 @@ def book_fills(spec, chart_res):
     not taken), through the data's end, at the strategy's own candles (rule_strategy.decision_res - the finest its rows read, the chart's
     when they name none - so a rule whose rows name their candles has one book for every chart size). -> {instruments: every name the rule
     ran on; fills: {instrument: the fills of the trades the book took on it}; notTaken: {instrument: how many of its signals found no free
-    slot}; own: the book's candle size; slots; universe; halted}. Kept per strategy, data version and reach (the Strategy pane's run, the paper
-    books and the backups read it; a chart draws no book: a strategy is the stack of the names it traded)."""
+    slot}; own: the book's candle size; slots; universe; halted}. Kept per strategy, data version and reach (made when it is asked for; the server's
+    /book and the backup's drill read it; a chart draws no book: a strategy is the stack of the names it traded)."""
     import engine_chart as _ec
     import kept as KP
     import rule_strategy as RS
@@ -1436,7 +1436,7 @@ def beside_read(reads, names, sizes, through):
 
 def asked(q):
     """A /backtest ASK AS THE RUN READS IT: its parsed query ({name: [values]}) -> the config served() is made from. The one reading of the
-    ask: the server's route and the machine's maker (app/maker.py, runs made before they are asked for) read it here, so both reach one run by one key."""
+    ask, the server's route's: two asks of one run reach it by one key."""
     g1 = lambda k, d=None: (q.get(k) or [d])[0]
     t0, t1 = XT.window_asked(q)                                     # THE PANE'S WINDOW IS TWO MOMENTS (step 4c): t0= / t1= epoch ms, at the candle size res=
     if not g1("res"):
@@ -1485,27 +1485,6 @@ def _run_asked(cfg):
 def run_reached(cfg, now):
     """THE RUN OF A CONFIG AS A REPLY READS IT: through the moment its data reaches by `now` (reads_through) -> (key, (books, halted, own))."""
     return _keyed_run(cfg, reads_through(own_size(cfg), now))
-
-
-def runs_asked(cfg):
-    """THE RUNS A /backtest ASK IS ANSWERED FROM, WITHOUT ITS REPLY: {its name (run_name): make()} - a strategy's one, a mix's every sleeve's -
-    each the very run served() reads. The window, the chart's candles and what is priced beside a run are the reply's: two asks naming one
-    run ask for it once (the machine's maker, app/maker.py)."""
-    import engine_chart as _ec
-    with _ec.decoding():
-        cfg = normalize(cfg)
-        if cfg["strategy"] == "mix":
-            import mix as _mix
-            cfgs = [c for _sl, c in _mix.runs_of(cfg)[2]]
-        else:
-            cfgs = [_run_asked(cfg)]
-        return {run_name(c): (lambda c=c: _made(c)) for c in cfgs}
-
-
-def _made(cfg):
-    import engine_chart as _ec
-    with _ec.decoding():
-        run_reached(cfg, XT.now_ns())
 
 
 def _served(cfg):
@@ -2238,7 +2217,7 @@ def _selftest():
     _rig_run_reach(chk)
     _rig_one_cut(chk)
     _rig_kept_after(chk)
-    _rig_runs_asked(chk)
+    _rig_made_when_asked(chk)
     _rig_makings(chk)
     _rig_gives_way(chk)
     _rig_turn_files(chk)
@@ -2280,11 +2259,12 @@ def _rig_kept_after(chk):
         returned and waited and read_back, (returned, waited, read_back))
 
 
-def _rig_runs_asked(chk):
-    """THE PAGE'S ASK AFTER THE MAKER'S ROUND IS A LOOK: a round through the maker's own door (runs_asked) over a book asked at three chart sizes
-    and in the Strategy pane, and a mix of two books, one of them the same; then each ask through served(), the makings in memory gone as in
-    another process - what each makes, and that the reply's key holds the very run the round left on disk."""
+def _rig_made_when_asked(chk):
+    """A RUN IS MADE WHEN IT IS ASKED FOR, WITH ITS PROGRESS, AND KEPT WHILE WHAT IT READ HAS NOT MOVED: a book over a universe asked on charts of
+    three sizes and in the Strategy pane, and a mix of two books, one of them the same - each ask through served(), as the server's route makes it,
+    the makings in memory gone between two rounds as in another process; the run's engine a hand's, counting as the real one counts."""
     import scratch
+    import derivations as D
     import mix as MX
     import rules as RL
     global RUN_READ
@@ -2294,47 +2274,83 @@ def _rig_runs_asked(chk):
     rows = lambda n: [{"while": [{"src": "close~s/%s" % day, "what": "above", "obj": {"src": "sma:%d~s/%s" % (n, day)}}], "exec": "next_open"}]
     spec = lambda n: RL.encode({"buy": rows(n), "sell": rows(n), "universe": {"list": ["A@2018-01-02"]}, "slots": 1})
     one, two = spec(3), spec(4)
-    made = []
+    made, cells, held, go = [], ["as they stand"], threading.Event(), threading.Event()
+    go.set()
+
+    def engine(cfg_, src_, cal_, end_):
+        made.append(cfg_["spec"])
+        D.count(40, 500)                                              # as the run over a universe counts its names
+        held.set()
+        go.wait(20)
+        return [("A@2018-01-02", [])], None, day
     saved = (XT.now_ns, _c.known_by, dq._load, RUN_READ, globals()["_signal_runs"], paths.KEPT, MX.every, MX.sleeves_of, MX.reads)
     M = {"sleeves": [{"name": "one", "allocation": 0.5}, {"name": "two", "allocation": 0.5}], "reset": MX.NEVER, "borrowing": 0.0}
     ask = lambda view, res, sp=one, **k: dict({"strategy": "signal", "t0": int(P[0][1]), "t1": int(P[3][2]), "ticker": "", "spec": sp, "col": sp, "signalExec": "open", "side": "", "res": res, "own": None, "name": "", "benchmark": None, "view": view}, **k)
     asks = [ask("chart", XT.size_named(n, u)) for n, u in ((1, "hour"), (4, "hour"), (1, "day"))] + [ask("pane", day), ask("pane", day, "", strategy="mix", name="both")]
+
+    def another_process():
+        t0 = time.time()
+        while makings() and time.time() - t0 < 10:                      # a turn is let go once its run is on disk and its peak recorded
+            time.sleep(0.05)
+        _RUNS.clear()
+        del made[:]
     try:
         XT.now_ns = lambda: int(P[3][3])
         _c.known_by = lambda t: (int(P[3][3]), None)
         dq._load = lambda: {"mtime": ("rig", 1.0), "matrix": {"starts": np.asarray([P[0][0]], dtype=np.int64)}, "by_t": {}, "recs": []}
-        RUN_READ = lambda rule_, res_, cut_: "the cells as they stand through %d" % cut_
-        globals()["_signal_runs"] = lambda cfg_, src_, cal_, end_: (made.append(cfg_["spec"]), ([("A@2018-01-02", [])], None, day))[1]
-        paths.KEPT = Path(scratch.folder(prefix="orchard-runsasked-"))
+        RUN_READ = lambda rule_, res_, cut_: "the cells %s through %d" % (cells[0], cut_)
+        globals()["_signal_runs"] = engine
+        paths.KEPT = Path(scratch.folder(prefix="orchard-whenasked-"))
         MX.every = lambda path=None: {"both": M}
         MX.sleeves_of = lambda M_: [{"name": n, "allocation": 0.5, "specs": [sp], "shares": None} for n, sp in (("one", one), ("two", two))]
         MX.reads = lambda name: name
         _RUNS.clear()
-        named, looked = [], {}
+        go.clear()                                                     # the first ask, its making held where it has counted 40 of 500 names
+        first = []
+
+        def first_ask():
+            D.bind("the rig's ask")
+            first.append(served(dict(asks[0]))[0])
+        th = threading.Thread(target=first_ask, daemon=True)
+        th.start()
+        held.wait(20)
+        seen, t0 = None, time.time()
+        while time.time() - t0 < 10 and not (seen and seen["total"] == 500):
+            seen = D.get_progress("the rig's ask")
+            time.sleep(0.02)
+        waiting = th.is_alive() and not first
+        go.set()
+        th.join(20)
+        D._progdone("the rig's ask")
         for q in asks:
-            for name, make in runs_asked(dict(q)).items():
-                named.append(name)
-                if name not in looked:
-                    looked[name] = make()
-        by_round = list(made)
-        t0 = time.time()
-        while makings() and time.time() - t0 < 10:                      # a turn is let go once its run is on disk and its peak recorded: the round is over then, and nothing of it reaches the next rig
-            time.sleep(0.05)
-        _RUNS.clear()
-        del made[:]
-        replies = [served(dict(q)) for q in asks]
-        keys = [key_ for key_, _make in replies]
+            served(dict(q))
+        by_asks = list(made)
+        another_process()
+        replies = [served(dict(q)) for q in asks]                      # asked again, nothing moved
+        again = list(made)
         reply_was, MX._reply = MX._reply, lambda cfg_, M_, name_, of_mix, runs, *a, **k: [len([r for r in runs if r[0] is sl]) for sl in of_mix]
         try:
             by_sleeve = replies[-1][1]()
         finally:
             MX._reply = reply_was
+        another_process()
+        cells[0] = "moved"                                             # what the runs read moves: nothing happens until the next ask
+        time.sleep(0.5)
+        unasked = list(made)
+        moved_key = served(dict(asks[3]))[0]
+        at_next = list(made)
+        another_process()
     finally:
+        go.set()
         XT.now_ns, _c.known_by, dq._load, RUN_READ, globals()["_signal_runs"], paths.KEPT, MX.every, MX.sleeves_of, MX.reads = saved
         _RUNS.clear()
-    chk("A ROUND MAKES EACH RUN ONCE, WHOEVER NAMES IT: one book on three charts' candles, in its pane and in a mix beside another - two runs named, two made", len(named) == 6 and len(looked) == 2 and sorted(by_round) == sorted([one, two]), (len(named), len(looked), len(by_round)))
-    chk("...AND THE PAGE'S ASK AFTER IT MAKES NONE: every one of those asks through served() and the mix's, in a process that holds nothing in memory, reads the run the round left", made == [] and len(keys) == len(asks), made)
+    chk("AN ASK MAKES THE RUN, AND SAYS HOW FAR IT IS: while it is made the ask waits and its own job says 40 of 500 (what the pane's bar is drawn from), then it is answered",
+        waiting and seen is not None and (seen["done"], seen["total"]) == (40, 500) and len(first) == 1, (waiting, seen, first))
+    chk("...EACH RUN ONCE, WHOEVER ASKS: one book on three charts' candles, in its pane and in a mix beside another - five asks, two runs made", sorted(by_asks) == sorted([one, two]), len(by_asks))
+    chk("...ASKED AGAIN WITH NOTHING MOVED, NONE IS MADE: every one of those asks, in a process that holds nothing in memory, reads the run that was kept", again == [] and len(replies) == len(asks), len(again))
     chk("...AND A MIX'S REPLY FINDS EACH SLEEVE'S RUN: the runs handed to it name the very sleeves it accounts, one run each here", by_sleeve == [1, 1], by_sleeve)
+    chk("WHAT A RUN READ HAS MOVED: nothing is made until someone asks; the next ask makes it again, once, and its reply is another (its key moved)",
+        unasked == [] and at_next == [one] and moved_key != replies[3][0], (len(unasked), len(at_next), moved_key == replies[3][0]))
 
 
 def _rig_one_cut(chk):
@@ -2683,7 +2699,7 @@ print("OUT " + json.dumps({"secs": secs, "end": time.time(), "pid": os.getpid()}
 
 
 def _rig_gives_way(chk):
-    """THE MACHINE'S WORK GIVES WAY IN THE MAKINGS' COUNT (2026-12-16, A RUN IS MADE BEFORE IT IS ASKED FOR), two real processes a try, every try
+    """THE MACHINE'S WORK GIVES WAY IN THE MAKINGS' COUNT (2026-12-16), two real processes a try, every try
     at once, each on a hand computer of its own (its count, its record, its runs): a making standing below (a session's own, 0.25 s a step)
     caught with steps left when a process above it (the user's) asks - (a) the same run, (b) another run with the count full (a record whose peak
     no free memory holds) - lets go at its next count, takes no turn while the one above waits, and the one above is answered no later than

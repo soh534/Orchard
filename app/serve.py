@@ -3287,7 +3287,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         except Exception as e:
             self._error(e)
 
-    def _read_book(self):   # THE BOOK OF A UNIVERSE STRATEGY (2026-11-03): its taken trades as the fills that made them, per instrument (strategy.book_fills) - made and kept by the engine's child, read by every chart's child and the Strategy pane alike
+    def _read_book(self):   # THE BOOK OF A UNIVERSE STRATEGY (2026-11-03): its taken trades as the fills that made them, per instrument (strategy.book_fills) - made when it is asked for, by the engine's child, and kept by what it read
         from urllib.parse import urlparse, parse_qs
         import strategy as _eng
         q = parse_qs(urlparse(self.path).query)
@@ -3309,7 +3309,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         job = (q.get("job") or [None])[0]                          # the backtest's job: bound so the engine's day loop ticks; a superseded run answers {aborted}
         import derivations
         try:
-            cfg = _eng.asked(q)                                     # THE ASK AS THE RUN READS IT (strategy.asked): the one reading of a /backtest, the maker's too
+            cfg = _eng.asked(q)                                     # THE ASK AS THE RUN READS IT (strategy.asked): the one reading of a /backtest
             try:
                 key, make = _eng.served(cfg)                   # A REPLY IS KEPT BY WHAT IT READ (strategy.served): the run's own key, the ask as normalized there (the warm-up and the window), what it reads beside the run - never the world file's version or a clamped end
                 out = _BACKTESTS.reply(key, make)

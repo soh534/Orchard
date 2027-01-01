@@ -4239,9 +4239,9 @@ def _fill_rig(check, tmp, py):
           r3[0] is False and "the store it reads is behind its writer" in r3[1] and no_facts3 and not r3[2], r3)
     check("...and once all are current, IT STANDS: its world's facts and matrix made, its code says it stands, a quiet stretch past the ledger's last made in memory - "
           "and every file of the machine outside its world and the kept root (the store, the archive, the caches, the ledger, the saved work) is as it was; the store's "
-          "files and the saved strategies' books are left to their writers, each said once",
+          "files are left to their writer, said once",
           r4[0] is True and st4.get("stands") and facts.exists() and any(c_world.rglob("@world.json")) and not r4[2] and c_world != Path(theirs["world"][0])
-          and "the saved strategies' books: made for the readers of the world that answers" in lines and "the store's files: not this process's to write" in lines, (r4, st4))
+          and "the store's files: not this process's to write" in lines, (r4, st4))
     z5 = hand5.get("size_laid")
     check("A CANDIDATE'S WORLD STANDS ONLY WITH THE CUBES THE ANSWERING WORLD HOLDS, READ BACK FROM REAL PROCESSES: the answering world holding a universes' cube at a size, "
           "the candidate's world does not stand before its pass (the size named, not laid yet); its own pass lays that cube in its own world and it stands, the count of "

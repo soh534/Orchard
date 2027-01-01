@@ -67,7 +67,7 @@ def _iso(ns):
 
 
 class Piece:
-    """ONE PIECE OF THE REFRESH'S WORK UNDER WAY (the pass, a size's universes' cube, the store's files, the saved strategies' books, one ask of
+    """ONE PIECE OF THE REFRESH'S WORK UNDER WAY (the pass, a size's universes' cube, the store's files, one ask of
     the market's reply): what it is for a person (`work` - words for a person, never matched by code: whoever needs a piece holds its handle), when
     it began, the step it is at, and its count with the moment that count began - A RATE IS A FACT OF A COUNT, NEVER OF THE PIECE (a pass's
     second step counts from its own beginning). Born where its work begins and gone where it ends, raised or not (doing)."""
@@ -281,16 +281,8 @@ def fill():
     err = _w.get("error") or {}
     print(_json.dumps({"stands": now["stands"], "behind": ("the %s it reads is behind its writer: %s" % (err["behind"], err.get("msg"))) if err.get("behind") else None,
                        "error": None if err.get("behind") else err.get("msg"), "why": now["why"], "read": was.get("read"), "world": now["world"],
-                       "cubes": now.get("cubes"), "books": _books_said()}), flush=True)
+                       "cubes": now.get("cubes")}), flush=True)
     return now["stands"]
-
-
-def _books_said():
-    """WHOSE WORK THE SAVED STRATEGIES' BOOKS ARE, derived from runs(): this pass's where it keeps them, else that of the pass keeping the world
-    that answers, after that world's cubes - never a time (a book is made from its first candle again when the engine's code moved)."""
-    if runs("the saved strategies' books"):
-        return "this pass's, after its cubes"
-    return "not this pass's: made for the readers of the world that answers, by that world's pass once it answers, after its cubes"
 
 
 CANDLE_SET = "world"                # THE NAMES WHOSE 1-MINUTE CANDLES ARE KEPT: THE WHOLE MARKET (since 2026-10-12; the S&P 500 + macros set from 2026-10-08)
@@ -319,26 +311,19 @@ STAGES = {"S&P list": ("cache",),                                       # WHAT E
           "build": ("world",),                                               # the facts, the matrix; the identity ledger they read is kept current only where the cache is held (build_world)
           "store's files": ("store",),                                       # the store's files brought up after each pass's replies
           "world's derivations": ("world", "kept root"),                     # the memberships kept, the cubes laid
-          "the saved strategies' books": ("kept root",),                      # each saved strategy's book kept, after the cubes
           "candles": ("archive",)}
-SERVES = {"the saved strategies' books": "world"}   # A STAGE MADE FOR THE READERS OF A LOCATION (the first chart opened, the trader's round): it runs where that location is the one answering (paths.answering)
 _UNHELD = set()
 
 
 def runs(stage):
-    """WHETHER THIS PROCESS RUNS A STAGE OF THE PASS: it holds every location the stage writes (paths.holds), and a stage made for the readers of a
-    location (SERVES) runs where that location is the one the release answering reads. A stage it does not run is another's: the pass reads what
-    that one made, and says so once."""
-    serves = SERVES.get(stage)
-    if paths.holds(*STAGES[stage]) and (serves is None or paths.answering(serves)):
+    """WHETHER THIS PROCESS RUNS A STAGE OF THE PASS: it holds every location the stage writes (paths.holds). A stage it does not run is another's:
+    the pass reads what that one made, and says so once."""
+    if paths.holds(*STAGES[stage]):
         return True
     if stage not in _UNHELD:
         _UNHELD.add(stage)
-        if not paths.holds(*STAGES[stage]):
-            print("the %s: not this process's to write (it writes %s; this process holds %s) - read as its writer made it"
-                  % (stage, ", ".join(STAGES[stage]), ", ".join(sorted(paths.grant())) or "none"), flush=True)
-        else:
-            print("the %s: made for the readers of the %s that answers, which this process's is not - the pass that keeps that one makes it" % (stage, serves), flush=True)
+        print("the %s: not this process's to write (it writes %s; this process holds %s) - read as its writer made it"
+              % (stage, ", ".join(STAGES[stage]), ", ".join(sorted(paths.grant())) or "none"), flush=True)
     return False
 
 
@@ -385,7 +370,7 @@ def _worker():
                                    % (len(st["missing"]) or st["expected"], st["expected"], (st["missing"] or ["all"])[0]))
             if st["missing"] or not st["present"]:
                 if dataset_through() is not None and runs("world's derivations"):
-                    _world_stands()                                # THE WORLD THAT STANDS GETS ITS DERIVATIONS (2026-11-03): the next version waits for its pack; this one's books and cubes do not
+                    _world_stands()                                # THE WORLD THAT STANDS GETS ITS DERIVATIONS (2026-11-03): the next version waits for its pack; this one's cubes do not
                 return                                             # not buildable yet: the status says how far along the store is
             if not dataset_stale():
                 if not rep.get("errors"):
@@ -499,39 +484,6 @@ def _events_feed(every=FEED_LOOK, stop=None):
     return t
 
 
-def _books(log):
-    """THE SAVED STRATEGIES' BOOKS ARE MADE WITH THE WORLD (2026-11-03: a universe strategy's book took minutes at its first ask
-    after every world rebuild - the first chart opened waited for it). Every saved strategy over a universe whose words name their own
-    candles (rule_strategy.own_res) is made here once the world stands, in the refresh's own process (measured: this pass stood at 150
-    of 672 in the engine's child, beside the pane's runs and through a gate): kept on disk, the first chart finds it. A strategy whose words
-    read the chart's candles has a book per chart: the chart's to ask. A failure is logged, never fatal."""
-    import rule_strategy as RS
-    import rules as RL
-    import saved_strategies as _ss
-    import strategy as _eng
-    for name, recipe in _ss.every().items():
-        u, spec = recipe.get("universe"), recipe["spec"]          # a saved strategy carries its spec (saved_strategies)
-        if not isinstance(u, dict) or "list" in u:
-            continue
-        t0 = _time.time()
-        try:
-            rule = RL.decode(spec)
-            own = RS.own_res(rule)
-            if own is None:
-                log("the book of %r: its words read the chart's candles - the chart's to ask" % name)
-                continue
-            d = _eng.book_fills(spec, own)
-            log("the book of %r stands: %d instruments, %d trades, %.0f s" % (name, len(d.get("instruments") or []), sum(len(v) for v in (d.get("fills") or {}).values()), _time.time() - t0))
-        except Exception as ex:
-            log("the book of %r: %s: %s" % (name, type(ex).__name__, str(ex)[:160]))
-
-
-def _booked(log):
-    """The books, as a piece of the work under way (no count of their own yet: said with the moment they began)."""
-    with doing("the saved strategies' books"):
-        _books(log)
-
-
 def _fetch_wants():
     """What the serving program's reads asked for, {cubes, files}, as it answers it. The supervisor names the live server's port to its own refresh; a refresh run by hand has none and asks nothing."""
     port = _os.environ.get("ORCHARD_SERVER_PORT")
@@ -574,15 +526,15 @@ def _world_stands():
 
 def _cubes():
     """THE UNIVERSES' CUBES KEPT CURRENT (2026-11-03): world.bring_up_cubes once the world stands - in its own thread, so a long first lay
-    never holds the next pass's sync; one at a time (a pass finding one under way leaves it be). THE CUBES FIRST, THE BOOKS AFTER (2026-11-04: the books had grown to hours beside a landing an hour, and restarted with
-    it, so the cubes they ran ahead of were never reached and every chart read a cube hours old; a book reads faster off a current cube, and a lay continues after a restart)."""
+    never holds the next pass's sync; one at a time (a pass finding one under way leaves it be). NO STRATEGY IS RUN HERE (2027-01-02): a saved
+    strategy's book and its run are made when someone asks for them, kept by what they read (strategy.served, strategy.book_fills)."""
     with _w["lock"]:
         import candle_store as cs
         import world
         log = lambda line: print(line, flush=True)
         asked, asked_files = _asked_cubes(log)
         f = _w.get("files")
-        if runs("store's files") and (f is None or not f.is_alive()):   # A READER NEVER WRITES A NAME'S FILE (2026-11-04): after every pass's replies, never held by the books
+        if runs("store's files") and (f is None or not f.is_alive()):   # A READER NEVER WRITES A NAME'S FILE (2026-11-04): after every pass's replies
 
             def files():
                 with doing("the store's files"):
@@ -603,13 +555,8 @@ def _cubes():
 
         def run():
             if f is not None:
-                f.join()                                   # the files first, the cubes laid from them, the books reading those
+                f.join()                                   # the files first, the cubes laid from them
             world.bring_up_cubes(dict(asked), log=log, piece=doing)
-            books = _w.get("books")
-            if runs("the saved strategies' books") and (books is None or not books.is_alive()):     # A BOOK NEVER HOLDS A CUBE (2026-11-05: from 03:01 to 03:33 no cube moved, the books running on new facts in this thread): reading what was just kept, beside the next pass
-                books = threading.Thread(target=lambda: _booked(log), name="world-books", daemon=True)
-                _w["books"] = books
-                books.start()
         t = threading.Thread(target=run, name="world-cubes", daemon=True)
         _w["cubes"] = t
         t.start()
@@ -728,7 +675,7 @@ def _passes(state, clock=_time.time, pause=1.0, stop=None):
 
 def _leash(state, every=1.0, head_every=10.0):
     """The supervisor gone: this process ends, nothing lingers. The code changed: it exits RELOAD_EXIT for the supervisor to start it again, between
-    passes - a pass under way ends first (the books and the cubes, their own thread, are kept on disk as they go and begin again)."""
+    passes - a pass under way ends first (the cubes, their own thread, are kept on disk as they go and begin again)."""
     import procs
     sup = procs.starter(_os.environ.get("ORCHARD_SUP_PID"))   # the supervisor that started this process, read once at its start
     born, checked = procs.head(ROOT), _time.time()
@@ -1294,14 +1241,22 @@ def _selftest():
         def guard(name):
             return lambda *a, **k: guard_calls.append(name)
         me = sys.modules[__name__]
-        guarded = [(me, "_books"), (me, "check_newest"), (world_rig, "keep_members"),(world_rig, "bring_up_cubes"), (world_rig, "lay_cubes"), (world_rig, "build"), (cs_rig, "bring_up"), (ingest, "sync_candles"), (ingest, "sync")]
+        guarded = [(me, "check_newest"), (world_rig, "keep_members"), (world_rig, "bring_up_cubes"), (world_rig, "lay_cubes"), (world_rig, "build"), (cs_rig, "bring_up"), (ingest, "sync_candles"), (ingest, "sync")]
         guards_was = [(m, n, getattr(m, n)) for m, n in guarded]
         for m, n in guarded:
             setattr(m, n, guard("%s.%s" % (m.__name__, n)))
-        # THE CUBES BEFORE THE BOOKS: a book reads the cubes
-        order_c, bring_was, books_was, cubes_was, up_was, lay_was, lays_was, fetch_was, wants_was = [], world_rig.bring_up_cubes, globals()["_books"], _w.get("cubes"), cs_rig.bring_up, world_rig.lay_cubes, _w.get("lays"), globals()["_fetch_wants"], _w.get("wants")
-        books_ran, stood_c, said_c = threading.Event(), [], []
-        world_rig.lay_cubes = lambda asked, log=None, piece=None: stood_c.append((books_ran.wait(10.0), dict(asked)))     # a lay that does not end until the books have run: in the loop, this would wait the whole time
+        # THE FILES BEFORE THE CUBES, A LAY BESIDE THEM - AND A PASS MAKES NO BOOK AND NO RUN: a strategy is saved over a universe, every door of a run
+        # and of a book is watched, and the pass's own threads run to their end
+        import saved_strategies as ss_rig
+        import strategy as st_rig
+        doors_was, runs_c = (ss_rig.every, st_rig._keyed_run, st_rig.book_fills), []
+        ss_rig.every = lambda path=None: {"u": {"universe": {"kind": "sp500"}, "spec": "rule:u"}}
+        st_rig._keyed_run = lambda cfg, cut: runs_c.append("a run")
+        st_rig.book_fills = lambda spec, res: runs_c.append("a book")
+        threads_was = set(threading.enumerate())
+        order_c, bring_was, cubes_was, up_was, lay_was, lays_was, fetch_was, wants_was = [], world_rig.bring_up_cubes, _w.get("cubes"), cs_rig.bring_up, world_rig.lay_cubes, _w.get("lays"), globals()["_fetch_wants"], _w.get("wants")
+        cubes_ran, stood_c, said_c = threading.Event(), [], []
+        world_rig.lay_cubes = lambda asked, log=None, piece=None: stood_c.append((cubes_ran.wait(10.0), dict(asked)))     # a lay that does not end until the cubes have been brought up: in the loop, this would wait the whole time
         globals()["_fetch_wants"] = lambda: {"cubes": {"a size": {"pid": 7, "job": "j", "at": "then"}}, "files": [["a size", "a name"]]}
         _w["wants"], files_was = {}, _w.get("file_wants")
         _w["file_wants"] = set()
@@ -1309,22 +1264,16 @@ def _selftest():
         globals()["_fetch_wants"] = lambda: (_ for _ in ()).throw(OSError("the server restarting"))
         said_q2, _said_f2 = _asked_cubes(said_c.append)
         globals()["_fetch_wants"] = lambda: {"cubes": {"a size": {"pid": 7, "job": "j", "at": "then"}}, "files": [["a size", "a name"]]}
-        world_rig.bring_up_cubes = lambda asked, log=None, piece=None: order_c.append("cubes")
+        world_rig.bring_up_cubes = lambda asked, log=None, piece=None: (order_c.append("cubes"), cubes_ran.set())
         asked_files_c = []
         cs_rig.bring_up = lambda log=None, asked=(): (order_c.append("files"), asked_files_c.append(list(asked)), {"failed": 0})[2]
-        book_stands = threading.Event()
-        globals()["_books"] = lambda log: (order_c.append("books"), books_ran.set(), book_stands.wait(10.0))
         _w["cubes"], _w["lays"] = None, None
-        _cubes()
-        _w["cubes"].join(10)
-        _w["lays"].join()
-        cube_free = not _w["cubes"].is_alive() and _w["books"].is_alive()   # a book still running holds no cube thread
-        _cubes()
-        _w["cubes"].join(10)
-        _w["lays"].join()
-        one_book = order_c.count("cubes") == 2 and order_c.count("books") == 1    # the next pass's cubes beside the book that stands, and no second book
-        book_stands.set()
-        _w["books"].join(10)
+        for _pass in range(2):                                         # a pass, and the next once its threads have ended
+            _cubes()
+            while set(threading.enumerate()) - threads_was:             # every thread the pass started, and those they started, whatever they are named
+                for th_c in set(threading.enumerate()) - threads_was:
+                    th_c.join(20)
+        ss_rig.every, st_rig._keyed_run, st_rig.book_fills = doors_was
         world_rig.bring_up_cubes, _w["cubes"], cs_rig.bring_up, world_rig.lay_cubes, _w["lays"] = bring_was, cubes_was, up_was, lay_was, lays_was
         globals()["_fetch_wants"] = fetch_was
         for k_, v_ in (("wants", wants_was), ("file_wants", files_was)):   # the queue as the rig found it: absent stays absent, never None
@@ -1332,7 +1281,6 @@ def _selftest():
                 _w.pop(k_, None)
             else:
                 _w[k_] = v_
-        globals()["_books"] = books_was
         guards_was.append((me, "_cubes", globals()["_cubes"]))         # the cubes' own pass, proven above on hand layers: from here a guard too
         globals()["_cubes"] = guard("refresh._cubes")
         # A WORLD THAT STANDS GETS ITS DERIVATIONS FIRST: the real pass over hand layers, each way through it
@@ -1367,12 +1315,15 @@ def _selftest():
         _w.update(was_o[11])
         if built_o != ["build", "newest", "memberships", "cubes", "audit", "archive"] or current_o != ["memberships", "cubes", "archive"] or missing_o != ["memberships", "cubes"]:
             fails.append(f"a world that stands gets its derivations first: {built_o} {current_o} {missing_o}")
-        if order_c[:3] != ["files", "cubes", "books"]:
-            fails.append(f"the cubes before the books: {order_c}")
-        if not (cube_free and one_book):
-            fails.append(f"a book held the next cube pass, or two books ran: {cube_free} {one_book} {order_c}")
+        if order_c != ["files", "cubes"] * 2:
+            fails.append(f"the files before the cubes, once each a pass: {order_c}")
+        ok = runs_c == [] and order_c.count("cubes") == 2
+        print(("PASS  " if ok else "FAIL  ") + "A PASS MAKES NO BOOK AND NO RUN: a strategy saved over a universe, the world standing, two passes to the end of every thread they started - "
+              "the files and the cubes brought up, no door of a run or a book come to", "" if ok else (runs_c, order_c))
+        if not ok:
+            fails.append("a pass makes no book")
         if stood_c[:1] != [(True, {"a size": {"pid": 7, "job": "j", "at": "then"}})]:
-            fails.append(f"a lay held the cubes and the books, or the queue did not reach it: {stood_c}")
+            fails.append(f"a lay held the cubes, or the queue did not reach it: {stood_c}")
         if asked_files_c[:1] != [[("a size", "a name")]] or said_f != {("a size", "a name")}:
             fails.append(f"the files asked for did not reach the bring-up: {asked_files_c} {said_f}")
         if "a size" not in said_q or said_q2 is not said_q or sum("asked for, " in x for x in said_c) != 1 or not any("did not answer" in x for x in said_c):
@@ -1643,37 +1594,6 @@ def _selftest():
     if not (red["differs"][0]["t"] == "S@1" and red["facts_built"] == "F" and red["matrix"] == "M.bin" and "S@1 (S) x0.0138889: $1 served, the vendor's $72" in (said_red or "")
             and green["differs"] == [] and said_green is None and "not built yet" in gone.get("error", "") and "could not be made" in (said_gone or "")):
         fails.append(f"the newest check: {red} {said_red} {green} {said_green} {gone} {said_gone}")
-    # THE SAVED STRATEGIES' BOOKS ARE MADE WITH THE WORLD: every saved strategy over a universe whose words name their own candles is asked of
-    # the engine with that size, in this process; a list is no book, a strategy reading the chart's candles is the chart's to ask; an error is a line
-    import rules as RL
-    import rule_strategy as RS
-    import saved_strategies as _ss
-    import strategy as _eng
-    asks, lines = [], []
-
-    def made(spec, res):
-        asks.append((spec, res))
-        if spec == "rule:e":
-            raise ValueError("no such universe")
-        return {"instruments": ["A", "B"], "fills": {"A": [1, 2]}}
-    was = (_ss.every, RL.decode, RS.own_res, _eng.book_fills)
-    try:
-        _ss.every = lambda path=None: {"u": {"universe": {"kind": "sp500"}, "spec": "rule:u"}, "l": {"universe": {"list": ["QQQ"]}, "spec": "rule:l"},
-                                       "c": {"universe": {"kind": "world"}, "spec": "rule:c"}, "g": {"universe": {"lineages": {}, "avg": "rebal"}, "spec": "rule:g"},
-                                       "e": {"universe": {"kind": "sp500"}, "spec": "rule:e"}}
-        RL.decode = lambda spec: {"own": {"rule:u": "1D", "rule:c": None, "rule:g": "4h", "rule:e": "1D"}[spec]}
-        RS.own_res = lambda rule: rule["own"]
-        _eng.book_fills = made
-        _books(lines.append)
-    finally:
-        _ss.every, RL.decode, RS.own_res, _eng.book_fills = was
-    ok = sorted(asks) == [("rule:e", "1D"), ("rule:g", "4h"), ("rule:u", "1D")] \
-        and sum("stands: 2 instruments, 2 trades" in ln for ln in lines) == 2 and any("'c'" in ln and "the chart's to ask" in ln for ln in lines) \
-        and any("'e'" in ln and "no such universe" in ln for ln in lines) and not any("'l'" in ln for ln in lines)
-    print(("PASS  " if ok else "FAIL  ") + "THE SAVED STRATEGIES' BOOKS ARE MADE WITH THE WORLD: the universe strategies made by the engine in this process at their own size (u at 1D, g the lifelong clusters at 4h), "
-          "a list never, a strategy reading the chart's candles said to be the chart's to ask, a refused book a line", (asks, lines) if not ok else "")
-    if not ok:
-        fails.append("books")
     import scratch
     td = Path(scratch.folder(prefix="orchard-refresh-"))
     rig_state = paths.STATE
@@ -1881,16 +1801,6 @@ def _selftest():
           "" if ok_c else got_c)
     if not ok_c:
         fails.append("a candidate's cubes")
-    runs_was = globals()["runs"]                                    # THE BOOKS' LINE IS DERIVED FROM runs(): whose work, never a time
-    try:
-        said_b = []
-        for r_b in (True, False):
-            globals()["runs"] = lambda stage, r_b=r_b: r_b
-            said_b.append(_books_said())
-    finally:
-        globals()["runs"] = runs_was
-    if not (said_b[0].startswith("this pass's") and said_b[1].startswith("not this pass's") and not any(ch.isdigit() for ch in "".join(said_b))):
-        fails.append("the books' line: %s" % said_b)
     list_now = list_held()
     print(("PASS  " if list_now == list_was else "FAIL  ") + "THE RIG LEFT THE MACHINE'S S&P LIST UNTOUCHED: the default folder of the public tables' replies (paths.INDEX_LIST) holds after the rig what it held before it",
           "" if list_now == list_was else ("came: %s, went: %s" % (sorted(set(list_now) - set(list_was)), sorted(set(list_was) - set(list_now)))))

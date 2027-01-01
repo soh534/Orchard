@@ -998,7 +998,7 @@ def wanting(path):
 
 
 def above(wants):
-    """THE MACHINE'S WORK GIVES WAY (2026-12-16, A RUN IS MADE BEFORE IT IS ASKED FOR): does any of these wants (wanting's files), held, say a
+    """THE MACHINE'S WORK GIVES WAY (2026-12-16): does any of these wants (wanting's files), held, say a
     standing above this process's (env.STANDINGS, the machine's one order)."""
     mine = env.STANDINGS.index(env.standing())
     for p_ in wants:
@@ -1651,7 +1651,7 @@ print("OUT " + json.dumps({{"secs": time.perf_counter() - t0, "got": got.decode(
 
 
 def _give_way_selftest(chk):
-    """THE MACHINE'S WORK GIVES WAY (2026-12-16, A RUN IS MADE BEFORE IT IS ASKED FOR), two real processes: a making standing below (a session's
+    """THE MACHINE'S WORK GIVES WAY (2026-12-16), two real processes: a making standing below (a session's
     own, at a slow pace) is under way when a process standing above it (the machine's background) asks the same key - the one below lets go at
     its next step, what it crossed kept, and the one above goes on from there. GIVING WAY IS JUDGED BY STEPS (2026-12-21): the law is about
     work crossed and by whom, read from the making's own log, never two runs' seconds compared (the machine's load at two moments). EVERY ROLE

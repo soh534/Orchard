@@ -155,15 +155,6 @@ def holds(*names):
     return all(at[n][1] in _GRANT or (NEW in _GRANT and n in (new_locations() or {})) for n in names)
 
 
-def answering(name):
-    """WHETHER THE LOCATION THIS CODE NAMES `name` IS THE ONE THE RELEASE ANSWERING READS: always, for a process holding nothing new; for one holding
-    "new", only when the answering release said its locations (new_locations) and this one is among them - what is not known is not answering."""
-    if NEW not in _GRANT:
-        return True
-    new = new_locations()
-    return new is not None and name not in new
-
-
 class Behind(Exception):
     """A LOCATION THIS PROCESS READS AND DOES NOT WRITE IS BEHIND WHAT IT MUST HOLD: its writer has not brought it current. The pass that reads it
     waits on that writer (it is asked again), it never takes the location as it is: `location` names it (locations())."""
