@@ -1252,6 +1252,7 @@ def _fix_path(root=None):
 
 
 _FIX_SEQ = {}                                     # str(log path) -> [the handle held open on it, the bytes read through its last whole line, that line's bytes, its entries, the file it holds]
+_FIX_PEN = {}                                     # str(log path) -> the handle this process appends to the log through, held open (_fix_pen)
 _FIX_LOCK = threading.Lock()                      # the request threads share a log's one handle: its seek and read are one at a time
 
 
@@ -1300,20 +1301,38 @@ def _fixes_more(held, at, got):
     end = got.rfind(b"\n") + 1
     if end:
         whole = got[:end]
-        held[1:4] = [at + end, whole[whole.rfind(b"\n", 0, len(whole) - 1) + 1:], held[3] + [json.loads(line) for line in whole.decode("utf-8").splitlines() if line.strip()]]
+        held[3].extend([json.loads(line) for line in whole.decode("utf-8").splitlines() if line.strip()])   # the entries grow where they stand: a copy of them all at each growth cost 15 ms at 923,000
+        held[1:3] = [at + end, whole[whole.rfind(b"\n", 0, len(whole) - 1) + 1:]]
     return held[3]
+
+
+def _fix_pen(p):
+    """THE LOG HELD OPEN TO APPEND BY ITS WRITER (under the log's lock), as its readers hold it to read (_fixes): opened at this process's first
+    entry, and again when another file stands at the name or none does."""
+    held = _FIX_PEN.get(str(p))
+    if held is not None:
+        try:
+            if os.path.samestat(os.stat(p), os.fstat(held.fileno())):
+                return held
+        except FileNotFoundError:                    # the log was deleted
+            pass
+        _FIX_PEN.pop(str(p)).close()
+    held = _FIX_PEN[str(p)] = fileio.open_held(p, append=True)
+    return held
 
 
 def log_fix(size, scope, first, root=None):
     """A REWRITE OF DATA ALREADY HELD (2026-10-11): `scope`'s file of `size` is about to take the sessions from `first` again (a correction,
     or a session before its last one arriving late) - appended to the fix log before the rows are written, so a reader that saw the old
-    rows always finds the entry (a kept run then starts over, or from before `first`)."""
+    rows always finds the entry (a kept run then starts over, or from before `first`). One write of the whole line, the file's when this returns,
+    through a handle held open (_fix_pen: the log closed after each entry was nine tenths of a bring-up's time)."""
     p = _fix_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
     with fileio.FileLock(p.with_suffix(".lock")):
         seq = len(_fixes(root)) + 1
-        with open(p, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"seq": seq, "size": size, "scope": scope, "first": first, "at": time.time()}) + "\n")
+        line = (json.dumps({"seq": seq, "size": size, "scope": scope, "first": first, "at": time.time()}) + "\n").encode("utf-8")
+        if _fix_pen(p).write(line) != len(line):
+            raise OSError("the fix log %s took part of an entry" % p)
 
 
 def fix_seq(root=None):
@@ -2021,6 +2040,80 @@ def _pass_selftest(chk):
     chk("...a frozen instance does nothing: no file opened, none written", froze == (none, []) and bytes_ == {str(x): x.read_bytes() for x in S.rglob("s~*.bin")}, froze)
 
 
+def _log_selftest(chk):
+    """THE FIX LOG WRITTEN THROUGH ONE HANDLE: what its other readers and writers find while it is held."""
+    import scratch
+    import subprocess
+    import sys
+    cal, td = XT.Calendar.xnys(), Path(scratch.folder(prefix="orchard-log-"))
+    A, S, size = td / "archive", td / "store", arc.FEED_SIZE
+    days = [x for x in cal.dates if x >= "2025-03-03"][:3]
+    p, opened, real = _fix_path(S), [], fileio.open_held
+    lib = "import sys; sys.path.insert(0, %r); import candle_store as cs; from pathlib import Path; S = Path(sys.argv[1])\n" % str(Path(__file__).resolve().parent)
+
+    def counted(path, append=False):
+        opened.append(append)
+        return real(path, append)
+    other = subprocess.Popen([sys.executable, "-c", lib + "for line in sys.stdin:\n    print(cs.fix_seq(S), (cs.fixes_since(0, S) or [{}])[-1].get('scope'), flush=True)", str(S)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    fileio.open_held = counted
+    seen = []
+    try:
+        for k in range(6):
+            log_fix(size, "N%d" % k, days[0], S)
+            other.stdin.write("?\n")
+            other.stdin.flush()
+            seen.append(other.stdout.readline().split())
+        once = list(opened)
+        # a log deleted, and another file at its name, while it is held to append
+        fileio.remove(p)
+        gone = p.exists()
+        log_fix(size, "AFTER", days[0], S)
+        again = [(f["seq"], f["scope"]) for f in fixes_since(0, S)]
+        p.unlink(missing_ok=True)
+        fileio.write_text(p, json.dumps({"seq": 1, "size": size, "scope": "OTHER", "first": days[0], "at": 1.0}) + "\n")
+        log_fix(size, "LAST", days[0], S)
+        put = [(f["seq"], f["scope"]) for f in fixes_since(0, S)]
+    finally:
+        fileio.open_held = real
+        other.stdin.close()
+        other.wait(60)
+    chk("THE FIX LOG IS HELD OPEN BY ITS WRITER: six entries, the log opened to append once", once.count(True) == 1, once)
+    chk("...another process finds each entry the moment log_fix returns, the writer still holding the log", seen == [[str(k + 1), "N%d" % k] for k in range(6)], seen)
+    chk("...a log deleted while held is begun again, another file at its name is the one appended to", not gone and again == [(1, "AFTER")] and put == [(1, "OTHER"), (2, "LAST")], (gone, again, put))
+    writers = [subprocess.Popen([sys.executable, "-c", lib + "print('ready', flush=True); sys.stdin.readline()\nfor k in range(150):\n    cs.log_fix(sys.argv[3], '%s%d' % (sys.argv[2], k), '2025-03-03', S)", str(S), w, size], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for w in "XY"]
+    for w in writers:
+        w.stdout.readline()
+    for w in writers:
+        w.stdin.write("go\n")
+        w.stdin.flush()
+    for k in range(50):
+        log_fix(size, "Z%d" % k, days[0], S)
+    ended = [w.wait(120) for w in writers]
+    lines = [json.loads(x) for x in p.read_bytes().decode("utf-8").split("\n")[:-1]]
+    chk("...three processes append at once, each through its own handle: every entry whole, none lost, each with its own place in the log",
+        ended == [0, 0] and [f["seq"] for f in lines] == list(range(1, 353)) and {f["scope"] for f in lines[2:]} == {"X%d" % k for k in range(150)} | {"Y%d" % k for k in range(150)} | {"Z%d" % k for k in range(50)} and fix_seq(S) == 352, (ended, len(lines), fix_seq(S)))
+    # THE ENTRY BEFORE THE ROWS: at the moment a file's rows are touched, the log on the disk already names them
+    bar = lambda day, c: {"t": XT.et(day, "09:30") // _MS, "o": c, "h": c, "l": c, "c": c, "v": 1.0, "vw": c, "n": 1}
+
+    def packed(day, c):
+        at = arc.settled_at(day, cal) / XT.NS + 60
+        arc.add({"size": archive_size(size), "scope": "T", "url": "u", "asked": {"from": day, "to": day}, "asked_at": at, "got_at": at, "pages": [json.dumps({"results": [bar(day, c)]}).encode()]}, A)
+    packed(days[0], 1.0)
+    refresh(size, "T", A, S)
+    was, told = globals()["_in_place"], []
+
+    def looking(path):
+        told.append(json.loads(p.read_bytes().decode("utf-8").split("\n")[-2]))
+        return was(path)
+    globals()["_in_place"] = looking
+    try:
+        packed(days[1], 2.0)
+        refresh(size, "T", A, S)
+    finally:
+        globals()["_in_place"] = was
+    chk("...an entry is the log's, whole, before a row it speaks of is touched", [(f["scope"], f["first"]) for f in told] == [("T", days[1])], told)
+
+
 def _selftest():
     """A temporary archive and store; replies built by hand; the calendar's real sessions."""
     import scratch
@@ -2044,6 +2137,7 @@ def _selftest():
 
     _holder_selftest(chk)
     _pass_selftest(chk)
+    _log_selftest(chk)
 
     def tail_of(*a, **k):                                    # the newest of its sessions read from the feed
         return (tails_of(*a, **k) or [None])[-1]

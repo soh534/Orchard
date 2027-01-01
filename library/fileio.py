@@ -81,21 +81,27 @@ def open_read(path, buffering=-1):
     return _again(lambda: open(path, "rb", buffering))
 
 
-def open_held(path):
-    """A FILE HELD OPEN TO READ THAT STOPS NO ONE (2026-11-06, the store's fix log, read through one handle for a process's life): on Windows
-    opened sharing read, write and delete, so another process still appends to it, cuts it, replaces it or deletes it - the name goes at once,
-    and the holder reads the file it holds until it opens the name again. Elsewhere a plain open is all of that already."""
+def open_held(path, append=False):
+    """A FILE HELD OPEN THAT STOPS NO ONE (2026-11-06, the store's fix log, read through one handle for a process's life): on Windows
+    opened sharing read, write and delete, so another process still appends to it, cuts it or deletes it - the name goes at once and another file
+    may take it, and the holder has the file it holds until it opens the name again (a replace over the name is refused while it is held). Elsewhere a plain open is all of that already. `append`: held to
+    append instead of to read, the file made where there is none - unbuffered, so each write is the file's before it returns, and lands after
+    whatever any process wrote before it. A log appended to often is held so: what watches the files of this machine may read a file through
+    when a writer closes it (2027-01-01: 0.44 s at every close of a text of 6 MB and more, in a process it watches), and a held one is closed once."""
     if os.name != "nt":
-        return open(path, "rb")
+        return open(path, "ab" if append else "rb", 0 if append else -1)
     import ctypes
     import msvcrt
     from ctypes import wintypes
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateFileW.restype = wintypes.HANDLE
     k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-    h = k32.CreateFileW(str(path), 0x80000000, 0x1 | 0x2 | 0x4, None, 3, 0x80, None)   # to read; sharing read, write and delete; the file as it exists
+    access, where = (0x4 | 0x80 | 0x100000, 4) if append else (0x80000000, 3)            # to append and nothing else, the file made where there is none; to read, the file as it exists
+    h = k32.CreateFileW(str(path), access, 0x1 | 0x2 | 0x4, None, where, 0x80, None)   # sharing read, write and delete
     if h is None or h == wintypes.HANDLE(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
+    if append:
+        return os.fdopen(msvcrt.open_osfhandle(h, os.O_WRONLY | os.O_APPEND | os.O_BINARY), "ab", 0)
     return os.fdopen(msvcrt.open_osfhandle(h, os.O_RDONLY | os.O_BINARY), "rb")
 
 
