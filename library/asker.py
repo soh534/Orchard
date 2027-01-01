@@ -4,6 +4,17 @@ release, a proving and a suite server, a compute child; app/supervisor.py's stat
 handler, so a request that is not this computer's own is answered 403 before any route sees it. There is no sign-in yet, so another device
 has no way in.
 
+WHO ASKS IS A WORD EVERY REQUEST CARRIES, from the door it came through to the method that answers it: OWN (this computer), SIGNED_IN (a
+device of the owner's), STRANGER (anyone else), the widest first. It is derived at the door (carried), never handed in:
+  THE LISTENER says who a request through it is at most (Listener.asker), and whether it reads a hop's words (Listener.hops). Each server's
+    class states its own; one that states none answers nothing.
+  A HOP - a server of this Orchard asking another on a request's behalf: a compute child, another release - is marked HOP and says for whom
+    (FOR). Its word can only narrow: the asker is the narrowest of the listener's and every word given. A hop that says no word, or one that
+    is no asker, is refused. A listener that reads no hop's words deletes them from the request first, so a client's own copy says nothing.
+  THE ROUTE states who it answers (Own.askers, each server's); any other asker is refused here, before the route.
+  THE ANSWER TO A HOP says the asker it was judged as (FOR again): the one who sent it relays the reply only where the two agree (heard). A
+    release older than this fact says nothing, so what it answers is relayed to this computer alone.
+
 THE RULE (refused, in this order; the first that holds is the refusal):
   1. THE PEER IS THIS MACHINE: the connection's own peer address (the socket's, never a header) is a loopback address or one of this
      machine's addresses. A local ask through the host name arrives from the machine's network address, not 127.0.0.1 (seen 2026-12-19).
@@ -21,6 +32,9 @@ hand. Every reply also carries X-Frame-Options: DENY and Cross-Origin-Resource-P
 embeds a reply of it). A refusal is said once: 403, a short plain text, never the request's own words, and one line in the server's log per
 peer and rule every SAID_EVERY_S.
 
+  carried(listener, headers) -> the asker, or Refused      the word a request comes in with
+  hop(who, sent, machine=False) -> {header: value}         the words one hop says
+  heard(who, headers) -> bool                              whether the reply to a hop was given to the one it was asked for
   judged(peer, here, method, headers, machine_now=None) -> None (it passes) or Refused(rule, words)
   machine(here=None) -> Machine(names, addresses)         this computer at the moment
   is_this_machine(address, here=None, mach=None)          a loopback address or one of this machine's
@@ -39,6 +53,13 @@ import env  # noqa: E402,F401                        # where this process stands
 
 SAID_EVERY_S = 300                                     # a refusal's line in the log: at most one per (peer, rule) in this long, so a scanner cannot fill the log
 NOT_HERE = "this Orchard answers only the computer it runs on - another device has no way in until a sign-in exists"
+OWN, SIGNED_IN, STRANGER = "own", "signed-in", "stranger"
+ASKERS = (OWN, SIGNED_IN, STRANGER)                    # the widest first: what a later one may ask, an earlier one may too
+THIS_COMPUTER = frozenset({OWN})                       # who a route answers, as it states it: this computer alone ...
+A_DEVICE_TOO = frozenset({OWN, SIGNED_IN})             # ... or a signed-in device as well
+FOR, HOP, MACHINE = "X-Orchard-For", "X-Ask-Sent", "X-Orchard-Machine"   # a hop's words: for whom, the moment it was sent, and that the machine asks rather than a person
+Listener = namedtuple("Listener", "asker hops")        # a server's own statement: who a request through it is at most; whether it reads a hop's words
+PLAIN = Listener(OWN, True)                            # a listener only this computer's own requests pass (judged): its programs', and its servers' hops
 Refused = namedtuple("Refused", "rule words")
 Machine = namedtuple("Machine", "names addresses")
 REFUSALS = {
@@ -46,7 +67,33 @@ REFUSALS = {
     "host": Refused("host", "this Orchard answers only by this computer's own names, at the port it was asked at"),
     "origin": Refused("origin", "another site's page cannot ask this Orchard"),
     "site": Refused("site", "another site's page cannot ask this Orchard (a link may open its page, and nothing else)"),
+    "hop": Refused("hop", "a request passed on inside this Orchard must say for whom it asks"),
+    "route": Refused("route", "this is answered only on the computer Orchard runs on"),
 }
+
+
+def narrowest(askers):
+    """The asker of `askers` who may ask the least."""
+    return max(askers, key=ASKERS.index)
+
+
+def carried(listener, headers):
+    """WHO A REQUEST IS FROM: the narrowest of the listener's asker and every word it carries (FOR, however many times it is given) - or the
+    refusal of a hop that says no word, or a word that is no asker."""
+    words = headers.get_all(FOR) or []
+    if (headers.get(HOP) is not None and not words) or any(w not in ASKERS for w in words):
+        return REFUSALS["hop"]
+    return narrowest([listener.asker, *words])
+
+
+def hop(who, sent, machine=False):
+    """THE WORDS OF ONE HOP made for `who` at the moment `sent` (epoch seconds), and whether the machine asks rather than a person."""
+    return dict({HOP: repr(sent), FOR: who}, **({MACHINE: "1"} if machine else {}))
+
+
+def heard(who, headers):
+    """THE REPLY TO A HOP MAY BE RELAYED to `who`: it was given to that asker, as the one who answered says; to this computer whatever it says."""
+    return who == OWN or headers.get(FOR) == who
 
 
 def _address(text):
@@ -190,18 +237,44 @@ class Own:
     headers, then judges who asks - a refusal is answered here (403, plain words, the connection closed) and parse_request says False, so
     the request reaches no route: no do_GET, no do_POST, no static file, no HEAD or OPTIONS. Every reply - a page, a JSON answer, an error,
     a file, a refusal - carries the headers that keep it out of another site's frame and page. A handler says a refusal's line where its
-    server's log is (refusal_said)."""
+    server's log is (refusal_said), and who each of its routes answers (askers). Past the door, self.asker is who asks."""
 
     def parse_request(self):
+        self.asker = None
         if not super().parse_request():
             return False
+        listener = self.server.listener
+        if not listener.hops:
+            for h in (FOR, HOP, MACHINE):
+                del self.headers[h]
         got = judged(self.client_address[0], self.connection.getsockname()[:2], self.command, self.headers)
+        if got is None:
+            who = carried(listener, self.headers)
+            if isinstance(who, Refused):
+                got = who
+            else:
+                self.asker = who
+                if who not in self.askers():
+                    got = REFUSALS["route"]
         if got is None:
             return True
         self._refuse(got)
         return False
 
+    def askers(self):
+        """WHO THE ROUTE OF THIS REQUEST ANSWERS (self.command, self.path), each server's to state: none stated, none answered."""
+        raise NotImplementedError("%s states no askers of its routes" % type(self).__name__)
+
     def _refuse(self, got):
+        self._refusal(got)
+        peer = self.client_address[0]
+        say, unsaid = said_once(peer, got.rule)
+        if say:
+            self.refusal_said("refused %s %r from %s by the %s rule: %s%s" % (self.command, (self.path or "")[:120], peer, got.rule, got.words,
+                                                                               " (%d more refused since its last line)" % unsaid if unsaid else ""))
+
+    def _refusal(self, got):
+        """A refusal's reply."""
         body = ("refused: %s\n" % got.words).encode("utf-8")
         self.close_connection = True                   # the request's body, if any, is never read as a next request
         self.send_response(403)
@@ -212,11 +285,6 @@ class Own:
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
-        peer = self.client_address[0]
-        say, unsaid = said_once(peer, got.rule)
-        if say:
-            self.refusal_said("refused %s %r from %s by the %s rule: %s%s" % (self.command, (self.path or "")[:120], peer, got.rule, got.words,
-                                                                               " (%d more refused since its last line)" % unsaid if unsaid else ""))
 
     def send_error(self, code, message=None, explain=None):
         """The server's own error page (a malformed request, a file not there) in its code's standard words alone: never the request's own text
@@ -230,6 +298,8 @@ class Own:
     def end_headers(self):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        if getattr(self, "asker", None) is not None and self.headers.get(HOP) is not None:
+            self.send_header(FOR, self.asker)
         super().end_headers()
 
 
@@ -297,6 +367,28 @@ def _selftest():
     ]
     for name, got, want in cases:
         check("%s -> %s" % (name, want or "passes"), rule(got) == want, got)
+    from email.message import Message
+
+    def said(listener, *words):
+        h = Message()
+        for k, v in words:
+            h[k] = v
+        got = carried(listener, h)
+        return rule(got) if isinstance(got, Refused) else got
+    sent = (HOP, "1.0")
+    for what, got, want in [
+        ("no word at a plain listener: its own asker", said(PLAIN), OWN),
+        ("a hop for a device", said(PLAIN, sent, (FOR, SIGNED_IN)), SIGNED_IN),
+        ("a hop for a stranger", said(PLAIN, sent, (FOR, STRANGER)), STRANGER),
+        ("A WORD NARROWS AND NEVER WIDENS: a device's listener told 'own'", said(Listener(SIGNED_IN, True), sent, (FOR, OWN)), SIGNED_IN),
+        ("...a stranger's listener told 'signed-in'", said(Listener(STRANGER, True), (FOR, SIGNED_IN)), STRANGER),
+        ("...two words: the narrower, in either order", (said(PLAIN, sent, (FOR, OWN), (FOR, SIGNED_IN)), said(PLAIN, sent, (FOR, SIGNED_IN), (FOR, OWN))), (SIGNED_IN, SIGNED_IN)),
+        ("A HOP THAT SAYS NO WORD is refused", said(PLAIN, sent), "hop"),
+        ("...and one whose word is no asker, or empty", (said(PLAIN, sent, (FOR, "admin")), said(PLAIN, (FOR, "")), said(PLAIN, sent, (FOR, OWN), (FOR, "x"))), ("hop",) * 3),
+        ("the reply to a hop is relayed where it was given to the one it was asked for; an older release's, which says no one, to this computer alone",
+         (heard(OWN, {}), heard(SIGNED_IN, {}), heard(SIGNED_IN, {FOR: SIGNED_IN}), heard(SIGNED_IN, {FOR: OWN}), heard(STRANGER, {FOR: SIGNED_IN})), (True, False, True, False, False)),
+    ]:
+        check("%s -> %s" % (what, want), got == want, got)
     live = machine("127.0.0.1")
     host = socket.gethostname().lower()
     check("THIS MACHINE AT THE MOMENT holds localhost and its host name, and an address beside loopback", "localhost" in live.names and host in live.names and len(live.addresses - {ipaddress.ip_address("127.0.0.1")}) > 0, live)

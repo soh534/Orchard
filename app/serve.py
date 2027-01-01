@@ -10,6 +10,7 @@ file:// page can't run Python.
 """
 
 import collections
+import contextlib
 import http.server
 import itertools
 import json
@@ -312,7 +313,7 @@ from memo import Memo, Replies                # A VALUE KEPT IN MEMORY; A KEPT R
 def _machine(headers):
     """WHOSE ASK THIS IS, from its headers: the machine's when its asker marked it so (landing, refresh, the sessions' pages - app/machine_page.py -
     and this server's own children), the user's otherwise. The one reading of it: the user's record, the user's wait, and who made a saved strategy all ask here."""
-    return bool(headers.get("X-Orchard-Machine"))
+    return bool(headers.get(asker.MACHINE))
 
 
 def _saved_list():
@@ -466,6 +467,32 @@ _RECENT = collections.deque(maxlen=4000)       # (when, the path) of what the pa
 _RECENT_NOT = ("/ping", "/datastatus", "/progress", "/cancel", "/ring", "/asks", "/landing", "/proving", "/bye", "/life")   # the page's ticks and the machine's own: what the user looks at is everything else
 
 
+class _NotHeard(Exception):
+    """A hop answered by one that does not say it answered the asker it was asked for (asker.heard): a release older than that word. Its reply goes no further."""
+
+
+def _hop(port, path, who, body=None, page=None, machine=False, sent=None, timeout=None):
+    """ONE HOP: an ask of a request passed on to another process of this Orchard on this machine - a compute child, another release - for the
+    asker `who` (asker.hop), a POST when it has a body; `sent`: the moment it was first sent, when this is another try
+    of it. -> the reply, or raises what its opening raises (an HTTPError is the other's own reply), and _NotHeard when the reply was not given to
+    `who`. Every ask this file makes for a request is made here, but a life's stream (_relay_life), which says and hears the same words on a
+    socket of its own."""
+    import urllib.request
+    import urllib.error
+    headers = dict(asker.hop(who, time.time() if sent is None else sent, machine), **({PAGE_HEADER: page} if page else {}))
+    try:
+        r = urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), data=body, method="GET" if body is None else "POST", headers=headers), timeout=timeout)
+    except urllib.error.HTTPError as e:
+        if not asker.heard(who, e.headers):
+            e.close()
+            raise _NotHeard("the process at %d answered without saying for whom" % port)
+        raise
+    if not asker.heard(who, r.headers):
+        r.close()
+        raise _NotHeard("the process at %d answered without saying for whom" % port)
+    return r
+
+
 def _client_gone(sock):
     """Has the other end closed this connection? (Readable with nothing to read is its end; a next request on it is not.)"""
     try:
@@ -476,11 +503,11 @@ def _client_gone(sock):
 
 
 class _Watch:
-    """One forwarded ask's watch: the page's connection it came on, the child's port it runs at, its job. The connection is kept and carries the
+    """One forwarded ask's watch: the page's connection it came on, the child's port it runs at, its job, and who asks. The connection is kept and carries the
     next ask too, so what is watched is the ask: two asks on one connection are two watches."""
 
-    def __init__(self, sock, port, job):
-        self.sock, self.port, self.job = sock, port, job
+    def __init__(self, sock, port, job, who):
+        self.sock, self.port, self.job, self.who = sock, port, job, who
 
     def fileno(self):                                 # select waits on the watch itself
         return self.sock.fileno()
@@ -499,9 +526,9 @@ class _Drops:
         self.watches = set()                          # the asks being forwarded now
         self.thread = None
 
-    def watch(self, sock, port, job):
+    def watch(self, sock, port, job, who):
         """The ask's watch, begun: what forget ends."""
-        w = _Watch(sock, port, job)
+        w = _Watch(sock, port, job, who)
         with self.lock:
             self.watches.add(w)
             if self.thread is None:
@@ -531,15 +558,14 @@ class _Drops:
                     stood = w in self.watches             # its ask may have ended since the list was read
                     self.watches.discard(w)               # a next request on the connection (not an end): nothing more to watch either
                 if gone and stood:
-                    Thread(target=self._cancel, args=(w.port, w.job), daemon=True).start()
+                    Thread(target=self._cancel, args=(w,), daemon=True).start()
 
     @staticmethod
-    def _cancel(port, job):
-        import urllib.request
+    def _cancel(w):
         try:
-            urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/cancel?job={job}", data=b"", method="POST"), timeout=2).read()   # a cancel is a write: POST (WRITES)
+            _hop(w.port, "/cancel?job=" + w.job, w.who, body=b"", timeout=2).read()   # a cancel is a write: POST (WRITES)
         except Exception as e:
-            sys.stderr.write("%s [ask] the cancel of %s did not reach the child at %s: %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), job, port, e))
+            sys.stderr.write("%s [ask] the cancel of %s did not reach the child at %s: %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), w.job, w.port, e))
 
 
 _DROPS = _Drops()
@@ -1570,17 +1596,52 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         self._ask_code = None
         self._answered_by = None
         self.server.conns[self.connection] = True                     # an ask in flight on this connection: a server leaving the port waits for it
-        if ok and self.command == "GET" and not self.headers.get("X-Ask-Sent") and not _machine(self.headers) and not self.path.startswith(_RECENT_NOT) and self._foreign() is None:   # what the user asked of this release, never what a warm did nor a page of another version (the next warm asks this code's own)
+        if ok and self.command == "GET" and not self.headers.get(asker.HOP) and not _machine(self.headers) and not self.path.startswith(_RECENT_NOT) and self._foreign() is None:   # what the user asked of this release, never what a warm did nor a page of another version (the next warm asks this code's own)
             _RECENT.append((time.time(), re.sub(r"[?&]job=[^&]*", lambda m: "?" if m.group(0)[0] == "?" else "", self.path)))
             if self.headers.get("X-Page-Open"):
                 from urllib.parse import urlparse as _upo, parse_qs as _pqo
                 _open_note((_pqo(_upo(self.path).query).get("job") or [""])[0], self.path)
-        sent = self.headers.get("X-Ask-Sent") if ok else None         # the worker's moment of forwarding it: the time it stood queued before this process's thread began
+        sent = self.headers.get(asker.HOP) if ok else None         # the worker's moment of forwarding it: the time it stood queued before this process's thread began
         self._ask_queued = max(0.0, time.time() - float(sent)) if sent else 0.0
         self._ask_at, self._ask_split = time.time(), None
         if ok:
             _ASKS[threading.get_ident()] = dict(ask_named(self.path), at=self._ask_at)
         return ok
+
+    def askers(self):
+        """WHO THE ROUTE OF THIS REQUEST ANSWERS, as its table states it: a read's, a write's, what is met before them; a path that is no route is
+        a file, judged as the file it is (_file_askers); any other ask is this computer's alone."""
+        route = self.path.split("?", 1)[0]
+        if self.command == "GET":
+            stated = MET_FIRST.get(route) or READS.get(route) or WRITES.get(route)
+            return stated.askers if stated is not None else self._file_askers()
+        if self.command == "POST" and route in WRITES:
+            return WRITES[route].askers
+        return self._file_askers() if self.command == "HEAD" else asker.THIS_COMPUTER
+
+    def _file_askers(self):
+        """WHO THE FILE THIS PATH NAMES IS SERVED TO: a script the page loads, whoever the page is served to; any other file beside this one - the
+        code, the page's own file without its version - this computer alone."""
+        here = os.path.normcase(os.path.abspath(self.translate_path(self.path)))
+        return asker.A_DEVICE_TOO if here in {os.path.normcase(os.path.abspath(f)) for f in _page_files()[1:]} else asker.THIS_COMPUTER
+
+    def send_head(self):
+        """THE ONE PLACE A FILE IS OPENED, by GET and by HEAD: a route that answers with a file (the folder's page, asked with a query) is
+        judged as that file too."""
+        if self.asker not in self._file_askers():
+            self._refuse(asker.REFUSALS["route"])
+            return None
+        return super().send_head()
+
+    def _refusal(self, got):
+        """A page's ask passed on by a release that says no word for it (one older than the word, answering again after a landing was taken back) is
+        told to reload, as any page whose release does not answer: it comes back from the release answering. Any other refusal is the door's own."""
+        page = self._asked_page() if got.rule == "hop" else None
+        if page is None:
+            super()._refusal(got)
+            return
+        self.close_connection = True                                   # its body, if any, is never read as a next request
+        self._reload(page)
 
     def handle_one_request(self):
         self._ask0 = None
@@ -1609,7 +1670,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         machine = _machine(self.headers)
         waited = wall if self._ask_cancelled_at is None else max(0.0, min(wall, wall - (time.time() - self._ask_cancelled_at)))   # THE USER'S WAIT ENDS AT THE CANCEL (2026-11-07): an ask the page cancelled was waited for up to the cancel, never past it, however long the work ran on
         waited = _counted_wait(waited, self._ask_waits)
-        if not machine and not self.headers.get("X-Ask-Sent") and not path.startswith(_RECENT_NOT):
+        if not machine and not self.headers.get(asker.HOP) and not path.startswith(_RECENT_NOT):
             code = self._answered_by or _CODE_COMMIT                  # the release that answered it: this one, or the one a page of another version was routed to (its minutes are its own)
             _slo_note(waited, named, code)
             _ask_record(dict(named, at=round(self._ask_at, 3), code=code[:12], wall=round(wall, 3), waited=round(waited, 3),
@@ -1751,27 +1812,24 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         finally:
             _POOL.give(port, family, work, job)
 
-    def _proxied(self, path, port, job, headers=None, gone=None):
-        import urllib.request
+    def _proxied(self, path, port, job, page=None, gone=None):
         _ASKS.get(threading.get_ident(), {})["fwd"] = True   # from here it waits on the child and holds nothing of this process (_beside)
-        url = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=dict({"X-Ask-Sent": repr(time.time())}, **(headers or {}), **({"X-Orchard-Machine": "1"} if _machine(self.headers) else {})))   # the machine's ask is the machine's in the child's line too
         t0 = time.perf_counter()
-        watch = _DROPS.watch(self.connection, port, job)
+        watch = _DROPS.watch(self.connection, port, job, self.asker)
         try:
-            self._forwarded(url, watch, gone)
+            self._forwarded(path, watch, page, gone)
         finally:
             _DROPS.forget(watch)
             self._ask_waits["the child"] = time.perf_counter() - t0
 
-    def _forwarded(self, url, watch, gone=None):
+    def _forwarded(self, path, watch, page=None, gone=None):
         """The ask's trip to the child and its reply's back (_proxy). AN ASK GIVEN UP IS CANCELLED (2026-11-06, the sector map: the wait on the child ended at 600 s with
         'asked again', and the child worked on for an hour beside each new ask - four or five copies of one pass at once): the answer said unreachable, its job is stopped at the child."""
-        import urllib.request
         import urllib.error
-        last = None
+        last, sent = None, time.time()
         for _ in range(20 if gone is None else 1):                    # a child binds within a second of its start; a release refusing has gone
             try:
-                with urllib.request.urlopen(url, timeout=None if _family(self.path, "/backtest", "/book", "/indicators") else 600) as r:
+                with _hop(watch.port, path, self.asker, page=page, machine=_machine(self.headers), sent=sent, timeout=None if _family(self.path, "/backtest", "/book", "/indicators") else 600) as r:   # the machine's ask is the machine's in the child's line too
                     self._ask_code = r.headers.get("X-Orchard-Code"), r.headers.get("X-Orchard-Made"), r.headers.get("X-Orchard-Fell")
                     self._ask_split = json.loads(r.headers.get("X-Ask-Split") or "null")
                     self._ask_child = (r.headers.get("X-Ask-Work") or 0, r.headers.get("X-Ask-Ended") or time.time())   # A RUN'S LENGTH IS ITS OWN (2026-11-03: the leader's run ended 'compute child unreachable: timed out' at 600 s, its count still moving): the pane counts it and the ask is cancelled by its job; a child that died closes the connection at once
@@ -1803,10 +1861,13 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             except (ConnectionError, TimeoutError) as e:
                 last = e
                 break
-        if gone is not None and isinstance(getattr(last, "reason", None), ConnectionRefusedError):
-            gone()                                         # the release that served the page has gone: the page reloads at its first rest
+            except _NotHeard as e:
+                last = e
+                break
+        if gone is not None and (isinstance(last, _NotHeard) or isinstance(getattr(last, "reason", None), ConnectionRefusedError)):
+            gone()                                         # the release that served the page has gone, or cannot answer this asker: the page reloads at its first rest
             return
-        _Drops._cancel(watch.port, watch.job)
+        _Drops._cancel(watch)
         self._error(Passing(f"compute child unreachable: {last}"), code=502)   # says nothing of the ask: it is asked again (2026-11-03: a failed window stayed failed until a reload)
 
     def _asked_page(self):
@@ -1832,7 +1893,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         goes = made.goes if made is not None and self.command == "POST" else PAGES_RELEASE   # a read goes to the page's release; a write where WRITES says
         if page is None or goes == ANSWERING:
             return False
-        port = None if goes == CURRENT or self.headers.get("X-Ask-Sent") else _release_of(page)   # no write of the store from another version's page, and never a second hop
+        port = None if goes == CURRENT or self.headers.get(asker.HOP) else _release_of(page)   # no write of the store from another version's page, and never a second hop
         if port is None or port == PORT:
             self._reload(page)
         elif self.command != "POST":
@@ -1844,15 +1905,16 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
     def _routed_write(self, port, page):
         """A write a page of another version makes of its own release (WRITES: PAGES_RELEASE - a cancel of the work that release runs for it):
         forwarded to it as it came, a POST, its reply relayed; a release that has gone is the page's reload."""
-        import urllib.request
         import urllib.error
-        req = urllib.request.Request(f"http://127.0.0.1:{port}{self.path}", data=self._body, method="POST", headers={"X-Ask-Sent": repr(time.time()), PAGE_HEADER: page})
         self._answered_by = (_listed().get(str(port)) or {}).get("sha")
         try:
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with _hop(port, self.path, self.asker, body=self._body, page=page, timeout=10) as r:
                 code, ctype, body = r.status, r.headers.get("Content-Type"), r.read()
         except urllib.error.HTTPError as e:
             code, ctype, body = e.code, e.headers.get("Content-Type"), e.read()
+        except _NotHeard:
+            self._reload(page)                                     # the release cannot answer this asker: the page writes from the current one
+            return
         except urllib.error.URLError as e:
             if isinstance(getattr(e, "reason", None), ConnectionRefusedError):
                 self._reload(page)                                 # the release has gone
@@ -1891,7 +1953,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             job = "ask-%d-%d" % (os.getpid(), next(_ASK_SEQ))
             path += ("&" if "?" in path else "?") + "job=" + job
         self._answered_by = (_listed().get(str(port)) or {}).get("sha")
-        self._proxied(path, port, job, headers={PAGE_HEADER: page}, gone=lambda: self._reload(page))
+        self._proxied(path, port, job, page=page, gone=lambda: self._reload(page))
 
     def _stream_head(self):
         self.send_response(200)
@@ -1909,7 +1971,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             if page is None:
                 self._life()
                 return
-            port = None if self.headers.get("X-Ask-Sent") else _release_of(page)
+            port = None if self.headers.get(asker.HOP) else _release_of(page)
             if port is None or port == PORT:
                 self._reload(page)
             else:
@@ -1922,7 +1984,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         counted here wherever its connection came (here, or the release answering relaying it). Once this release has left the port it exits when
         the last ends - with none, at once (_leave_port). The stream says it stands every LIFE_BEAT_S, so a page that went is found at the next write."""
         self._stream_head()
-        held = None if self.headers.get("X-Ask-Sent") else _Held(self.wfile)
+        held = None if self.headers.get(asker.HOP) else _Held(self.wfile)
         write = held.write if held is not None else (lambda b: (self.wfile.write(b), self.wfile.flush()))
         with _LIVES_LOCK:
             _LIVES_HERE[0] += 1
@@ -1950,11 +2012,14 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             return
         try:
             try:
-                up_sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nX-Ask-Sent: %r\r\n%s: %s\r\n\r\n" % (self.path, port, time.time(), PAGE_HEADER, page)).encode("latin-1"))
+                up_sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n%s\r\n" % (self.path, port, "".join("%s: %s\r\n" % kv for kv in {**asker.hop(self.asker, time.time()), PAGE_HEADER: page}.items()))).encode("latin-1"))
                 r = http.client.HTTPResponse(up_sock)
                 r.begin()
             except (OSError, http.client.HTTPException):
                 self._reload(page)
+                return
+            if not asker.heard(self.asker, r.headers):
+                self._reload(page)                                 # the release cannot answer this asker
                 return
             if r.status != 200:
                 body = r.read()
@@ -1990,50 +2055,54 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         finally:
             up_sock.close()
 
+    @contextlib.contextmanager
+    def _answering(self, posts=0):
+        """ONE REQUEST BEING ANSWERED, read or write (`posts`: 1 for a write). Any request means the browser is alive: the heartbeat refreshed, a
+        pending /bye fuse cancelled, and the work in flight counted so the watchdog never exits mid-refresh or mid-fetch (a killed store/dataset
+        write must never be cut); writes are counted separately - a reload must never cut one. THE BROWSER HUNG UP MID-REQUEST (a superseded fetch
+        aborted, F5, a closed tab): that ENDS the request, it is not a server error - nobody is left to reply to, so no 500 and no traceback; named
+        at the browser's own connection (_ClientIO). Any other failure is the server's own, said (_failed)."""
+        with _hb_lock:
+            _hb["active"] += 1; _hb["posts"] += posts; _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
+        try:
+            self._replied = False
+            yield
+        except _ClientGone as gone:
+            self._why_close = "the browser went away mid-request: %s" % gone
+            self.close_connection = True
+        except Exception as ex:
+            self._failed(ex)
+        finally:
+            with _hb_lock:
+                _hb["active"] -= 1; _hb["posts"] -= posts
+
     def do_GET(self):
-        made = WRITES.get(self.path.split("?", 1)[0])
+        route = self.path.split("?", 1)[0]
+        made = WRITES.get(route)
         if made is not None and not made.read:              # A GET CHANGES NOTHING: a write is reached by POST alone (WRITES), so a link on any page can open the app and do nothing else
             self._not_by_get()
             return
-        if _family(self.path, "/life"):                    # a page's life is a stream, not an ask: apart from the heartbeat's count, the timing and the drain
-            self._life_door()
+        met = MET_FIRST.get(route)
+        if met is not None:
+            met.make(self)
             return
-        # Any request means the browser is alive: refresh the heartbeat, cancel a
-        # pending /bye fuse, and track in-flight work so the watchdog never exits
-        # mid-refresh or mid-fetch (a killed store/dataset write must never be cut).
-        with _hb_lock:
-            _hb["active"] += 1; _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
-        try:
-            self._replied = False
-            if _family(self.path, "/ping"):    # page heartbeat (see watchdog)
-                self.send_response(204)
-                self.send_header("X-Orchard", str(HERE))   # identity: WHICH checkout is serving here — a second launch adopts a healthy Orchard-for-this-repo instead of killing it (_adopt_running)
-                self.send_header("X-Orchard-Pid", str(os.getpid()))   # the interpreter itself (a venv's python.exe may be a launcher above it): the pool knows a member making a run by it (_Pool.take)
-                self.end_headers()
-                return
+        with self._answering():
             if self._door():
                 return
             self.path = owned_ask(self.path)
             if self._yielded():
                 return
             self._get()
-        except _ClientGone as gone:
-            self._why_close = "the browser went away mid-request: %s" % gone
-            # The browser hung up mid-request (a superseded fetch aborted, F5, tab closed) -
-            # that ENDS the request, it is not a server error: nobody is left to reply to,
-            # so no 500 and no traceback. Named at the browser's own connection (_ClientIO).
-            self.close_connection = True
-        except Exception as ex:
-            self._failed(ex)
-        finally:
-            with _hb_lock:
-                _hb["active"] -= 1
+
+    def _ping(self):   # THE PAGE'S HEARTBEAT (see watchdog), and how another process of the machine knows this one
+        with self._answering():
+            self.send_response(204)
+            self.send_header("X-Orchard", str(HERE))   # identity: WHICH checkout is serving here — a second launch adopts a healthy Orchard-for-this-repo instead of killing it (_adopt_running)
+            self.send_header("X-Orchard-Pid", str(os.getpid()))   # the interpreter itself (a venv's python.exe may be a launcher above it): the pool knows a member making a run by it (_Pool.take)
+            self.end_headers()
 
     def do_POST(self):
-        with _hb_lock:                                    # like do_GET: count in-flight work so the reloader/watchdog never taskkills a write mid-flight; POSTs are WRITES (the saved lists) and counted separately — a reload must never cut one
-            _hb["active"] += 1; _hb["posts"] += 1; _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
-        try:
-            self._replied = False
+        with self._answering(posts=1):
             n = int(self.headers.get("Content-Length") or 0)
             self._body = self.rfile.read(n) if n else b""   # a kept connection: the request's body is read before the reply, or it would be taken for the next request; a saved strategy's recipe rides in it
             if self._door():                               # a write from a page of another version goes where WRITES says: to the page's own release, or never made (that page reloads and writes from the current one)
@@ -2046,14 +2115,6 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
                 self.end_headers()
                 return
             made.make(self)
-        except _ClientGone as gone:
-            self._why_close = "the browser went away mid-request: %s" % gone
-            self.close_connection = True   # the browser hung up - request over, not an error (see do_GET)
-        except Exception as ex:
-            self._failed(ex)
-        finally:
-            with _hb_lock:
-                _hb["active"] -= 1; _hb["posts"] -= 1
 
     def _landing(self):
         """THE PORT BETWEEN TWO VERSIONS (2026-11-05, app/landing.py; the supervisor's, on this server's own port - from this machine only, as
@@ -2234,8 +2295,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         _cp = _POOL.port_of((q.get("job") or [""])[0]) if _POOL is not None else None
         if _cp is not None:                  # the job runs in exactly ONE process, and the pool knows which: the cancel goes there alone, a write as it came
             try:
-                import urllib.request
-                urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{_cp}{self.path}", data=b"", method="POST"), timeout=2).read()
+                _hop(_cp, self.path, self.asker, body=b"", timeout=2).read()
             except Exception:
                 pass                         # fire-and-forget end to end: the client never waits on this
         self._reply(json.dumps({"ok": True, "at": arrived}).encode(), code=200)
@@ -2279,16 +2339,15 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             if _POOL is not None and _takes(self.path):
                 self._proxy(_name)
                 return
-        read(self)
+        read.make(self)
 
     def _read_asks(self):   # WHAT EACH PROCESS IS SERVING NOW AND HOW ITS LAST ASKS ENDED (2026-11-04): this one's, and each child's
-        import urllib.request
         now = time.time()
         out = {os.environ.get("ORCHARD_FAMILY") or "worker": {"asks": [dict(a, age=round(now - a["at"], 3)) for a in list(_ASKS.values())], "done": list(_ASKS_DONE)}}
         for _cn, _cp in (_POOL.ports() if _POOL is not None else []):   # A FAMILY'S ASKS ARE ITS MEMBERS' (the pool): each member's under its family, each ask naming the member's port
             fam_ = out.setdefault(_cn, {"asks": [], "done": []})
             try:
-                got_ = json.loads(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{_cp}/asks", headers={"X-Orchard-Machine": "1"}), timeout=5).read()).get(_cn) or {}
+                got_ = json.loads(_hop(_cp, "/asks", self.asker, machine=True, timeout=5).read()).get(_cn) or {}
                 fam_["asks"] += [dict(a, port=_cp) for a in got_.get("asks", [])]
                 fam_["done"] += [dict(a, port=_cp) for a in got_.get("done", [])]
             except Exception as e:
@@ -2296,12 +2355,11 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         self._reply(json.dumps(out).encode(), code=200)
 
     def _read_wants(self):   # THE CUBES AND THE FILES THIS PROGRAM'S READS ASKED FOR (2026-11-04, world.want, candle_store.want_file): this process's and each child's; the refresh asks it of the live server alone
-        import urllib.request
         import candle_store as _cs
         import world as _wd
         cubes, files = dict(_wd.WANTS), set(_cs.WANTED_FILES)
         for _f, _cp in (_POOL.ports() if _POOL is not None else []):
-            _got = json.loads(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{_cp}/wants", headers={"X-Orchard-Machine": "1"}), timeout=5).read())   # the worker's own ask of its member, never one of the user's
+            _got = json.loads(_hop(_cp, "/wants", self.asker, machine=True, timeout=5).read())   # the worker's own ask of its member, never one of the user's
             cubes.update(_got["cubes"])
             files.update(tuple(x) for x in _got["files"])
         self._reply(json.dumps({"cubes": cubes, "files": sorted(files)}).encode(), code=200)
@@ -3068,14 +3126,13 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         out = {j: derivations.get_progress(j) for j in jobs}
         missing = [j for j in jobs if not out[j]]
         if missing and _POOL is not None:      # not ours (cold minute fetches run here) -> a job lives in exactly ONE process, and the pool knows which
-            import urllib.request
             at = collections.defaultdict(list)
             for j in missing:
                 if _POOL.port_of(j) is not None:
                     at[_POOL.port_of(j)].append(j)
             for _cp, _js in at.items():
                 try:
-                    pj = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{_cp}/progress?jobs=" + ",".join(_js), timeout=2).read() or b"{}")
+                    pj = json.loads(_hop(_cp, "/progress?jobs=" + ",".join(_js), self.asker, timeout=2).read() or b"{}")
                     for j, p in ((pj.get("jobs") or {}).items()):
                         if p:
                             out[j] = p
@@ -3439,7 +3496,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             work, ended = self._ask_child or ((time.thread_time() - self._ask0[1]) * 1000, time.time())
             self.send_header("X-Ask-Work", "%.1f" % float(work))
             self.send_header("X-Ask-Ended", repr(float(ended)))
-            if self.headers.get("X-Ask-Sent"):           # A FORWARDED ASK'S SPLIT, FOR THE WORKER'S RECORD (2026-11-07): this process's own wall, CPU, named waits, the time another ask ran beside it here
+            if self.headers.get(asker.HOP):           # A FORWARDED ASK'S SPLIT, FOR THE WORKER'S RECORD (2026-11-07): this process's own wall, CPU, named waits, the time another ask ran beside it here
                 beside_s, beside_of = _beside(self._ask_at, time.time(), threading.get_ident())
                 self.send_header("X-Ask-Split", json.dumps({"pid": os.getpid(), "family": os.environ.get("ORCHARD_FAMILY") or "", "wall": round(time.perf_counter() - self._ask0[0], 3), "queued": round(self._ask_queued, 3),
                                                             "cpu": round(time.thread_time() - self._ask0[1], 3), "blocked": round(sum(self._ask_waits.values()), 3),
@@ -3456,61 +3513,69 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
 
 # THE READS, ONE TABLE: a GET's route and the Handler's method that answers it. Handler._get1 dispatches from this table and from nothing
 # else, by the whole name (_family's rule): a route is here or it does not exist, and no name is reached by its beginning. Two things asked
-# by GET are no route of it, each met in do_GET before the page's release is read: a heartbeat (/ping) and a page's life (/life).
+# by GET are no route of it, each met in do_GET before the page's release is read (MET_FIRST): a heartbeat and a page's life.
+# EACH ROUTE STATES WHO IT ANSWERS (askers: asker.THIS_COMPUTER, or A_DEVICE_TOO), here and in WRITES, judged at the door before the route
+# is reached (Handler.askers): a route without the statement is no entry - the file does not load. THIS COMPUTER'S ALONE: the brokerage account
+# and the books (their defs, their commands, what they hold), the machine's own asks of itself, its rings, and what stops or restarts it.
+Read = collections.namedtuple("Read", "make askers")   # make: the Handler's method that answers; askers: who it answers
+MET_FIRST = {
+    "/ping": Read(Handler._ping, asker.A_DEVICE_TOO),
+    "/life": Read(Handler._life_door, asker.A_DEVICE_TOO),
+}
 READS = {
-    "/asks": Handler._read_asks,
-    "/wants": Handler._read_wants,
-    "/ring/video": Handler._read_ring_video,
-    "/ring": Handler._read_ring,
-    "/proving": Handler._read_proving,
-    "/edge": Handler._read_edge,
-    "/slots": Handler._read_slots,
-    "/cadences": Handler._read_cadences,
-    "/words": Handler._read_words,
-    "/calendar": Handler._read_calendar,
-    "/window": Handler._read_window,
-    "/fit": Handler._read_fit,
-    "/datastatus": Handler._read_datastatus,
-    "/members": Handler._read_members,
-    "/candles": Handler._read_candles,
-    "/strip": Handler._read_strip,
-    "/gains": Handler._read_gains,
-    "/indicators": Handler._read_indicators,
-    "/profile": Handler._read_profile,
-    "/setups": Handler._read_setups,
-    "/wallcase": Handler._read_wallcase,
-    "/quiz": Handler._read_quiz,
-    "/saved": Handler._read_saved,
-    "/lines": Handler._read_lines,
-    "/mixes": Handler._read_mixes,
-    "/machines": Handler._read_machines,
-    "/vocab": Handler._read_vocab,
-    "/execution": Handler._read_execution,
-    "/strategies": Handler._read_strategies,
-    "/book": Handler._read_book,
-    "/backtest": Handler._read_backtest,
-    "/drawdowns": Handler._read_drawdowns,
-    "/progress": Handler._read_progress,
-    "/lineages": Handler._read_lineages,
-    "/superclusters": Handler._read_superclusters,
-    "/ranking": Handler._read_ranking,
-    "/derive": Handler._read_derive,
-    "/gderive": Handler._read_gderive,
-    "/world": Handler._read_world,
-    "/wderive": Handler._read_wderive,
-    "/ego": Handler._read_ego,
-    "/own": Handler._read_own,
-    "/watchlist": Handler._read_watchlist,
-    "/books": Handler._read_books,
-    "/books/facts": Handler._read_books_facts,
-    "/portfolio": Handler._read_portfolio,
-    "/events": Handler._read_events,
-    "/fin": Handler._read_fin,
-    "/guidance": Handler._read_guidance,
-    "/fundamentals": Handler._read_fundamentals,
-    "/subsectors.json": Handler._read_subsectors,
-    "/": Handler._read_root,
-    "/index.html": Handler._read_page,
+    "/asks": Read(Handler._read_asks, asker.THIS_COMPUTER),
+    "/wants": Read(Handler._read_wants, asker.THIS_COMPUTER),
+    "/ring/video": Read(Handler._read_ring_video, asker.THIS_COMPUTER),
+    "/ring": Read(Handler._read_ring, asker.THIS_COMPUTER),
+    "/proving": Read(Handler._read_proving, asker.THIS_COMPUTER),
+    "/edge": Read(Handler._read_edge, asker.A_DEVICE_TOO),
+    "/slots": Read(Handler._read_slots, asker.A_DEVICE_TOO),
+    "/cadences": Read(Handler._read_cadences, asker.A_DEVICE_TOO),
+    "/words": Read(Handler._read_words, asker.A_DEVICE_TOO),
+    "/calendar": Read(Handler._read_calendar, asker.A_DEVICE_TOO),
+    "/window": Read(Handler._read_window, asker.A_DEVICE_TOO),
+    "/fit": Read(Handler._read_fit, asker.A_DEVICE_TOO),
+    "/datastatus": Read(Handler._read_datastatus, asker.A_DEVICE_TOO),
+    "/members": Read(Handler._read_members, asker.A_DEVICE_TOO),
+    "/candles": Read(Handler._read_candles, asker.A_DEVICE_TOO),
+    "/strip": Read(Handler._read_strip, asker.A_DEVICE_TOO),
+    "/gains": Read(Handler._read_gains, asker.A_DEVICE_TOO),
+    "/indicators": Read(Handler._read_indicators, asker.A_DEVICE_TOO),
+    "/profile": Read(Handler._read_profile, asker.A_DEVICE_TOO),
+    "/setups": Read(Handler._read_setups, asker.A_DEVICE_TOO),
+    "/wallcase": Read(Handler._read_wallcase, asker.A_DEVICE_TOO),
+    "/quiz": Read(Handler._read_quiz, asker.A_DEVICE_TOO),
+    "/saved": Read(Handler._read_saved, asker.A_DEVICE_TOO),
+    "/lines": Read(Handler._read_lines, asker.A_DEVICE_TOO),
+    "/mixes": Read(Handler._read_mixes, asker.A_DEVICE_TOO),
+    "/machines": Read(Handler._read_machines, asker.A_DEVICE_TOO),
+    "/vocab": Read(Handler._read_vocab, asker.A_DEVICE_TOO),
+    "/execution": Read(Handler._read_execution, asker.A_DEVICE_TOO),
+    "/strategies": Read(Handler._read_strategies, asker.A_DEVICE_TOO),
+    "/book": Read(Handler._read_book, asker.A_DEVICE_TOO),
+    "/backtest": Read(Handler._read_backtest, asker.A_DEVICE_TOO),
+    "/drawdowns": Read(Handler._read_drawdowns, asker.A_DEVICE_TOO),
+    "/progress": Read(Handler._read_progress, asker.A_DEVICE_TOO),
+    "/lineages": Read(Handler._read_lineages, asker.A_DEVICE_TOO),
+    "/superclusters": Read(Handler._read_superclusters, asker.A_DEVICE_TOO),
+    "/ranking": Read(Handler._read_ranking, asker.A_DEVICE_TOO),
+    "/derive": Read(Handler._read_derive, asker.A_DEVICE_TOO),
+    "/gderive": Read(Handler._read_gderive, asker.A_DEVICE_TOO),
+    "/world": Read(Handler._read_world, asker.A_DEVICE_TOO),
+    "/wderive": Read(Handler._read_wderive, asker.A_DEVICE_TOO),
+    "/ego": Read(Handler._read_ego, asker.A_DEVICE_TOO),
+    "/own": Read(Handler._read_own, asker.A_DEVICE_TOO),
+    "/watchlist": Read(Handler._read_watchlist, asker.A_DEVICE_TOO),
+    "/books": Read(Handler._read_books, asker.THIS_COMPUTER),
+    "/books/facts": Read(Handler._read_books_facts, asker.THIS_COMPUTER),
+    "/portfolio": Read(Handler._read_portfolio, asker.THIS_COMPUTER),
+    "/events": Read(Handler._read_events, asker.A_DEVICE_TOO),
+    "/fin": Read(Handler._read_fin, asker.A_DEVICE_TOO),
+    "/guidance": Read(Handler._read_guidance, asker.A_DEVICE_TOO),
+    "/fundamentals": Read(Handler._read_fundamentals, asker.A_DEVICE_TOO),
+    "/subsectors.json": Read(Handler._read_subsectors, asker.A_DEVICE_TOO),
+    "/": Read(Handler._read_root, asker.A_DEVICE_TOO),
+    "/index.html": Read(Handler._read_page, asker.A_DEVICE_TOO),
 }
 
 
@@ -3526,22 +3591,33 @@ READS = {
 ANSWERING = "the release answering"          # what a page says of itself, taken whatever the page's version
 PAGES_RELEASE = "the page's release"         # the page's own work, where it runs (every read goes there too)
 CURRENT = "the current version's alone"      # a write of the store or the machine: from another version's page, never made (the page reloads)
-Write = collections.namedtuple("Write", "make goes read")   # make: the Handler's method that makes the change; goes: where another version's page's write goes; read: whether the route's name is also a read (GET)
+Write = collections.namedtuple("Write", "make goes read askers")   # make: the Handler's method that makes the change; goes: where another version's page's write goes; read: whether the route's name is also a read (GET)
 WRITES = {
-    "/landing": Write(Handler._landing, CURRENT, False),                 # the supervisor's: the port between two versions
-    "/ring/video": Write(Handler._write_ring_video, CURRENT, True),      # the machine's recorder's screen segment (read back by GET)
-    "/ring": Write(Handler._write_ring, ANSWERING, True),                # a frame the page recorded of itself (read back by GET)
-    "/bye": Write(Handler._write_bye, ANSWERING, False),                 # the page's goodbye: the exit fuse armed
-    "/cancel": Write(Handler._write_cancel, PAGES_RELEASE, False),       # a job stopped (the task system's cancel)
-    "/admin/relaunch": Write(Handler._write_relaunch, CURRENT, False),   # the machine restarted
-    "/account/cmd": Write(Handler._write_account_cmd, CURRENT, False),   # a command for the account layer
-    "/books/new": Write(Handler._write_books_new, CURRENT, False),       # a book written
-    "/books/cmd": Write(Handler._write_books_cmd, CURRENT, False),       # a command for the trader
-    "/saved": Write(Handler._write_saved, CURRENT, True),                # a saved strategy saved or deleted (the list read by GET)
-    "/lines": Write(Handler._write_lines, CURRENT, True),                # a saved line saved or deleted (the lines read by GET)
-    "/mixes": Write(Handler._write_mixes, CURRENT, True),                # a saved mix saved, renamed or deleted (the mixes read by GET)
-    "/watchlist": Write(Handler._write_watchlist, CURRENT, True),        # a name watched or not (the watchlist read by GET)
+    "/landing": Write(Handler._landing, CURRENT, False, asker.THIS_COMPUTER),                 # the supervisor's: the port between two versions
+    "/ring/video": Write(Handler._write_ring_video, CURRENT, True, asker.THIS_COMPUTER),      # the machine's recorder's screen segment (read back by GET)
+    "/ring": Write(Handler._write_ring, ANSWERING, True, asker.THIS_COMPUTER),                # a frame the page recorded of itself (read back by GET)
+    "/bye": Write(Handler._write_bye, ANSWERING, False, asker.THIS_COMPUTER),                 # the page's goodbye: the exit fuse armed
+    "/cancel": Write(Handler._write_cancel, PAGES_RELEASE, False, asker.A_DEVICE_TOO),        # a job stopped (the task system's cancel)
+    "/admin/relaunch": Write(Handler._write_relaunch, CURRENT, False, asker.THIS_COMPUTER),   # the machine restarted
+    "/account/cmd": Write(Handler._write_account_cmd, CURRENT, False, asker.THIS_COMPUTER),   # a command for the account layer
+    "/books/new": Write(Handler._write_books_new, CURRENT, False, asker.THIS_COMPUTER),       # a book written
+    "/books/cmd": Write(Handler._write_books_cmd, CURRENT, False, asker.THIS_COMPUTER),       # a command for the trader
+    "/saved": Write(Handler._write_saved, CURRENT, True, asker.A_DEVICE_TOO),                 # a saved strategy saved or deleted (the list read by GET)
+    "/lines": Write(Handler._write_lines, CURRENT, True, asker.A_DEVICE_TOO),                 # a saved line saved or deleted (the lines read by GET)
+    "/mixes": Write(Handler._write_mixes, CURRENT, True, asker.A_DEVICE_TOO),                 # a saved mix saved, renamed or deleted (the mixes read by GET)
+    "/watchlist": Write(Handler._write_watchlist, CURRENT, True, asker.THIS_COMPUTER),        # a name watched or not (the watchlist read by GET)
 }
+
+
+def _stated(*tables):
+    """Every route of the tables states who it answers: some of the askers there are, this computer always among them - else the file does not load."""
+    for table in tables:
+        for route, r in table.items():
+            if asker.OWN not in r.askers or not r.askers <= set(asker.ASKERS):
+                raise TypeError("the route %s does not state who it answers: %r" % (route, r.askers))
+
+
+_stated(MET_FIRST, READS, WRITES)
 
 
 def _free_port(port):
@@ -4133,7 +4209,7 @@ def _writes_selftest(chk):
     reads, answered = dict(READS), []
     try:
         for r_ in reads:
-            READS[r_] = lambda h, r_=r_: (answered.append(r_), h._reply(b"{}", code=200))
+            READS[r_] = reads[r_]._replace(make=lambda h, r_=r_: (answered.append(r_), h._reply(b"{}", code=200)))
         for r_ in reads:
             ask("GET", r_ + "?writes-rig=1")
         by_name, answered[:] = list(answered), []
@@ -4157,10 +4233,190 @@ def _writes_selftest(chk):
     handler = next(c for c in tree.body if isinstance(c, ast.ClassDef) and c.name == "Handler")
     fns = {f.name: f for f in handler.body if isinstance(f, ast.FunctionDef)}
     makers = {w_.make.__name__ for w_ in real.values()}
-    called = sorted({n.attr for f in ["do_GET", "_get", "_get1"] + [m_.__name__ for m_ in READS.values()] for n in ast.walk(fns[f]) if isinstance(n, ast.Attribute) and n.attr in makers})
+    called = sorted({n.attr for f in ["do_GET", "_get", "_get1"] + [m_.make.__name__ for m_ in READS.values()] for n in ast.walk(fns[f]) if isinstance(n, ast.Attribute) and n.attr in makers})
     chk("THE GET DISPATCH NAMES NO WRITE: READS answers no route of WRITES that has no read (none left to a GET), answers every one the table says is also read, and no line of do_GET, _get, _get1 or a read's method calls a write's method",
         not (set(READS) & set(unread)) and {r_ for r_, w_ in real.items() if w_.read} <= set(READS) and not called,
         (sorted(set(READS) & set(unread)), sorted({r_ for r_, w_ in real.items() if w_.read} - set(READS)), called))
+
+
+def _hops_selftest(chk):
+    """WHO ASKS, CARRIED ON EVERY HOP, on real servers of this process: a listener for each asker walks every route of the tables against its
+    statement; a listener that reads no hop's words is sent every forged one; a hop with no word, a hop that asks for more, a compute child, a
+    release of the page's own and one older than the word are met as they come. And the tree: no line of this file opens an ask of another
+    process but the one hop, a life's stream and the process's own start."""
+    import ast
+    import http.client
+    global _POOL
+    seen, servers = [], []
+
+    def serve(listener, handler=None):
+        srv = _Server(("127.0.0.1", 0), partial(handler or Handler, directory=str(HERE)))
+        srv.listener = listener
+        srv.daemon_threads = True
+        Thread(target=srv.serve_forever, daemon=True).start()
+        servers.append(srv)
+        return srv.server_address[1]
+
+    def ask(port, method, path, *words):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        try:
+            c.putrequest(method, path)
+            for k, v in words:
+                c.putheader(k, v)
+            if method == "POST":
+                c.putheader("Content-Length", "0")
+            c.endheaders()
+            r = c.getresponse()
+            return r.status, r.headers, r.read()
+        finally:
+            c.close()
+    rec = lambda h: (seen.append((h.path.split("?", 1)[0], h.asker, h.headers.get(asker.HOP), _machine(h.headers))), h._reply(b"{}", code=200))
+    tables, was_pool = [(t, dict(t)) for t in (MET_FIRST, READS, WRITES)], _POOL
+    stated = {("GET", r_): v_.askers for r_, v_ in list(MET_FIRST.items()) + list(READS.items())}
+    stated.update({("POST", r_): v_.askers for r_, v_ in WRITES.items()})
+    told = {asker.OWN: serve(asker.PLAIN), asker.SIGNED_IN: serve(asker.Listener(asker.SIGNED_IN, False)), asker.STRANGER: serve(asker.Listener(asker.STRANGER, False))}
+    sent = (asker.HOP, repr(time.time()))
+    try:
+        for t, real in tables:
+            for r_, v_ in real.items():
+                t[r_] = v_._replace(make=rec)
+        _POOL = None
+        wrong = []
+        for who, port in told.items():
+            for (method, r_), askers in stated.items():
+                for words in ((), (sent, (asker.FOR, asker.OWN), (asker.MACHINE, "1"))):   # a request as it comes, and with every word of a hop forged
+                    del seen[:]
+                    code = ask(port, method, r_ + "?rig=1", *words)[0]
+                    want = (200, [(r_, who, sent[1] if words and who == asker.OWN else None, bool(words) and who == asker.OWN)]) if who in askers else (403, [])
+                    if (code, seen) != want:
+                        wrong.append((who, method, r_, bool(words), code, list(seen)))
+        chk("EACH ROUTE ANSWERS WHO IT STATES: every route of the tables (%d) asked at a listener for each asker, as it comes and with every word of a hop forged - the method reached knows who asks, an asker not stated is refused 403 "
+            "before it; a listener for a device deletes a hop's words" % len(stated), not wrong, wrong[:6])
+        alone = {r_ for (m_, r_), a_ in stated.items() if a_ == asker.THIS_COMPUTER}
+        chk("THE ACCOUNT, THE BOOKS AND THE MACHINE ARE THIS COMPUTER'S ALONE, by their names", alone >= {"/portfolio", "/account/cmd", "/books", "/books/facts", "/books/new", "/books/cmd", "/landing", "/admin/relaunch", "/bye", "/asks", "/wants",
+            "/proving", "/ring", "/ring/video", "/watchlist"} and not any(asker.STRANGER in a_ for a_ in stated.values()), sorted(alone))
+        plain = told[asker.OWN]
+        del seen[:]
+        got = [ask(plain, "GET", "/saved", sent)[0], ask(plain, "GET", "/saved", sent, (asker.FOR, "admin"))[0], ask(plain, "GET", "/saved", sent, (asker.FOR, asker.OWN), (asker.FOR, asker.STRANGER))[0]]
+        chk("A HOP WITHOUT ITS WORD IS SHUT, and one whose word is no asker; of two words the narrower speaks: none reaches a route", got == [403, 403, 403] and not seen, (got, seen))
+        code, h_, body = ask(plain, "GET", "/saved", sent, (PAGE_HEADER, "a page's version"))
+        chk("...A PAGE'S ASK WITHOUT THE WORD (passed on by a release older than it) IS TOLD TO RELOAD, and reaches no route", code == 409 and json.loads(body).get("reload") is True and not seen, (code, body[:120], seen))
+        narrow = serve(asker.Listener(asker.SIGNED_IN, True))
+        got = [(ask(narrow, "GET", r_, sent, (asker.FOR, asker.OWN))[0], ask(plain, "GET", r_, sent, (asker.FOR, asker.SIGNED_IN))[0]) for r_ in ("/portfolio", "/saved")]
+        chk("A WORD NARROWS AND NEVER WIDENS: 'own' said to a listener for a device reads no account, 'signed-in' said to this computer's own reads none either; both read the saved list", got == [(403, 403), (200, 200)], got)
+        echo = [ask(plain, "GET", "/saved", sent, (asker.FOR, w_))[1].get(asker.FOR) for w_ in asker.ASKERS] + [ask(plain, "GET", "/saved")[1].get(asker.FOR)]
+        chk("THE ANSWER TO A HOP SAYS WHOM IT JUDGED, and a reply that is no hop's says nothing", echo == list(asker.ASKERS) + [None], echo)
+
+        # THE FILES
+        script = "/" + _page_files()[1].name
+        files = {p_: [ask(told[w_], m_, p_)[0] for w_ in asker.ASKERS for m_ in ("GET", "HEAD")] for p_ in (script, "/serve.py", "/%73erve.py", "/./serve.py", "/../library/asker.py", "/index.html/", "/no-such-file")}
+        READS["/"] = tables[1][1]["/"]
+        files["/?x"] = [ask(told[w_], m_, "/?x")[0] for w_ in asker.ASKERS for m_ in ("GET", "HEAD")]
+        READS["/"] = READS["/"]._replace(make=rec)
+        chk("A FILE IS JUDGED AS THE FILE IT IS: a script of the page's is a device's too, the code and the page's own file without its version are this computer's alone, however the path is spelled, by GET and by HEAD; a stranger gets none",
+            files[script] == [200, 200, 200, 200, 403, 403] and all(v_[2:] == [403] * 4 for p_, v_ in files.items() if p_ != script) and files["/serve.py"][:2] == [200, 200] and files["/?x"][:2] == [200, 200], files)
+
+        # THROUGH A CHILD, AND ACROSS RELEASES
+        class _Child(Handler):                                     # the child of the pool, in this process: it answers its family itself
+            def _get1(self):
+                rec(self)
+        members = serve(asker.PLAIN, _Child)
+        _POOL = _Pool(None, 1)
+        _POOL.add("candles", members, ready=True)
+        _POOL.add("engine", members, ready=True)
+        through = []
+        for who in (asker.OWN, asker.SIGNED_IN):
+            del seen[:]
+            code, h_, _b = ask(told[who], "GET", "/candles?ticker=A", (asker.MACHINE, "1"))
+            through.append((code, [(x[0], x[1], x[2] is not None, x[3]) for x in seen], h_.get(asker.FOR)))
+        chk("THROUGH A COMPUTE CHILD THE ASKER IS THE SAME: the child's method knows who asked at the door, and the machine's mark goes on from this computer alone",
+            through == [(200, [("/candles", asker.OWN, True, True)], None), (200, [("/candles", asker.SIGNED_IN, True, False)], None)], through)
+        del seen[:]
+        book = _book_from_worker(plain, "rig", "a size")
+        chk("A MAKING'S BOOK IS ASKED AS THE LEAST ASKER A BOOK IS READ TO, and is the machine's ask", book == {} and [(x[0], x[1], x[3]) for x in seen] == [("/book", asker.SIGNED_IN, True)], (book, seen))
+
+        class _Older(http.server.BaseHTTPRequestHandler):           # a release older than the word: it answers whoever asks, and says for no one
+            protocol_version = "HTTP/1.1"
+
+            def answer(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream" if self.path.startswith("/life") else "application/json")
+                self.send_header("Content-Length", "11")
+                self.end_headers()
+                self.wfile.write(b'{"older":1}')
+            do_GET = do_POST = answer
+
+            def log_message(self, *args):
+                pass
+        older = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Older)
+        older.handle_error = lambda request, client_address: None      # a life it answered whole is let go mid-connection
+        Thread(target=older.serve_forever, daemon=True).start()
+        servers.append(older)
+        peer = serve(asker.PLAIN)
+        life = tables[0][1]["/life"]
+        MET_FIRST["/life"] = life._replace(make=lambda h: (rec if h.server.server_address[1] == peer else life.make)(h))
+        WRITES["/cancel"] = tables[2][1]["/cancel"]._replace(make=rec)
+        real_release, real_foreign = globals()["_release_of"], Handler._foreign
+        Handler._foreign = lambda h: None if h.server.server_address[1] == peer else h._asked_page()   # every page that names a version is another release's, but to that release
+        across, heard_by = {}, {}
+        try:
+            for what, port in (("older", older.server_address[1]), ("this word's", peer)):
+                globals()["_release_of"] = lambda page, port=port: port
+                for who in (asker.OWN, asker.SIGNED_IN):
+                    del seen[:]
+                    got = [ask(told[who], "GET", "/saved", (PAGE_HEADER, "p")), ask(told[who], "POST", "/cancel?job=rig-across", (PAGE_HEADER, "p")), ask(told[who], "GET", "/life?%s=p" % PAGE_QUERY)]
+                    across[(what, who)], heard_by[(what, who)] = [(g[0], b"reload" in g[2], b"older" in g[2]) for g in got], [(x[0], x[1]) for x in seen]
+        finally:
+            globals()["_release_of"], Handler._foreign = real_release, real_foreign
+        reload_, older_ = (409, True, False), (200, False, True)
+        chk("ACROSS RELEASES THE ASKER IS THE SAME: a read, a write and a life of a page another release serves reach that release's method as the asker at the door, and its replies come back",
+            all(across[("this word's", w_)] == [(200, False, False)] * 3 and heard_by[("this word's", w_)] == [("/saved", w_), ("/cancel", w_), ("/life", w_)] for w_ in (asker.OWN, asker.SIGNED_IN)), (across, heard_by))
+        chk("A RELEASE OLDER THAN THE WORD ANSWERS THIS COMPUTER AND NOBODY ELSE: a read, a write and a life passed on to it are relayed to this computer as ever; to a device each is the page's reload, never the older release's answer",
+            across[("older", asker.OWN)] == [older_] * 3 and across[("older", asker.SIGNED_IN)] == [reload_] * 3, across)
+
+        class _Silent(_Server):                                      # a server that states no listener
+            listener = property(lambda srv: srv.__getattribute__("stated nowhere"))
+
+            def handle_error(self, request, client_address):
+                pass
+        silent = _Silent(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+        Thread(target=silent.serve_forever, daemon=True).start()
+        servers.append(silent)
+        del seen[:]
+        try:
+            got = ask(silent.server_address[1], "GET", "/saved")[0]
+        except (http.client.HTTPException, OSError) as ex:
+            got = type(ex).__name__
+        chk("A SERVER THAT STATES NO LISTENER ANSWERS NOTHING: the connection ends, no route is reached", isinstance(got, str) and not seen, (got, seen))
+    finally:
+        _POOL = was_pool
+        for t, real in tables:
+            t.clear()
+            t.update(real)
+        for srv in servers:
+            srv.shutdown()
+            srv.server_close()
+    unsaid = []
+    for make in (lambda: Read(Handler._read_saved), lambda: Write(Handler._write_saved, CURRENT, True), lambda: _stated({"/x": Read(Handler._read_saved, frozenset())}),
+                 lambda: _stated({"/x": Read(Handler._read_saved, frozenset({asker.OWN, "admin"}))})):
+        try:
+            make()
+            unsaid.append("made")
+        except TypeError:
+            unsaid.append("refused")
+    chk("A ROUTE WITHOUT THE STATEMENT IS NO ENTRY: a read or a write that names no askers, names none, or names one that is no asker is refused where the table is made", unsaid == ["refused"] * 4, unsaid)
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    opens = {}
+    for f in [n for c in tree.body for n in (c.body if isinstance(c, ast.ClassDef) else [c]) if isinstance(n, ast.FunctionDef)]:
+        if "chk" in [a.arg for a in f.args.args] or f.name.endswith("_selftest"):
+            continue
+        for n in ast.walk(f):
+            if isinstance(n, ast.Call) and (getattr(n.func, "attr", None) or getattr(n.func, "id", None)) in ("urlopen", "create_connection", "HTTPConnection", "ask_landing"):
+                opens.setdefault(f.name, 0)
+                opens[f.name] += 1
+    chk("EVERY ASK PASSED ON IS THE ONE HOP (_hop), read from this file's tree: beside it only a life's stream, which says the same words, and a process's own asks - a child's start, a launch's look, the landing's word to the children",
+        opens == {"_hop": 1, "_relay_life": 1, "_until_ready": 1, "_adopt_running": 1, "_landing": 1}, opens)
 
 
 def _events_waits():
@@ -4400,7 +4656,7 @@ def _drops_rig(chk):
     import queue
     sent = queue.Queue()
     drops = _Drops()
-    drops._cancel = lambda port, job: sent.put((port, job))
+    drops._cancel = lambda w: sent.put((w.port, w.job))
 
     def cancelled():
         try:
@@ -4420,14 +4676,14 @@ def _drops_rig(chk):
             if not self.looked.is_set():
                 drops.forget(self.a)
                 self.sock.recv(4096)
-                drops.watch(self, 2, "ask-B")
+                drops.watch(self, 2, "ask-B", asker.OWN)
                 self.looked.set()
             return got
     here, page = socket.socketpair()
     here2, page2 = socket.socketpair()
     try:
         kept = _Kept(here)
-        kept.a = drops.watch(kept, 1, "ask-A")
+        kept.a = drops.watch(kept, 1, "ask-A", asker.OWN)
         page.sendall(b"GET /b HTTP/1.1\r\n\r\n")
         looked = kept.looked.wait(10)
         page.close()
@@ -4435,8 +4691,8 @@ def _drops_rig(chk):
         chk("A WATCH IS ONE ASK'S (2026-12-24: the next ask on a kept connection came within one look at it, lost its watch to the ask before it, and worked 7.2 s for a page that had "
             "dropped it): ask A's connection is looked at while A ends and ask B begins on it; the page then drops B, and B's job is cancelled at B's port, A's never",
             looked and got == (2, "ask-B") and sent.empty(), (looked, got))
-        a = drops.watch(here2, 1, "ask-A")
-        drops.watch(here2, 2, "ask-B")
+        a = drops.watch(here2, 1, "ask-A", asker.OWN)
+        drops.watch(here2, 2, "ask-B", asker.OWN)
         drops.forget(a)
         page2.close()
         got = cancelled()
@@ -4465,6 +4721,7 @@ def _selftest():
     _asked_rig(chk)
     _one_door_selftest(chk)
     _writes_selftest(chk)
+    _hops_selftest(chk)
     _owned_ask_rig(chk)
     _drops_rig(chk)
     _events_rig(chk)
@@ -5853,6 +6110,7 @@ class _Server(http.server.ThreadingHTTPServer):
     # REFUSES a connection beyond the queue at once - the browser said "Failed to fetch" in 39 ms, the server never saw the request
     # (the wire log). Measured: 109 of 200 new connections refused at 5, none at 128.
     request_queue_size = socket.SOMAXCONN
+    listener = asker.PLAIN                             # who a request through it is: this computer, which alone passes the door; its own servers' hops say for whom they ask
 
     def __init__(self, *a, **k):
         self.conns = {}                                # connection -> the moment it was accepted (monotonic) while its first ask is on its way, True an ask in flight, False kept idle (Handler): what a server leaving the port closes, and what it waits for
@@ -6035,15 +6293,15 @@ def _leave_port():
 
 def _book_from_worker(wport, spec, res):
     """A universe strategy's book asked of the worker (which hands the ask to the engine's child), under this ask's job - the page's bar
-    shows the engine's progress; the door's refusal (600 s) is this chip's error, said on the pane."""
+    shows the engine's progress; the door's refusal (600 s) is this chip's error, said on the pane. A BOOK IS MADE ONCE FOR EVERY ASK THAT WAITS ON IT, so its making speaks
+    for no one of them: it asks as the least asker a book is read to (the route's own statement), and can read no more than that."""
     import derivations as _dv
     import urllib.error
     import urllib.parse
-    import urllib.request
     job = getattr(_dv._TL, "job", None)
-    url = "http://127.0.0.1:%d/book?%s" % (wport, urllib.parse.urlencode(dict({"spec": spec, "res": res}, **({"job": job} if job else {}))))
+    path = "/book?" + urllib.parse.urlencode(dict({"spec": spec, "res": res}, **({"job": job} if job else {})))
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"X-Orchard-Machine": "1"}), timeout=3600) as r:   # a child asking for a book is the machine, not the user
+        with _hop(wport, path, asker.narrowest(READS["/book"].askers), machine=True, timeout=3600) as r:   # a child asking for a book is the machine, not the user
             d = json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", "replace")

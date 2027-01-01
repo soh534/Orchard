@@ -2596,6 +2596,9 @@ class Supervisor:
             def log_message(self, *a):
                 pass
 
+            def askers(self):                              # every route of the status server: this computer's alone
+                return asker.THIS_COMPUTER
+
             def refusal_said(self, line):                  # a request the door refused: its line in the supervisor's own log, once per peer and rule
                 sup.log.write("supervisor: " + line)
 
@@ -2676,6 +2679,7 @@ class Supervisor:
         class _Http(ThreadingHTTPServer):
             request_queue_size = socket.SOMAXCONN          # the listen queue at the system's maximum (serve._Server's note, 2026-10-03)
             daemon_threads = True
+            listener = asker.PLAIN
         self.http = _Http((settings.get("APP_ADDRESS", root=self.live), self.port), H)   # at the address the machine answers on: this computer only unless its settings say otherwise
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
         self.port = self.http.server_address[1]

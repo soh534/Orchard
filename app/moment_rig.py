@@ -396,6 +396,13 @@ def later(obj, moment_ms, own, path="$", calendar=None):
     return out
 
 
+def without_moment(template):
+    """A template's ask with no moment: every pair that is one left out, the others in their order; with none left, the route's name alone."""
+    route, _q, query = template.partition("?")
+    pairs = [x for x in query.split("&") if x and not x.endswith("={T}")]
+    return route + ("?" + "&".join(pairs) if pairs else "")
+
+
 def expand(template, ctx, at_ms):
     """The asks one template makes: each size, each security, each moment -> [(the variant's words, the path, its own moments in ms)]."""
     ress = SIZES if "{RES}" in template else (None,)
@@ -410,7 +417,7 @@ def expand(template, ctx, at_ms):
                 p = template
                 own = [ctx["start"], ctx["before"]] + ([ctx["kept_at"]] if "{KEPT}" in template and ctx["kept"] else [])   # a kept name's first moment: the ask's words
                 if tw == "none":
-                    p = re.sub(r"&[a-z_0-9]+=\{T\}", "", re.sub(r"\?[a-z_0-9]+=\{T\}&", "?", p))   # the first pair gives its ? to the next: a route's name ends there
+                    p = without_moment(p)
                 elif tw is not None:
                     t = {"before": ctx["before"], "now": at_ms, "after": ctx["after"], "end": ctx["end"]}[tw]
                     p = p.replace("{T}", str(t))
@@ -438,9 +445,13 @@ def table(log=print):
         log("FAIL %s: a recipe for a route the server's handler no longer has" % r)
     for r in odd:
         log("FAIL %s: a recipe whose kind is not one of data, calendar, schedule, state, account" % r)
+    dropped = {t: without_moment(t) for t in ["/x?b={T}", "/x?a=1&b={T}", "/x?a={T}&b={T}&c=1", "/x"] + [t for v in RECIPES.values() for t in v[2]]}
+    left = [t for t, p in dropped.items() if "{T}" in p or "&" in p and "?" not in p] + [t for t, want in (("/x?b={T}", "/x"), ("/x?a=1&b={T}", "/x?a=1"), ("/x?a={T}&b={T}&c=1", "/x?c=1"), ("/x", "/x")) if dropped[t] != want]
+    for t in left:
+        log("FAIL %s: asked with no moment as %s" % (t, dropped[t]))
     acct = [r for r in found if RECIPES.get(r, ("",))[0] == "account"]
     log("the routes: %d read from serve.py's READS, %d asked, %d the account's and never asked (%s)" % (len(found), len(found) - len(acct), len(acct), ", ".join(acct)))
-    return found, not (missing or gone or odd or unstored)
+    return found, not (missing or gone or odd or unstored or left)
 
 
 def run(log=print, keep=None, against=None, only=None):
