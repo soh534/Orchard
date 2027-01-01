@@ -1437,8 +1437,8 @@ class _NameReads:
         sp = XT.span(XT.Calendar.xnys(), b - 1, size)
         self.whole = sp is not None and int(sp[1]) == b                  # the stretch ends at a candle's end
         self.tb = {}
-        if self.past:                                                    # THE FEED IS ASKED FOR WHAT THE WORLD DOES NOT HOLD: those names' tails at once (candles.live_ahead), then read - by who wants the identity too: an answer kept is no reason to leave the feed unasked
-            candles.live_ahead([t for t in names if t in self.past], size, b, self.parts)
+        if len(starts):                                                  # WHAT THE READS WILL ASK IS ASKED FIRST, AT ONCE (candles.live_ahead), told the read it goes before: of every name the cube does not answer, one the world holds past the end among
+            candles.live_ahead([t for t in names if not self.held(t)], size, a, b, self.parts, flow)   # them (an end inside a candle is read as it stood there) - by who wants the identity too: an answer kept is no reason to leave the vendor unasked
 
     def ahead(self, names):
         """THE CANDLE UNDER WAY FROM THE MARKET'S ONE REPLY, of every name about to be read past what the world holds of it, at once (candles.tail): what the one accessor answers for it."""
@@ -1666,11 +1666,10 @@ def past_held(ds, names, size, b):
     return [t for t in names if b is None or int(b) > to(t)]
 
 
-def held_rows(ds, name, size, t0, t1, parts):
-    """A NAME'S CANDLES AS THE WORLD HOLDS THEM (2026-11-04, THE NEWEST CANDLE HAS ONE VERSION: a candle is what the vendor said as last asked, it has versions and never becomes final, and the chart read the store while the map read the cube): the candles
-    overlapping [t0, t1) (moments; None open) that have ended by t1 and lie in what the cube has laid, in the one accessor's columns - (columns, the end of the last slot they cover) - or None when the world holds none of them. A candle not ended by t1 is
-    never answered here: the moment asked reads it as it stood."""
-    import candles
+def _held_slots(ds, name, size, t0, t1):
+    """THE SLOTS IN WHICH THE WORLD ANSWERS A NAME'S STRETCH [t0, t1) (moments; None open) - those overlapping it that have ended by t1 and lie in what the
+    cube has laid: (the cube's cells, the name's row in them, which slots, their starts, their ends), or None when it answers none. The one rule of what
+    held_rows answers and held_end says; no cell is touched."""
     H = _holder(ds, size)
     if H is None:
         return None
@@ -1681,12 +1680,29 @@ def held_rows(ds, name, size, t0, t1, parts):
     hi = reach if t1 is None else min(int(t1), reach)
     i = 0 if t0 is None else int(np.searchsorted(ends, int(t0), side="right"))
     j = int(np.searchsorted(ends, hi, side="right"))
-    if j <= i:
+    return None if j <= i else (cells, row[name], slice(i, j), starts[i:j], ends[i:j])
+
+
+def held_end(ds, name, size, t0, t1):
+    """HOW FAR THE WORLD ANSWERS A NAME'S STRETCH [t0, t1): the end of the last slot held_rows would answer, or None where it would answer none - for who
+    must know where the world's part ends and reads none of it. A look, never an answer: no cell is read and nothing is written (answered.py)."""
+    on = _held_slots(ds, name, size, t0, t1)
+    return None if on is None else int(on[4][-1])
+
+
+def held_rows(ds, name, size, t0, t1, parts):
+    """A NAME'S CANDLES AS THE WORLD HOLDS THEM (2026-11-04, THE NEWEST CANDLE HAS ONE VERSION: a candle is what the vendor said as last asked, it has versions and never becomes final, and the chart read the store while the map read the cube): the candles
+    overlapping [t0, t1) (moments; None open) that have ended by t1 and lie in what the cube has laid, in the one accessor's columns - (columns, the end of the last slot they cover) - or None when the world holds none of them. A candle not ended by t1 is
+    never answered here: the moment asked reads it as it stood."""
+    import candles
+    on = _held_slots(ds, name, size, t0, t1)
+    if on is None:
         return None
-    st, en = np.asarray(starts[i:j], dtype=np.int64), np.asarray(ends[i:j], dtype=np.int64)
-    held = np.array(cells[row[name], i:j, :], dtype=np.float64)
+    cells, at, slots, starts, ends = on
+    st, en = np.asarray(starts, dtype=np.int64), np.asarray(ends, dtype=np.int64)
+    held = np.array(cells[at, slots, :], dtype=np.float64)
     U = _units_of(ds, size)
-    f = None if U is None else U.of([row[name]])
+    f = None if U is None else U.of([at])
     if f is not None:
         held = as_known(held[None], FIELDS, f)[0]                              # THE UNITS KNOWN AT NOW: a split after it divided back out
     on = candles._keys(XT.Calendar.xnys(), st, en, size, parts, False)[2] & ~np.isnan(held[:, FIELDS.index("c")])     # the parts of the trading day asked, a slot with a candle in it
@@ -5409,6 +5425,28 @@ def _rig_selftest():
             r2["why"] is None and r2["continued"] == 2 and r2["again"] == 0 and r2["lacking"] == 1 and C2["file"] == C1["file"] and reach2 == day_end[2] and C2["reach"] == reach2
             and all(t0_ == reach1 and t1_ == reach2 for _s, t0_, t1_, _p in asked_c[n0:] if _s != "L") and V2.view
             and np.all(V2.vals("c", 0, kk) == 1.0) and np.all(V2.vals("c", kk, V2.m) == 2.0) and kk > 0 and V2.m > kk, (r2, C2["file"] == C1["file"], XT.wall(reach2), kk, V2.m))
+        # HOW FAR THE WORLD ANSWERS A STRETCH IS ONE RULE, LOOKED AT (held_end) AND ANSWERED (held_rows): the end by hand - of the cube's slots, the last
+        # ended by the stretch's end and the cube's reach, where it ends after the stretch's beginning - whatever cuts it
+        def far(name_, t0_, t1_):
+            on_ = [int(e_) for e_ in C2["ends"] if e_ <= min(C2["reach"], C2["reach"] if t1_ is None else t1_) and (t0_ is None or e_ > t0_)]
+            return on_[-1] if on_ and name_ != "L" else None
+        e2_, inside_ = [int(e_) for e_ in C2["ends"] if e_ <= reach2], int(C2["ends"][0] - C2["starts"][0]) // 4
+        asks_ = [(n_s, t0_, t1_) for n_s in ("A", "L") for t0_, t1_ in ((None, None), (a0c, None), (None, e2_[2]), (None, e2_[2] + inside_), (None, e2_[2] - inside_), (e2_[1], e2_[3]), (e2_[1] - inside_, e2_[1]),
+                                                                       (None, reach2 + 50 * inside_), (reach2, None), (e2_[1], e2_[1] + inside_), (None, e2_[0] - inside_))]
+        with answered.recording() as looked_:
+            ends_ = [held_end(ds_c, n_s, hour, t0_, t1_) for n_s, t0_, t1_ in asks_]
+        rows_e = [held_rows(ds_c, n_s, hour, t0_, t1_, EVERY_PART) for n_s, t0_, t1_ in asks_]
+        want_e = [far(*q_) for q_ in asks_]
+
+        class NoCell:                                                           # a cube whose cells may not be read
+            def __getitem__(self, at_):
+                raise AssertionError("a cell read")
+        bare_ = {"matrix": {"size": kept_size, "cube": NoCell(), "row": {"A": 0}, "starts": np.array([s0u, s1u]), "ends": np.array([e0u, e1u])}}
+        chk("HOW FAR THE WORLD ANSWERS A STRETCH IS ONE RULE: held_end and held_rows say the end by hand for a stretch open, cut by its end, by an end inside a slot, by the cube's reach, begun at the "
+            "reach, holding no slot's end, and a name not laid; the look reads no cell and is in nobody's record",
+            ends_ == [None if r_ is None else r_[1] for r_ in rows_e] == want_e and want_e.count(None) == 11 + 3 and looked_.snapshot() == ({}, {}, {}, frozenset())
+            and held_end(bare_, "A", kept_size, None, None) == int(e1u) and held_end(bare_, "A", kept_size, None, int(e1u) - 1) == int(e0u) and held_end(bare_, "B", kept_size, None, None) is None,
+            (ends_, [None if r_ is None else r_[1] for r_ in rows_e], want_e, looked_.snapshot()))
         pinned_was = XT._PINNED                                                 # A CUBE IS READ AS OF NOW: an instance pinned at the first reach, the cube laid a day past it
         XT._PINNED = str(reach1 // 1_000_000)
         _CUBES.clear()
