@@ -10,8 +10,8 @@ Five duties, nothing else:
   code      every minute `git fetch` of the remote the machine follows (settings UPDATES_FROM; none: the code changes only when its owner
             changes it, and nothing here reaches a remote); when its main moved: the GATE, then a fast-forward of the live checkout, then app/provision.py.
             A pull that cannot fast-forward is left alone and recorded (a dirty tracked file is a person's to sort out).
-  gate      the pushed commit checked out in a git worktree (.local/supervisor/gate) and every rig in GATE_RIGS run there - no
-            store, no state: those rigs are pure. Red = the live checkout stays where it is; recorded and notified; the same
+  gate      the pushed commit checked out in a git worktree (.local/supervisor/gate) and every rig in GATE_RIGS proven there - no
+            store, no state: those rigs are pure; one whose every read is as it was when it passed is read from keeping (library/rig_runs.py). Red = the live checkout stays where it is; recorded and notified; the same
             commit is not gated twice.
   children  the app server (serve.py --worker on 8770), the trader (trader.py --loop) and the session owner (gateway.py --own,
             where IBKR is configured), each restarted when it exits: at once
@@ -71,6 +71,7 @@ import settings
 import asker                                          # WHO ASKS (library/asker.py): the status server's door, the app's own
 import brokers                                     # the broker's settings: whether this machine runs the gateway (brokers.gateway_here)
 import suite as _suite
+import rig_runs                                       # A RIG RUNS WHEN SOMETHING IT READ CHANGED (library/rig_runs.py): the kept passes, and the record of what a rig reads
 import review                                         # THE DOOR'S RECORDS (app/review.py): pointers at the lines that open the door
 import transcript_line                                # THE READING OF A LINE (library/transcript_line.py): who said it and the commit it names, for the door and the roles guard alike
 
@@ -93,7 +94,7 @@ GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "
              "app/trader.py --selftest", "app/serve.py --selftest", "app/refresh.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/scratch.py", "library/releases.py", "library/sec.py", "library/settings.py", "app/public_rig.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
              "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/fundq.py", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", "library/polygon_fetch.py", "app/review.py --selftest", "app/machine_page.py --selftest", "app/moment_rig.py --routes", "library/supervisor_doing.py", "app/research.py --selftest",
              "library/breadth.py", "library/rank.py", "library/answered.py", "library/asking.py", "library/sign_in.py --selftest", "app/rig_release.py --selftest", "app/sign_in_rig.py", "library/costs.py", "library/picks.py", "library/tape.py", "app/provision.py --selftest",
-             "library/asker.py --selftest", "app/asker_rig.py", "library/let_in.py", "library/transcript_line.py")
+             "library/asker.py --selftest", "app/asker_rig.py", "library/let_in.py", "library/transcript_line.py", "library/rig_runs.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
 MODES = {                                             # THE SUPERVISOR RUNS ONLY WHEN ASKED TO RUN: every word it knows; the real run is --run, never the absence of a word
@@ -612,52 +613,40 @@ def handed(live):
     return {k: v for k, v in settings.held(Path(live) / ".env").items() if not k.upper().startswith("ORCHARD_") and not (os.environ.get(k) or "").strip()}
 
 
-class _Ran:
-    """A command run (run_rig): its exit, what it said, and `ended` - the line saying it was ended at its timeout, None for one that ended itself."""
-
-    def __init__(self, returncode, stdout, stderr, ended=None):
-        self.returncode, self.stdout, self.stderr, self.ended = returncode, stdout, stderr, ended
+LANDING_WORDS = {"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "ORCHARD_PRIORITY": env.BACKGROUND}
 
 
 def landing_env(**given):
     """THE LANDING'S OWN WORK STANDS IN THE BACKGROUND (env.stand_as): the environment of a gate's rigs and suite, the nightly suite and a warm - named no
     grant (named): this process's own environment never holds one, and what it starts holds only the one its duty is named."""
-    return named(dict(os.environ, **dict(given, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", ORCHARD_PRIORITY=env.BACKGROUND)), ())   # its own words laid over what it is given: a settings line among them cannot replace them
-
-
-def rig_state(wt):
-    """THE GATE'S ONE HAND STATE: the folder every rig of a gate stands on, in its order - its data root, the saved work and the computer's home all
-    inside it, apart from the worktree's own .local (a child that falls back to the checkout's is seen there)."""
-    return Path(wt) / ".rigs"
+    return named(dict(os.environ, **dict(given, **LANDING_WORDS)), ())   # its own words laid over what it is given: a settings line among them cannot replace them
 
 
 def rig_env(wt):
-    """A GATE'S RIG'S ENVIRONMENT: the landing's, named no grant and nothing of this supervisor's own places (no ORCHARD_ word but its standing), its
-    data root, the saved work and the computer's home made of the gate's hand state (rig_state)."""
-    st = rig_state(wt)
-    base = {k: v for k, v in landing_env().items() if not k.startswith("ORCHARD_") or k == "ORCHARD_PRIORITY"}
-    return dict(base, ORCHARD_LOCAL=str(st / "local"), ORCHARD_DATA=str(st / "data"), ORCHARD_COMPUTER=str(st / "computer"))
+    """A GATE'S RIG'S ENVIRONMENT: the machine's own (rig_runs.machine_env: no word of the shell that started this process, so a builder's rig and the gate's stand
+    on one), no setting of the machine's, the landing's words, named no grant and nothing of this supervisor's own places, its data root, the saved work and the
+    computer's home made of the gate's hand state (rig_runs.hand_state)."""
+    st = rig_runs.hand_state(wt)
+    base = {k: v for k, v in settings.without(rig_runs.machine_env()).items() if not k.startswith("ORCHARD_")}
+    return named(dict(base, **LANDING_WORDS, ORCHARD_LOCAL=str(st / "local"), ORCHARD_DATA=str(st / "data"), ORCHARD_COMPUTER=str(st / "computer")), ())
 
 
-def rigs_left(wt):
-    """What the gate's rigs left -> [the files under its hand state and the worktree's own .local, relative, sorted]: none, when each rig kept its
-    hand-made things in its own folder."""
-    out = []
-    for root in (rig_state(wt), Path(wt) / ".local"):
-        if root.exists():
-            out += sorted("%s/%s" % (root.name, p.relative_to(root).as_posix()) for p in root.rglob("*") if p.is_file())
-    return out
+def rig_table():
+    """Where this supervisor's gate keeps its rigs' passes: in its own state - the folder a builder finds from its worktree (rig_runs.machine_table)."""
+    return sup_dir() / "rigs"
 
 
-def gate_runs(wt, cmds, suite, kid_env, write, name):
-    """THE GATE'S RUN OF ITS LIST, ONE DEFINITION (the gate's, and a builder's before its push: --gate-rigs): each rig in its order on the one hand
-    state kid_env names (rig_env), stopped at the first red; then what any of them left there (rigs_left) is red, named; then the suite steps.
-    -> {ok, tail, rigs}."""
-    res = {"ok": True, "tail": [], "rigs": 0}
+def gate_runs(wt, cmds, suite, kid_env, write, name, table=None, every=False):
+    """THE GATE'S RUN OF ITS LIST, ONE DEFINITION (the gate's, a builder's before its push: --gate-rigs, and the nightly's): each rig in its order on the
+    one hand state kid_env names (rig_env), read from `table` while everything it read still says what it said and run otherwise (rig_runs), stopped at the
+    first red unless `every` is asked; then what any of them left there (rig_runs.left) is red, named; then the suite steps. No table: each runs from nothing and nothing is kept.
+    -> {ok, tail, rigs: how many passed or ran, kept: how many of them were read from keeping}, and with `every` red: {rig: its run}."""
+    res = {"ok": True, "tail": [], "rigs": 0, "kept": 0}
+    runner, red = rig_runs.Runner(wt, kid_env, table), {}
     total = len(cmds) + len(suite)
     for k_, cmd in enumerate(cmds + [None] + suite):
         if cmd is None:                        # A RIG IS A PROOF ON HAND-MADE THINGS: every rig has run on the gate's one hand state - what any of them left there, or in the worktree's own .local (a child that fell back to the checkout's), is red here
-            left = rigs_left(wt)
+            left = rig_runs.left(wt)
             if left:
                 res["ok"] = False
                 res["tail"] = ["the rigs left %d file(s) in the state they stood on - a rig keeps its hand-made things in its own folder and leaves nothing: %s" % (len(left), "; ".join(left[:20]))]
@@ -665,15 +654,27 @@ def gate_runs(wt, cmds, suite, kid_env, write, name):
                     write("  " + ln)
                 break
             continue
-        write("%s: rig %d/%d %s" % (name, (k_ + 1 if k_ < len(cmds) else k_), total, (cmd[0] if isinstance(cmd, tuple) else " ".join(str(a) for a in cmd[1:]))))   # said as it starts: whoever follows the stream sees the wait move
+        of = "%s: rig %d/%d" % (name, (k_ + 1 if k_ < len(cmds) else k_), total)
         if isinstance(cmd, tuple):
             label, cmd, cenv, tmo = cmd
+            write("%s %s" % (of, label))       # said as it starts: whoever follows the stream sees the wait move
+            t1 = time.time()
+            r, why = rig_runs.run([str(a) for a in cmd], str(wt), cenv, tmo), None   # a command past its timeout is ended with its whole process tree (the suite's servers included) and counted red
         else:
-            label, cenv, tmo = " ".join(Path(str(a)).name if i == 0 else str(a) for i, a in enumerate(cmd))[:120], kid_env, 900
-        t1 = time.time()
-        r = run_rig([str(a) for a in cmd], str(wt), cenv, tmo)   # a rig past its timeout is ended with its whole process tree (the suite's servers included) and counted red
+            cmd = [str(a) for a in cmd]
+            rig = " ".join(cmd[1:])
+            label = (Path(cmd[0]).name + " " + rig)[:120]
+            kept = runner.kept(rig, cmd)
+            if kept is not None:
+                write("%s %s: nothing it read has changed since it passed at %s (%.0fs)" % (of, rig, kept["at"], kept["secs"]))
+                res["rigs"] += 1
+                res["kept"] += 1
+                continue
+            write("%s %s" % (of, rig))
+            t1 = time.time()
+            r, why = runner.run(rig, cmd, 900)
         text = (r.stdout or "") + (r.stderr or "")
-        write("%s -> exit %d (%.0fs)" % (label, r.returncode, time.time() - t1))
+        write("%s -> exit %d (%.0fs)%s" % (label, r.returncode, time.time() - t1, " - not kept: %s" % why if why else ""))
         if label == "suite":
             for ln in text.splitlines()[-3:]:
                 write("  " + ln)
@@ -683,22 +684,43 @@ def gate_runs(wt, cmds, suite, kid_env, write, name):
             res["tail"] = ["%s -> exit %d" % (label, r.returncode)] + [ln for ln in text.splitlines() if not ln.startswith("PASS ")][-25:]
             for ln in res["tail"]:
                 write("  " + ln)
-            break
-    return res
+            if not every:
+                break
+            red[rig] = r
+    return dict(res, red=red) if every else res
+
+
+def nightly_rigs(wt, rigs, write, name):
+    """THE NIGHTLY RUNS EVERY RIG FROM NOTHING: the commit's whole list, each whatever another said, reading no kept pass and keeping none, so a pass that stands for
+    what is no longer true shows within a day -> ([(rig, its run)] of the red ones, the lines to say). Where a kept pass of a red rig still holds it is withdrawn, and said."""
+    kid_env, cmds = rig_env(wt), {rig: [PY, *rig.split()] for rig in rigs}
+    res = gate_runs(wt, list(cmds.values()), [], kid_env, write, name, every=True)
+    runner, kept, said = rig_runs.Runner(wt, kid_env), rig_runs.Table(rig_table()), []
+    for rig in res["red"]:
+        at = runner.withdrawn(rig, cmds[rig], kept)
+        if at:
+            said.append("%s: red here, though a pass of it kept at %s still held: what turned it red is nothing the record of its reads holds (the clock, the machine) - the pass is withdrawn, and the next gate runs it" % (rig, at))
+    if not res["ok"] and not res["red"]:
+        said += res["tail"]                                        # what the rigs left where they stood: a red of the list, no one rig's
+    return list(res["red"].items()), said, res["ok"]
 
 
 def gate_rigs(wt):
     """A BUILDER PROVES "NOTHING LEFT" AS THE GATE DOES (supervisor.py --gate-rigs <worktree>): the worktree's own gate list, read and run exactly as
-    the gate runs it (gate_runs on rig_env, the suite aside - a builder runs its suite steps itself), on a fresh hand state inside it. -> the verdict."""
+    the gate runs it (gate_runs on rig_env, the suite aside - a builder runs its suite steps itself), on a fresh hand state inside it, its passes read from and kept
+    in the machine's one table - what runs here the gate reads. -> the verdict."""
     wt = Path(wt).resolve()
-    shutil.rmtree(rig_state(wt), ignore_errors=True)
+    shutil.rmtree(rig_runs.hand_state(wt), ignore_errors=True)
     kid_env = rig_env(wt)
     gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=kid_env, encoding="utf-8", errors="replace")
     declared = json.loads(gl.stdout) if gl.returncode == 0 else None
     if not declared or not declared.get("rigs"):
         return {"ok": False, "tail": ["the worktree's gate list could not be read: %s" % ((gl.stderr or gl.stdout or "").strip()[-300:] or "exit %d" % gl.returncode)], "rigs": 0}
     t0 = time.time()
-    res = gate_runs(wt, [[PY, *rig.split()] for rig in declared["rigs"]], [], kid_env, lambda ln: print(ln, flush=True), Path(wt).name)
+    other = rig_runs.not_as_laid(wt)
+    if other:
+        print("%d file(s) here hold other line endings than a checkout lays, so the gate runs the rigs that read them again (commit, remove them, git checkout -- them): %s" % (len(other), ", ".join(other)), flush=True)
+    res = gate_runs(wt, [[PY, *rig.split()] for rig in declared["rigs"]], [], kid_env, lambda ln: print(ln, flush=True), Path(wt).name, rig_runs.machine_table(wt))
     res["secs"] = round(time.time() - t0, 1)
     return res
 
@@ -767,24 +789,6 @@ def named(kid_env, grant):
         out["ORCHARD_GRANT_SUP"] = str(sup_dir() / "supervisor.pid")
         out.setdefault("ORCHARD_SUP_PID", procs.said(procs.me()))       # its starter, as the grant asks it: this supervisor, unless the duty is named another
     return out
-
-
-def run_rig(cmd, cwd, env, timeout):
-    """A rig run to its end or its timeout: (returncode, stdout, stderr); at the timeout the process AND EVERY DESCENDANT are ended
-    (procs.kill_tree - the suite starts servers of its own) and the result is exit 124 with the output so far and a line saying so."""
-    import procs
-    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
-    try:
-        out, err = p.communicate(timeout=timeout)
-        return _Ran(p.returncode, out, err)
-    except subprocess.TimeoutExpired:
-        procs.kill_tree(procs.of(p.pid))
-        try:
-            out, err = p.communicate(timeout=30)
-        except Exception:
-            out, err = "", ""
-        ended = "FAIL the rig did not finish within %d s - its process tree was ended" % timeout
-        return _Ran(124, (out or "") + "\n" + ended + "\n", err or "", ended)
 
 
 def default_children(live, sup_pid, server, server_port=SERVER_PORT, trader=True):
@@ -1546,7 +1550,7 @@ class Code:
             if c != 0:
                 res = {"ok": False, "tail": ["worktree add failed: " + (err or out)[:300]], "rigs": 0}
             else:
-                kid_env = rig_env(wt)      # the gate is the landing's: its rigs stand there, above every session's work, each on the one hand state of this gate (rig_state)
+                kid_env = rig_env(wt)      # the gate is the landing's: its rigs stand there, above every session's work, each on the one hand state of this gate (rig_runs.hand_state)
                 if self.gate_cmds is None:                 # THE COMMIT DECLARES ITS GATE (2026-10-03): its own rigs and suite, asked of its own code - a commit that removes a rigged file is gated by its own list, never by the one this process started with
                     gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=kid_env, encoding="utf-8", errors="replace")
                     declared = json.loads(gl.stdout) if gl.returncode == 0 else None
@@ -1565,14 +1569,14 @@ class Code:
                     if asked:
                         glog.write("the suite's cap: %d s (its measured length: %s)" % (asked[1], self.nightly.get("suite_secs") or "none yet"))
                         suite = [("suite", [PY, *declared["suite"].split()] + asked[0], senv, asked[1] + SUITE_GRACE)]
-                res = gate_runs(wt, cmds, suite, kid_env, glog.write, sha[:7])
+                res = gate_runs(wt, cmds, suite, kid_env, glog.write, sha[:7], rig_table())
         except Exception as ex:
             res = {"ok": False, "tail": ["gate error: %s" % ex], "rigs": res.get("rigs", 0)}
         res.update(at=now_s(), secs=round(time.time() - t0, 1), sha=sha, worktree=str(wt))
         self.gate[sha] = res
         self.gate = dict(sorted(self.gate.items(), key=lambda kv: kv[1].get("at") or "")[-50:])   # the last fifty commits' verdicts
         kept_write(self.kept, self.gate)
-        self.log.write("gate %s: %s (%d rigs, %ss)" % (sha[:7], "ok" if res["ok"] else "RED", res["rigs"], res["secs"]))
+        self.log.write("gate %s: %s (%s, %ss)" % (sha[:7], "ok" if res["ok"] else "RED", rig_runs.count_said(res), res["secs"]))
         return res
 
     def _queued(self):
@@ -1969,18 +1973,20 @@ class Code:
                 kid_env = landing_env(ORCHARD_LOCAL=str(paths.LOCAL), ORCHARD_STATE=str(suite_state()))
                 gl = subprocess.run([PY, "app/supervisor.py", "--gate-list"], cwd=str(wt), capture_output=True, text=True, timeout=120, env=kid_env, encoding="utf-8", errors="replace")
                 declared = json.loads(gl.stdout)
+                rigs_red, rigs_said, rigs_ok = nightly_rigs(wt, declared["rigs"], nlog.write, sha[:7])
                 suite = declared["suite"]
                 cap = _suite.suite_cap(length)
                 nlog.write("the suite's cap: %d s (its measured length: %s)" % (cap, length or "none yet"))
                 t1 = time.time()
-                r = run_rig([PY, *suite.split(), "--timeout", str(cap)], str(wt), kid_env, cap + SUITE_GRACE)
+                r = rig_runs.run([PY, *suite.split(), "--timeout", str(cap)], str(wt), kid_env, cap + SUITE_GRACE)
                 res["suite_secs"] = suite_length((r.stdout or "") + (r.stderr or ""), time.time() - t1, length)
-                ran = [("the suite", r)]
+                ran = rigs_red + [("the suite", r)]
                 for cmd in declared["nightly"]:                        # the harnesses beside the suite: each its own verdict, red when any is
-                    ran.append((cmd, run_rig([PY, *cmd.split()], str(wt), kid_env, NIGHTLY_CAP)))
+                    ran.append((cmd, rig_runs.run([PY, *cmd.split()], str(wt), kid_env, NIGHTLY_CAP)))
                 red = ["%s (exit %d)" % (name, x.returncode) for name, x in ran if x.returncode != 0]
+                red += [] if rigs_ok or rigs_red else ["the rigs left files where they stood"]
                 res["ok"] = not red
-                res["tail"] = (["RED: " + ", ".join(red)] if red else []) + [ln for name, x in ran for ln in command_said(name, x)]   # which command was red is the first thing said
+                res["tail"] = (["RED: " + ", ".join(red)] if red else []) + rigs_said + [ln for name, x in ran for ln in command_said(name, x)]   # which command was red is the first thing said
                 for ln in res["tail"]:
                     nlog.write("  " + ln)
         except Exception as ex:
@@ -2739,7 +2745,7 @@ function render(d) {
     `<div><span class="k">fetch</span> ${f.error ? '<span class="bad">failing ' + ago(f.error_for_s) + ': ' + esc(f.error) + '</span>' : (f.ok_ago_s == null ? 'not yet' : 'ok ' + ago(f.ok_ago_s) + ' ago')}</div>`) +
     `<div><span class="k">under way</span> ${c.under_way ? '<span class="warn">' + esc(c.under_way.what) + ' for ' + esc((c.under_way.sha || "?").slice(0, 7)) + ' since ' + esc(c.under_way.since) + (c.under_way.said ? ' - ' + esc(c.under_way.said) : '') + '</span>' : 'nothing'}</div>` +
     (c.waits ? `<div><span class="k">waits</span> <span class="warn">${esc((c.waits.sha || "?").slice(0, 7))} since ${esc(c.waits.since)} - ${esc(c.waits.why)}</span></div>` : '') +
-    `<div><span class="k">gate</span> ${g ? (g.ok ? '<span class="ok">ok</span>' : '<span class="bad">RED</span>') + ' ' + esc(g.sha.slice(0, 7)) + ' · ' + g.rigs + ' rigs · ' + g.secs + ' s · ' + esc(g.at) + (g.ok ? '' : '<pre>' + esc(g.tail.join("\n")) + '</pre>') : 'nothing gated yet'}</div>` +
+    `<div><span class="k">gate</span> ${g ? (g.ok ? '<span class="ok">ok</span>' : '<span class="bad">RED</span>') + ' ' + esc(g.sha.slice(0, 7)) + ' · ' + esc(g.said) + ' · ' + g.secs + ' s · ' + esc(g.at) + (g.ok ? '' : '<pre>' + esc(g.tail.join("\n")) + '</pre>') : 'nothing gated yet'}</div>` +
     `<div><span class="k">last pull</span> ${p ? (p.ok ? '<span class="ok">' : '<span class="bad">') + esc(p.from) + ' → ' + esc(p.to) + ' ' + (p.ok ? 'ok' : 'NOT fast-forward: ' + esc(p.text)) + '</span> ' + esc(p.at) : 'none yet'}</div>` +
     `<div><span class="k">notify</span> ${d.notify.configured ? 'configured' : '<span class="warn">not configured (--set-notify)</span>'}${d.notify.active.length ? ' · active: ' + esc(d.notify.active.join(", ")) : ''}</div>`;
   const gw = d.gateway;
@@ -4270,7 +4276,7 @@ def _selftest():
                            stdout=subprocess.PIPE, text=True)
     gp = procs.heard(kid.stdout.readline())
     kp = procs.of(kid.pid)
-    r = run_rig([PY, "-c", "import time; time.sleep(300)"], str(ROOT), dict(os.environ), 1)
+    r = rig_runs.run([PY, "-c", "import time; time.sleep(300)"], str(ROOT), dict(os.environ), 1)
     import procs as _procs
     _procs.kill_tree(kp)
     chk("A TIMED-OUT RIG IS ENDED WITH ITS WHOLE PROCESS TREE: a rig past its timeout answers exit 124 and says so; a child that spawned a grandchild leaves neither alive after kill_tree",
@@ -4383,6 +4389,8 @@ def _selftest():
     opened_by(accept_line("claude-fable-x", sha_two), sha_two)
     landed = code.tick()
     check("green gate: the live checkout fast-forwarded to origin", landed and code.head == sha_two and (A / "f.txt").read_text() == "two\n", (code.head, sha_two))
+    check("A BUILDER FINDS THE GATE'S TABLE FROM ITS WORKTREE, whatever state it stands on: the live checkout's own, asked of the gate's worktree and of the live checkout",
+          rig_runs.machine_table(sup_dir() / "gate") == rig_runs.machine_table(A) == Path(A).resolve() / ".local" / "supervisor" / "rigs" and rig_table() == LOCAL / "supervisor" / "rigs", rig_runs.machine_table(A))
     check("the gate ran in a worktree of the live repo", code.gate[sha_two]["worktree"].startswith(str(sup_dir())) and code.gate[sha_two]["rigs"] == 1)
     stands = "import sys; sys.path.insert(0, %r); import env; s = env.standing_read(); print('standing', *s); sys.exit(0 if env.standing_of(*s) == %r else 1)"
     code.gate_cmds = [[py, "-c", stands % (str(ROOT / "library"), env.BACKGROUND)]]
@@ -4463,7 +4471,7 @@ def _selftest():
     check("A PROCESS THE SUPERVISOR NAMES NO GRANT HOLDS NONE AND KEEPS NOTHING IN THE MACHINE'S KEPT ROOT, READ BACK FROM A REAL PROCESS: a gate's rig (its data root, the saved work and the "
           "computer's home its hand state's), the gate's suite and the nightly, a duty's environment frozen, with a stale starter, under a supervisor that no longer runs, and a session that copies "
           "a duty's words without its supervisor's pid file",
-          none_ == {k_: "-|" + (str((rig_state(wt_) / "local" / "proving" / "kept").resolve()) if k_ == "a gate's rig" else proving_k) for k_ in none_}, none_)
+          none_ == {k_: "-|" + (str((rig_runs.hand_state(wt_) / "local" / "proving" / "kept").resolve()) if k_ == "a gate's rig" else proving_k) for k_ in none_}, none_)
     # WHAT A HOLDER STARTS HOLDS WHAT IT HOLDS, WHILE IT RUNS AND IS ITS ANCESTOR: a real granted process (a duty, as the release is) whose supervisor
     # then goes; the child it starts after that (a compute child born in the seconds between two supervisors) holds its words and keeps where it keeps
     holder = ("import json, os, subprocess, sys; sys.path.insert(0, %r); import paths; print(json.dumps([sorted(paths.grant()), str(paths.KEPT), os.environ.get('ORCHARD_GRANT_BY')]), flush=True); "
@@ -5235,7 +5243,7 @@ def _selftest():
           not unplaced and all(GATE_BY_HAND.values()), unplaced)
     # (h) the gate itself, through run_gate and run_nightly: a constructed commit's own gate list and suite, nothing of git's
     gw = Code(ROOT, Log("rig"), "origin", gate_cmds=None)
-    told = {"body": "", "suite": 'import pathlib, sys; pathlib.Path("asked.txt").write_text(" ".join(sys.argv[1:])); print("RESULT: 1/1 passed")',
+    told = {"body": "", "rig": "print('PASS the rig')", "suite": 'import pathlib, sys; pathlib.Path("asked.txt").write_text(" ".join(sys.argv[1:])); print("RESULT: 1/1 passed")',
             "harness": 'import pathlib; pathlib.Path("harnessed.txt").write_text("ran"); print("RESULT: ALL PASS")'}
 
     def fake_git(*args, timeout=60):
@@ -5243,7 +5251,7 @@ def _selftest():
             wt_ = Path(args[3]) / "app"
             wt_.mkdir(parents=True, exist_ok=True)
             (wt_ / "supervisor.py").write_text("""print('{"rigs": ["app/rig.py"], "suite": "app/suite.py --port 1", "nightly": ["app/harness.py"]}')""", encoding="utf-8")
-            (wt_ / "rig.py").write_text("print('PASS the rig')", encoding="utf-8")
+            (wt_ / "rig.py").write_text(told["rig"], encoding="utf-8")
             (wt_ / "harness.py").write_text(told["harness"], encoding="utf-8")
             (wt_ / "suite.py").write_text(told["suite"], encoding="utf-8")
         return 0, (told["body"] + "\x00" if args[0] == "log" else ""), ""
@@ -5264,6 +5272,9 @@ def _selftest():
           and "'Proves: all' goes to the nightly" in r_all["tail"][0], r_all)
     check("...'Proves: none' runs the commit's rigs alone; named steps run the commit's own suite on them and tell it the cap, the measured length and as long again",
           r_none["ok"] and r_none["rigs"] == 1 and a_none is None and r_steps["ok"] and r_steps["rigs"] == 2 and a_steps == "--port 1 --only a step || another --timeout 4152", (r_none, r_steps, a_steps))
+    check("THE GATE READS A RIG'S PASS FROM KEEPING: the first gate ran the commit's rig and kept its pass, the next, on the same bytes, read it and ran the suite alone - said so in the verdict and in the log, the rig by name",
+          r_none["kept"] == 0 and r_steps["kept"] == 1 and rig_runs.count_said(r_steps) == "2 rigs: 1 ran, 1 read from keeping"
+          and any("app/rig.py: nothing it read has changed since it passed at" in ln for ln in tail(Log("gate").path, 60)) and any("(2 rigs: 1 ran, 1 read from keeping, " in ln for ln in tail(Log("rig").path, 400)), (r_none, r_steps))
     check("...a push naming nothing is refused as before, with no word of the whole suite", not r_mute["ok"] and r_mute["rigs"] == 0 and a_mute is None
           and "name no suite steps" in r_mute["tail"][0] and "Proves: all" not in r_mute["tail"][0], r_mute)
     told["suite"] = 'import pathlib, sys, time; pathlib.Path("asked.txt").write_text(" ".join(sys.argv[1:])); time.sleep(0.2); print("RESULT: 1/1 passed")'
@@ -5273,6 +5284,18 @@ def _selftest():
           n_done["ok"] and a_night == "--port 1 --timeout 4152" and 0.1 < n_done["suite_secs"] < 60 and gw.nightly["suite_secs"] == n_done["suite_secs"]
           and fileio.read_json(gw.nightly_kept)["suite_secs"] == n_done["suite_secs"], (a_night, n_done))
     harnessed = (sup_dir() / "nightly" / "harnessed.txt").exists()
+    told["rig"] = "import os, sys\nif os.environ['ORCHARD_DATA'].startswith(%r):\n    print('FAIL the rig')\n    sys.exit(1)\nprint('PASS the rig')" % str(sup_dir() / "nightly")
+    held_ = lambda: len(list(rig_table().rglob("*.json")))
+    passed_, before_ = gated("a change\n\nProves: none\n")[0], held_()
+    n_rig, after_ = gw.run_nightly(sha_c, 11), held_()
+    again_ = gated("a change\n\nProves: none\n")[0]
+    told["rig"] = "print('PASS the rig, another')"
+    all_ = gw.run_nightly(sha_c, 12)
+    check("THE NIGHTLY RUNS EVERY RIG FROM NOTHING: a rig that passes at a gate and is red there on the same bytes makes the night red by name, its failing line carried, its kept pass withdrawn and said, so the next gate runs it; "
+          "the suite ran beside it; a green nightly keeps no pass",
+          passed_["ok"] and passed_["kept"] == 0 and not n_rig["ok"] and n_rig["tail"][0] == "RED: app/rig.py (exit 1)" and n_rig["tail"][1].startswith("app/rig.py: red here, though a pass of it kept at")
+          and "app/rig.py: FAIL the rig" in n_rig["tail"] and "the suite: RESULT: 1/1 passed" in n_rig["tail"] and after_ == before_ - 1 and again_["ok"] and again_["kept"] == 0
+          and all_["ok"] and held_() == before_, (passed_, n_rig, before_, after_, again_, all_["tail"], held_()))
     told["harness"] = 'import sys; print("FAIL /route reads past the instance\'s moment"); print("RESULT: FAIL"); sys.exit(1)'
     n_red = gw.run_nightly(sha_c, 9)
     check("THE NIGHTLY RUNS THE COMMIT'S HARNESSES BESIDE THE SUITE: each declared one ran in the nightly worktree; a red harness makes the night red, its failing lines in the tail",
@@ -5322,7 +5345,7 @@ if __name__ == "__main__":
         sys.exit(0)
     if mode == "--gate-rigs":
         got = gate_rigs(opt["worktree"])
-        print("GATE RIGS: %s - %d rigs in %ss%s" % ("ALL PASS, nothing left" if got["ok"] else "RED", got["rigs"], got.get("secs", 0), "" if got["ok"] else ": " + " | ".join(got["tail"][:3])), flush=True)
+        print("GATE RIGS: %s - %s in %ss%s" % ("ALL PASS, nothing left" if got["ok"] else "RED", rig_runs.count_said(got), got.get("secs", 0), "" if got["ok"] else ": " + " | ".join(got["tail"][:3])), flush=True)
         sys.exit(0 if got["ok"] else 1)
     if mode == "--selftest":
         sys.exit(0 if _selftest() else 1)

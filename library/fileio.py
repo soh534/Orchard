@@ -7,6 +7,7 @@ seconds; after that it is a real failure and raises. The temp name carries the p
   replace(tmp, dest)            the commit of a file that has versions: the newest stands
   lay_once(tmp, dest)           the commit of a file whose name says what it holds: laid if absent, never replaced
   open_read / read_bytes / read_text / read_json / stat - the read side: a file another process replaces whole, met mid-replace, tried again
+  under_word(kept, key, word, read)   what was read of a file, kept under the disk's word of it and read again when the word moved
   write_text(path, text)        text, utf-8
   write_json(path, obj, **kw)   JSON (json.dumps keywords pass through)
   write_bytes(path, data)
@@ -119,6 +120,22 @@ def read_json(path):
 
 def stat(path):
     return _again(lambda: Path(path).stat())
+
+
+TICK = 1_000_000_000                              # ns: a file written this lately may be written again inside one tick of the disk's clock, its length the same - its word is not yet its own
+
+
+def under_word(kept, key, word, read):
+    """WHAT WAS READ OF A FILE, READ AGAIN ONLY WHEN THE DISK'S WORD OF IT MOVED: read()'s answer, kept in `kept` under `word` - (the moment the file was last
+    written, its length), taken before this is asked. What is read of a file written within the last TICK is answered and not kept."""
+    hit = kept.get(key)
+    if hit is not None and hit[0] == word:
+        return hit[1]
+    at = time.time_ns()
+    got = read()
+    if at - word[0] > TICK:
+        kept[key] = (word, got)
+    return got
 
 
 _ME = []                                          # this process as procs says it (its pid and its moment), read once
