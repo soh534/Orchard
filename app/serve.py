@@ -82,7 +82,7 @@ def _family(path, *names):
 
 
 CHILDREN = (   # THE COMPUTE FAMILIES, ONE TABLE (2026-10-31; their processes a pool since 2026-11-07, _Pool): each family's asks served by processes of its own beside the serving worker; a request goes to the family that takes it, the rest stay with the worker (the page, its ticks, the status)
-    ("clustering", lambda p: _family(p, "/derive", "/ranking", "/setups", "/comove") or (_family(p, "/gderive") and not _tree_scores(p))),   # 2026-08-27: one lock cannot serve a chart's 6 ms fetch and a whole-universe build (6 ms -> 320 ms behind ONE derive); /gderive + /comove joined 2026-08-30 (a fresh clustering is seconds of Python: on the worker it overflowed the accept backlog)
+    ("clustering", lambda p: _family(p, "/derive", "/ranking", "/setups") or (_family(p, "/gderive") and not _tree_scores(p))),   # 2026-08-27: one lock cannot serve a chart's 6 ms fetch and a whole-universe build (6 ms -> 320 ms behind ONE derive); /gderive joined 2026-08-30 (a fresh clustering is seconds of Python: on the worker it overflowed the accept backlog)
     ("world", lambda p: _family(p, "/world", "/wderive", "/lineages") or _tree_scores(p)),   # 2026-09-02: a world-tree build is ~15 s of Python, a burst of them starved a 2.5 s clustering ask into 143 s; every consumer of a world tree lives here (2026-09-06: the tree's territory scores)
     ("engine", lambda p: _family(p, "/backtest", "/book")),   # /book (2026-11-03): a universe strategy's book, made and kept here - a chart's child asks for it instead of computing it under its own lock   # 2026-10-29: a run of the engine over many candles is minutes of Python - in the worker it starved every chart ask beside it
     ("candles", lambda p: _family(p, "/candles", "/gains", "/indicators", "/profile")),   # THE CANDLE FAMILY (2026-10-31, piece E): in the worker under one lock beside the page's ticks, 82 asks at once waited 3-24 s each for 0.3 s of work apiece
@@ -2005,7 +2005,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             _hb["active"] += 1; _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
         try:
             self._replied = False
-            if self.path.startswith("/ping"):    # page heartbeat (see watchdog)
+            if _family(self.path, "/ping"):    # page heartbeat (see watchdog)
                 self.send_response(204)
                 self.send_header("X-Orchard", str(HERE))   # identity: WHICH checkout is serving here — a second launch adopts a healthy Orchard-for-this-repo instead of killing it (_adopt_running)
                 self.send_header("X-Orchard-Pid", str(os.getpid()))   # the interpreter itself (a venv's python.exe may be a launcher above it): the pool knows a member making a run by it (_Pool.take)
@@ -2264,1148 +2264,1163 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             _dv.bind(None)
 
     def _get1(self):
+        """A READ IS REACHED BY ITS NAME: the path before the query, in READS, and by nothing else - a path that is no route of it is a file
+        beside this one, or 404."""
+        read = READS.get(self.path.split("?", 1)[0])
+        if read is None:
+            super().do_GET()
+            return
         # THE PROCESS SPLIT: heavy whole-universe computations go to the compute child (its own
         # interpreter, its own GIL) so a chart/candle request never waits out a treemap build.
         # /progress answers locally for
         # this process's own jobs (cold minute fetches) and falls through to the child otherwise;
         # a cancel (a POST, Handler._write_cancel) stops the job here and at the one child the pool names.
-        if _family(self.path, "/asks"):                  # WHAT EACH PROCESS IS SERVING NOW AND HOW ITS LAST ASKS ENDED (2026-11-04): this one's, and each child's
-            import urllib.request
-            now = time.time()
-            out = {os.environ.get("ORCHARD_FAMILY") or "worker": {"asks": [dict(a, age=round(now - a["at"], 3)) for a in list(_ASKS.values())], "done": list(_ASKS_DONE)}}
-            for _cn, _cp in (_POOL.ports() if _POOL is not None else []):   # A FAMILY'S ASKS ARE ITS MEMBERS' (the pool): each member's under its family, each ask naming the member's port
-                fam_ = out.setdefault(_cn, {"asks": [], "done": []})
-                try:
-                    got_ = json.loads(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{_cp}/asks", headers={"X-Orchard-Machine": "1"}), timeout=5).read()).get(_cn) or {}
-                    fam_["asks"] += [dict(a, port=_cp) for a in got_.get("asks", [])]
-                    fam_["done"] += [dict(a, port=_cp) for a in got_.get("done", [])]
-                except Exception as e:
-                    fam_.setdefault("errors", {})[str(_cp)] = _said_of(e)
-            self._reply(json.dumps(out).encode(), code=200)
-            return
-        if _family(self.path, "/wants"):                 # THE CUBES AND THE FILES THIS PROGRAM'S READS ASKED FOR (2026-11-04, world.want, candle_store.want_file): this process's and each child's; the refresh asks it of the live server alone
-            import urllib.request
-            import candle_store as _cs
-            import world as _wd
-            cubes, files = dict(_wd.WANTS), set(_cs.WANTED_FILES)
-            for _f, _cp in (_POOL.ports() if _POOL is not None else []):
-                _got = json.loads(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{_cp}/wants", headers={"X-Orchard-Machine": "1"}), timeout=5).read())   # the worker's own ask of its member, never one of the user's
-                cubes.update(_got["cubes"])
-                files.update(tuple(x) for x in _got["files"])
-            self._reply(json.dumps({"cubes": cubes, "files": sorted(files)}).encode(), code=200)
-            return
         for _name, _takes in CHILDREN:                   # THE COMPUTE FAMILIES (one table): a process of the family's pool answers it
             if _POOL is not None and _takes(self.path):
                 self._proxy(_name)
                 return
-        # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
-        # (store completeness, the dataset's through-date, the worker's phase/progress, the last error) and
-        # writes at every transition; served back as-is.
-        if self.path.startswith("/ring/video"):            # THE VIDEO RING, read back (2026-10-28): /ring/video -> {machines}; /ring/video?machine=<name>[&from=<ms>&to=<ms>] -> {segments}; /ring/video?machine=<name>&segment=<name> -> the MP4 itself
-            from urllib.parse import urlparse, parse_qs
-            import ring as _ring
-            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+        read(self)
+
+    def _read_asks(self):   # WHAT EACH PROCESS IS SERVING NOW AND HOW ITS LAST ASKS ENDED (2026-11-04): this one's, and each child's
+        import urllib.request
+        now = time.time()
+        out = {os.environ.get("ORCHARD_FAMILY") or "worker": {"asks": [dict(a, age=round(now - a["at"], 3)) for a in list(_ASKS.values())], "done": list(_ASKS_DONE)}}
+        for _cn, _cp in (_POOL.ports() if _POOL is not None else []):   # A FAMILY'S ASKS ARE ITS MEMBERS' (the pool): each member's under its family, each ask naming the member's port
+            fam_ = out.setdefault(_cn, {"asks": [], "done": []})
             try:
-                if q.get("segment"):
-                    segs = {s["name"]: s for s in _ring.video_segments(q.get("machine", ""))}
-                    if q["segment"] not in segs:
-                        raise ValueError("no segment %s of machine %s" % (q["segment"], q.get("machine")))
-                    body = (_ring.video_root() / q["machine"] / q["segment"]).read_bytes()
-                    self.send_response(200); self.send_header("Content-Type", "video/mp4"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
-                    return
-                if q.get("machine"):
-                    d = {"machine": _ring.machines().get(q["machine"]), "segments": _ring.video_segments(q["machine"], t0=int(q["from"]) if q.get("from") else None, t1=int(q["to"]) if q.get("to") else None)}
-                else:
-                    d = {"machines": _ring.machines()}
-                self._reply(json.dumps(d).encode(), code=200)
-            except ValueError as ex:
-                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
-            return
-        if self.path == "/ring" or self.path.startswith("/ring?"):   # THE RING, read back (2026-10-27): /ring -> {browsers}; /ring?browser=<id>[&from=<ms>&to=<ms>] -> {browser, frames}; /ring?browser=<id>&frame=<name> -> the frame itself (library/ring.py; app/ring.html lays one out)
-            from urllib.parse import urlparse, parse_qs
-            import ring as _ring
-            q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-            try:
-                if q.get("frame"):
-                    d = _ring.read(q.get("browser", ""), q["frame"])
-                elif q.get("browser"):
-                    d = {"browser": _ring.browsers().get(q["browser"]), "frames": _ring.frames(q["browser"], t0=int(q["from"]) if q.get("from") else None, t1=int(q["to"]) if q.get("to") else None)}
-                else:
-                    d = {"browsers": _ring.browsers()}
-                self._reply(json.dumps(d).encode(), code=200)
-            except ValueError as ex:
-                self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
-            return
-        if self.path.startswith("/proving"):              # WHAT A PROVING INSTANCE STANDS ON (2026-10-31): its moment and the code it runs (proving.code_stamp at its start) - a research bench is taken up again only while both are the checkout's and the world's as they are now
-            if not XT.frozen():
-                self._reply(json.dumps({"error": "not a proving instance"}).encode(), code=404)
-                return
-            self._reply(json.dumps({"now": XT.now_ns() // 1_000_000, "code": _CODE_STAMP}).encode(), code=200)
-            return
-        if self.path.startswith("/edge"):                   # THE LIVE EDGE (2026-10-15: a cursor at its right end stands at the latest moment the market was trading in the parts shown - exchange_time.latest_traded, the chart's own live edge, never the clock itself): {"t": epoch ms, "again": ms before the feed may hold a newer candle, "now": THE INSTANCE'S NOW (epoch ms, exchange_time.now: the wall clock, or the moment ORCHARD_NOW pins), "frozen": whether that now stands still} - the page's one source of what moment it is
-            from urllib.parse import urlparse, parse_qs
-            import exchange_time as _XT
-            import candles as _candles
-            import candles_archive as _arc
-            q = parse_qs(urlparse(self.path).query)
-            parts, _pool = _candles.parts_of_eth((q.get("eth") or ["0"])[0])
-            now = _XT.now_ns()
-            t = _XT.latest_traded(_XT.Calendar.xnys(), now, parts)
-            self._reply(json.dumps({"t": t // 1_000_000, "again": _arc.FEED_LEN // 1_000_000, "now": now // 1_000_000, "frozen": _XT.frozen()}).encode(), code=200)
-            return
-        if self.path.startswith("/slots"):                  # THE SLOTS OF A SIZE OVER A STRETCH (the world program's step 4, 2026-10-13): every candle the one cut lays over [a, b) - a pane's slider walks them, its cursor one of them; binary: n starts then n ends, float64 epoch ms (exchange_time.slots is the bottom layer; the page lays nothing)
-            from urllib.parse import urlparse, parse_qs
-            import exchange_time as _XT
-            import candles as _candles
-            import numpy as _np
-            q = parse_qs(urlparse(self.path).query)
-            g1 = lambda k, d=None: (q.get(k) or [d])[0]
-            try:
-                res = g1("res")
-                if not res or g1("a") in (None, "") or g1("b") in (None, ""):
-                    raise ValueError("the slots of a size over a stretch: res=<size>&a=<epoch ms>&b=<epoch ms>")
-                parts, pool = _candles.parts_of_eth(g1("eth") or "0")
-                sl = _XT.slots(_XT.Calendar.xnys(), int(g1("a")) * 1_000_000, int(g1("b")) * 1_000_000, res, parts, pool)
-                arr = _np.array([[s_ for s_, _e in sl], [e_ for _s, e_ in sl]], dtype=_np.int64).reshape(2, -1) // 1_000_000
-                body = arr.astype(_np.float64).tobytes()
-            except (ValueError, KeyError) as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-                return
+                got_ = json.loads(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{_cp}/asks", headers={"X-Orchard-Machine": "1"}), timeout=5).read()).get(_cn) or {}
+                fam_["asks"] += [dict(a, port=_cp) for a in got_.get("asks", [])]
+                fam_["done"] += [dict(a, port=_cp) for a in got_.get("done", [])]
             except Exception as e:
-                self._error(e)
+                fam_.setdefault("errors", {})[str(_cp)] = _said_of(e)
+        self._reply(json.dumps(out).encode(), code=200)
+
+    def _read_wants(self):   # THE CUBES AND THE FILES THIS PROGRAM'S READS ASKED FOR (2026-11-04, world.want, candle_store.want_file): this process's and each child's; the refresh asks it of the live server alone
+        import urllib.request
+        import candle_store as _cs
+        import world as _wd
+        cubes, files = dict(_wd.WANTS), set(_cs.WANTED_FILES)
+        for _f, _cp in (_POOL.ports() if _POOL is not None else []):
+            _got = json.loads(urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{_cp}/wants", headers={"X-Orchard-Machine": "1"}), timeout=5).read())   # the worker's own ask of its member, never one of the user's
+            cubes.update(_got["cubes"])
+            files.update(tuple(x) for x in _got["files"])
+        self._reply(json.dumps({"cubes": cubes, "files": sorted(files)}).encode(), code=200)
+
+    def _read_ring_video(self):   # THE VIDEO RING, read back (2026-10-28): /ring/video -> {machines}; /ring/video?machine=<name>[&from=<ms>&to=<ms>] -> {segments}; /ring/video?machine=<name>&segment=<name> -> the MP4 itself
+        from urllib.parse import urlparse, parse_qs
+        import ring as _ring
+        q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+        try:
+            if q.get("segment"):
+                segs = {s["name"]: s for s in _ring.video_segments(q.get("machine", ""))}
+                if q["segment"] not in segs:
+                    raise ValueError("no segment %s of machine %s" % (q["segment"], q.get("machine")))
+                body = (_ring.video_root() / q["machine"] / q["segment"]).read_bytes()
+                self.send_response(200); self.send_header("Content-Type", "video/mp4"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
                 return
-            self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            if q.get("machine"):
+                d = {"machine": _ring.machines().get(q["machine"]), "segments": _ring.video_segments(q["machine"], t0=int(q["from"]) if q.get("from") else None, t1=int(q["to"]) if q.get("to") else None)}
+            else:
+                d = {"machines": _ring.machines()}
+            self._reply(json.dumps(d).encode(), code=200)
+        except ValueError as ex:
+            self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+
+    def _read_ring(self):   # THE RING, read back (2026-10-27): /ring -> {browsers}; /ring?browser=<id>[&from=<ms>&to=<ms>] -> {browser, frames}; /ring?browser=<id>&frame=<name> -> the frame itself (library/ring.py; app/ring.html lays one out)
+        from urllib.parse import urlparse, parse_qs
+        import ring as _ring
+        q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+        try:
+            if q.get("frame"):
+                d = _ring.read(q.get("browser", ""), q["frame"])
+            elif q.get("browser"):
+                d = {"browser": _ring.browsers().get(q["browser"]), "frames": _ring.frames(q["browser"], t0=int(q["from"]) if q.get("from") else None, t1=int(q["to"]) if q.get("to") else None)}
+            else:
+                d = {"browsers": _ring.browsers()}
+            self._reply(json.dumps(d).encode(), code=200)
+        except ValueError as ex:
+            self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+
+    def _read_proving(self):   # WHAT A PROVING INSTANCE STANDS ON (2026-10-31): its moment and the code it runs (proving.code_stamp at its start) - a research bench is taken up again only while both are the checkout's and the world's as they are now
+        if not XT.frozen():
+            self._reply(json.dumps({"error": "not a proving instance"}).encode(), code=404)
             return
-        if self.path.startswith("/cadences"):              # THE CADENCES A CLUSTERING REFUSES: /cadences?res=<its candles' size>&sizes=1D,1W,1M -> {refused: {size: why in words, or null}} (exchange_time.cadence_refused)
-            from urllib.parse import urlparse, parse_qs
-            import exchange_time as _XT
-            q = parse_qs(urlparse(self.path).query)
-            res_ = (q.get("res") or [""])[0]
-            szs = [sz for sz in (q.get("sizes") or [""])[0].split(",") if sz]
-            try:
-                cal = _XT.Calendar.xnys()
-                self._reply(json.dumps({"res": res_, "refused": {sz: _XT.cadence_refused(cal, res_, sz) for sz in szs}}).encode(), code=200)
-            except ValueError as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        self._reply(json.dumps({"now": XT.now_ns() // 1_000_000, "code": _CODE_STAMP}).encode(), code=200)
+
+    def _read_edge(self):   # THE LIVE EDGE (2026-10-15: a cursor at its right end stands at the latest moment the market was trading in the parts shown - exchange_time.latest_traded, the chart's own live edge, never the clock itself): {"t": epoch ms, "again": ms before the feed may hold a newer candle, "now": THE INSTANCE'S NOW (epoch ms, exchange_time.now: the wall clock, or the moment ORCHARD_NOW pins), "frozen": whether that now stands still} - the page's one source of what moment it is
+        from urllib.parse import urlparse, parse_qs
+        import exchange_time as _XT
+        import candles as _candles
+        import candles_archive as _arc
+        q = parse_qs(urlparse(self.path).query)
+        parts, _pool = _candles.parts_of_eth((q.get("eth") or ["0"])[0])
+        now = _XT.now_ns()
+        t = _XT.latest_traded(_XT.Calendar.xnys(), now, parts)
+        self._reply(json.dumps({"t": t // 1_000_000, "again": _arc.FEED_LEN // 1_000_000, "now": now // 1_000_000, "frozen": _XT.frozen()}).encode(), code=200)
+
+    def _read_slots(self):   # THE SLOTS OF A SIZE OVER A STRETCH (the world program's step 4, 2026-10-13): every candle the one cut lays over [a, b) - a pane's slider walks them, its cursor one of them; binary: n starts then n ends, float64 epoch ms (exchange_time.slots is the bottom layer; the page lays nothing)
+        from urllib.parse import urlparse, parse_qs
+        import exchange_time as _XT
+        import candles as _candles
+        import numpy as _np
+        q = parse_qs(urlparse(self.path).query)
+        g1 = lambda k, d=None: (q.get(k) or [d])[0]
+        try:
+            res = g1("res")
+            if not res or g1("a") in (None, "") or g1("b") in (None, ""):
+                raise ValueError("the slots of a size over a stretch: res=<size>&a=<epoch ms>&b=<epoch ms>")
+            parts, pool = _candles.parts_of_eth(g1("eth") or "0")
+            sl = _XT.slots(_XT.Calendar.xnys(), int(g1("a")) * 1_000_000, int(g1("b")) * 1_000_000, res, parts, pool)
+            arr = _np.array([[s_ for s_, _e in sl], [e_ for _s, e_ in sl]], dtype=_np.int64).reshape(2, -1) // 1_000_000
+            body = arr.astype(_np.float64).tobytes()
+        except (ValueError, KeyError) as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             return
-        if self.path.startswith("/words"):                  # each size as a person says it (exchange_time.words): /words?sizes=1D,15m,126D
-            from urllib.parse import urlparse, parse_qs
-            import exchange_time as _XT
-            q = parse_qs(urlparse(self.path).query)
-            szs = [sz for sz in (q.get("sizes") or [""])[0].split(",") if sz]
-            try:
-                self._reply(json.dumps({"words": {sz: _XT.words(sz) for sz in szs}}).encode(), code=200)
-            except ValueError as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        except Exception as e:
+            self._error(e)
             return
-        if self.path.startswith("/calendar"):               # THE EXCHANGE'S SESSIONS (2026-10-09; since step 4 the page asks /slots and /words instead - a rig may still read the calendar's own facts here): each session's regular open and close and its trading day's start and end (ms) from `from` through today, and how many candles of each size in `sizes` a session holds - the page measures a window's place and length in trading time with them and computes none itself (exchange_time is the bottom layer)
-            from urllib.parse import urlparse, parse_qs
-            import exchange_time as _XT
-            q = parse_qs(urlparse(self.path).query)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_cadences(self):   # THE CADENCES A CLUSTERING REFUSES: /cadences?res=<its candles' size>&sizes=1D,1W,1M -> {refused: {size: why in words, or null}} (exchange_time.cadence_refused)
+        from urllib.parse import urlparse, parse_qs
+        import exchange_time as _XT
+        q = parse_qs(urlparse(self.path).query)
+        res_ = (q.get("res") or [""])[0]
+        szs = [sz for sz in (q.get("sizes") or [""])[0].split(",") if sz]
+        try:
             cal = _XT.Calendar.xnys()
-            frm, today = (q.get("from") or [cal.dates[0]])[0], _XT.begun_by(cal, _XT.now_ns())   # through the trading day begun by now (the calendar's today)
-            ks = [k for k, d in enumerate(cal.dates) if frm <= d and k <= today]
-            pre, op, cl, post = (a // 1_000_000 for a in _XT.day_parts(cal))
-            szs = [sz for sz in (q.get("sizes") or [""])[0].split(",") if sz]
-            self._reply(json.dumps({"dates": [cal.dates[k] for k in ks], "pre": [int(pre[k]) for k in ks], "post": [int(post[k]) for k in ks],
-                                    "words": {sz: _XT.words(sz) for sz in szs}}).encode(), code=200)   # each size as a person says it (exchange_time.words)
-            return
-        # THE WINDOW IS TWO MOMENTS (2026-10-12): the page asks for a window of n slots of a size ending at / starting at / around
-        # a moment (end=live: now; first=<ms>: the end of the slot holding the security's first moment), or names its own [a, b), and the server answers with
-        # the moments and, given the size menu, THE AUTOMATIC SIZE - the one with the most slots over the window that puts at most `max`
-        # there (exchange_time.pick, the real count by the cut). `min`: a window widened to hold at least that many slots of the size.
-        # /window?res&eth[&ticker=<the series>]&n|a&b&end=<ms|live>[&whole=1]|first=<ms>|start=<ms>|around=<ms>[&shift=<signed slots>&shift_size][&a&b][&sizes&max][&min]
-        # THE WINDOW KEEPS NO COUNT: a window laid at a moment (end, first, start, around) is as wide as a count of its own (n: a period's units) or as the view it
-        # moves (a and b: its slots of the size asked, counted here at the moment it is asked - the page keeps no count of its own); a and b alone are the window itself
-        if self.path.startswith("/window"):
-            from urllib.parse import urlparse, parse_qs
-            import exchange_time as _XT
-            import candles as _candles
-            q = parse_qs(urlparse(self.path).query)
-            g1 = lambda k, d=None: (q.get(k) or [d])[0]
-            try:
-                cal = _XT.Calendar.xnys()
-                res = g1("res", "1D")
-                parts, pool = _candles.parts_of_eth(g1("eth", "0"))
-                clock = _candles.series_clock(g1("ticker"))               # THE CLOCK OF THE SERIES (candles.series_clock, 2026-10-13): the wall clock for a listing that is active, the end of its life for one that has ended - its newest candle is laid from it (a 6M window of a name taken private in April ended at the market's newest slot and held its last week alone)
-                now = _XT.latest_traded(cal, clock, parts)                # THE LATEST MOMENT THE MARKET WAS TRADING by that clock, in the parts shown - never the clock itself (Monday 00:45: Friday's close)
-                ms = lambda v: int(v) * 1_000_000
-                live = False
-                given = lambda k: g1(k) not in (None, "")
-                anchored = any(given(k) for k in ("end", "first", "start", "around"))
-                if not anchored and given("a") and given("b"):
-                    a, b = ms(g1("a")), (now if g1("b") == "live" else ms(g1("b")))
-                    live, b_out = g1("b") == "live", b
-                    if live:                                                # the page's own live window is laid through the newest slot (its `n` counts that slot, drawn or not yet)
-                        nw = _XT.slot_at(cal, now - 1, res, parts, pool)
-                        if nw:
-                            b = nw[1]
+            self._reply(json.dumps({"res": res_, "refused": {sz: _XT.cadence_refused(cal, res_, sz) for sz in szs}}).encode(), code=200)
+        except ValueError as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+
+    def _read_words(self):   # each size as a person says it (exchange_time.words): /words?sizes=1D,15m,126D
+        from urllib.parse import urlparse, parse_qs
+        import exchange_time as _XT
+        q = parse_qs(urlparse(self.path).query)
+        szs = [sz for sz in (q.get("sizes") or [""])[0].split(",") if sz]
+        try:
+            self._reply(json.dumps({"words": {sz: _XT.words(sz) for sz in szs}}).encode(), code=200)
+        except ValueError as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+
+    def _read_calendar(self):   # THE EXCHANGE'S SESSIONS (2026-10-09; since step 4 the page asks /slots and /words instead - a rig may still read the calendar's own facts here): each session's regular open and close and its trading day's start and end (ms) from `from` through today, and how many candles of each size in `sizes` a session holds - the page measures a window's place and length in trading time with them and computes none itself (exchange_time is the bottom layer)
+        from urllib.parse import urlparse, parse_qs
+        import exchange_time as _XT
+        q = parse_qs(urlparse(self.path).query)
+        cal = _XT.Calendar.xnys()
+        frm, today = (q.get("from") or [cal.dates[0]])[0], _XT.begun_by(cal, _XT.now_ns())   # through the trading day begun by now (the calendar's today)
+        ks = [k for k, d in enumerate(cal.dates) if frm <= d and k <= today]
+        pre, op, cl, post = (a // 1_000_000 for a in _XT.day_parts(cal))
+        szs = [sz for sz in (q.get("sizes") or [""])[0].split(",") if sz]
+        self._reply(json.dumps({"dates": [cal.dates[k] for k in ks], "pre": [int(pre[k]) for k in ks], "post": [int(post[k]) for k in ks],
+                                "words": {sz: _XT.words(sz) for sz in szs}}).encode(), code=200)   # each size as a person says it (exchange_time.words)
+
+    # THE WINDOW IS TWO MOMENTS (2026-10-12): the page asks for a window of n slots of a size ending at / starting at / around
+    # a moment (end=live: now; first=<ms>: the end of the slot holding the security's first moment), or names its own [a, b), and the server answers with
+    # the moments and, given the size menu, THE AUTOMATIC SIZE - the one with the most slots over the window that puts at most `max`
+    # there (exchange_time.pick, the real count by the cut). `min`: a window widened to hold at least that many slots of the size.
+    # /window?res&eth[&ticker=<the series>]&n|a&b&end=<ms|live>[&whole=1]|first=<ms>|start=<ms>|around=<ms>[&shift=<signed slots>&shift_size][&a&b][&sizes&max][&min]
+    # THE WINDOW KEEPS NO COUNT: a window laid at a moment (end, first, start, around) is as wide as a count of its own (n: a period's units) or as the view it
+    # moves (a and b: its slots of the size asked, counted here at the moment it is asked - the page keeps no count of its own); a and b alone are the window itself
+    def _read_window(self):
+        from urllib.parse import urlparse, parse_qs
+        import exchange_time as _XT
+        import candles as _candles
+        q = parse_qs(urlparse(self.path).query)
+        g1 = lambda k, d=None: (q.get(k) or [d])[0]
+        try:
+            cal = _XT.Calendar.xnys()
+            res = g1("res", "1D")
+            parts, pool = _candles.parts_of_eth(g1("eth", "0"))
+            clock = _candles.series_clock(g1("ticker"))               # THE CLOCK OF THE SERIES (candles.series_clock, 2026-10-13): the wall clock for a listing that is active, the end of its life for one that has ended - its newest candle is laid from it (a 6M window of a name taken private in April ended at the market's newest slot and held its last week alone)
+            now = _XT.latest_traded(cal, clock, parts)                # THE LATEST MOMENT THE MARKET WAS TRADING by that clock, in the parts shown - never the clock itself (Monday 00:45: Friday's close)
+            ms = lambda v: int(v) * 1_000_000
+            live = False
+            given = lambda k: g1(k) not in (None, "")
+            anchored = any(given(k) for k in ("end", "first", "start", "around"))
+            if not anchored and given("a") and given("b"):
+                a, b = ms(g1("a")), (now if g1("b") == "live" else ms(g1("b")))
+                live, b_out = g1("b") == "live", b
+                if live:                                                # the page's own live window is laid through the newest slot (its `n` counts that slot, drawn or not yet)
+                    nw = _XT.slot_at(cal, now - 1, res, parts, pool)
+                    if nw:
+                        b = nw[1]
+            else:
+                if given("n") == (given("a") and given("b")):
+                    raise ValueError("a window laid at a moment names its count (n) or the view it moves (a and b): one of them")
+                if given("n"):
+                    n = int(g1("n"))
+                else:                                                   # AS WIDE AS THE VIEW IT MOVES: the view's slots of the size, begun in [a, b) - a live view's through the slot under way
+                    n = _XT.count(cal, ms(g1("a")), now if g1("b") == "live" else ms(g1("b")), res, parts, pool)
+                    if n < 1:
+                        raise ValueError("the view moved holds no slot of %s" % _XT.words(res))
+                anchor = {}
+                if g1("end") == "live" and not int(g1("shift", "0")):     # THROUGH THE NEWEST CANDLE (exchange_time.newest_window): the slot under way and n slots, or - a period button, whole=1 - the slot under way plus n whole slots before it
+                    anchor["end"] = None
+                    a, b = _XT.newest_window(cal, clock, n, res, parts, pool, whole=g1("whole", "0") == "1")
+                elif g1("end") not in (None, ""):
+                    anchor["end"] = now if g1("end") == "live" else ms(g1("end"))   # a stride counts from the latest traded moment itself (from the slot's end it would walk the slot's own future)
+                elif g1("first") not in (None, ""):                     # the window ending with the security's first slot (the page knows its first moment)
+                    s0 = _XT.slot_at(cal, ms(g1("first")), res, parts, pool)
+                    if s0 is None:
+                        raise ValueError("no slot holds the first moment asked")
+                    anchor["end"] = s0[1]
+                elif g1("start") not in (None, ""):
+                    anchor["start"] = ms(g1("start"))
                 else:
-                    if given("n") == (given("a") and given("b")):
-                        raise ValueError("a window laid at a moment names its count (n) or the view it moves (a and b): one of them")
-                    if given("n"):
-                        n = int(g1("n"))
-                    else:                                                   # AS WIDE AS THE VIEW IT MOVES: the view's slots of the size, begun in [a, b) - a live view's through the slot under way
-                        n = _XT.count(cal, ms(g1("a")), now if g1("b") == "live" else ms(g1("b")), res, parts, pool)
-                        if n < 1:
-                            raise ValueError("the view moved holds no slot of %s" % _XT.words(res))
-                    anchor = {}
-                    if g1("end") == "live" and not int(g1("shift", "0")):     # THROUGH THE NEWEST CANDLE (exchange_time.newest_window): the slot under way and n slots, or - a period button, whole=1 - the slot under way plus n whole slots before it
-                        anchor["end"] = None
-                        a, b = _XT.newest_window(cal, clock, n, res, parts, pool, whole=g1("whole", "0") == "1")
-                    elif g1("end") not in (None, ""):
-                        anchor["end"] = now if g1("end") == "live" else ms(g1("end"))   # a stride counts from the latest traded moment itself (from the slot's end it would walk the slot's own future)
-                    elif g1("first") not in (None, ""):                     # the window ending with the security's first slot (the page knows its first moment)
-                        s0 = _XT.slot_at(cal, ms(g1("first")), res, parts, pool)
-                        if s0 is None:
-                            raise ValueError("no slot holds the first moment asked")
-                        anchor["end"] = s0[1]
-                    elif g1("start") not in (None, ""):
-                        anchor["start"] = ms(g1("start"))
-                    else:
-                        anchor["around"] = ms(g1("around"))
-                    sh = int(g1("shift", "0"))
-                    if sh and anchor.get("end") is not None:                # A STRIDE MOVES THE END MOMENT by |shift| slots of shift_size, keeping its place inside its slot (exchange_time.stride): a stride back and the same one forward return to it (laid as a window edge it lost the place, and a stride back from a live window took two forward while the market traded)
-                        anchor["end"] = _XT.stride(cal, anchor["end"], sh, g1("shift_size", res), parts, pool)
-                    tk_w = g1("ticker")
-                    if anchor.get("end") is not None and tk_w and tk_w in _candles.dq._load()["by_t"]:   # THE START IS A WALL (2026-11-10, the suite's 'start is a wall' honest at last: a step back at the wall laid the window 21 days before the first candle, and the step had read before the reply came): a window asked by its end never ends before the security's first slot - it is laid at the wall, the window ending with that slot (as `first` asks it); the left mirror of a live window holding the slots that exist
-                        f_w = _candles.first_moment(tk_w, res, parts, pool)   # the security's first candle of the size (the drag's left wall: one fact)
-                        s_w = _XT.slot_at(cal, ms(f_w), res, parts, pool) if f_w is not None else None
-                        if s_w is not None and anchor["end"] < s_w[1]:
-                            anchor["end"] = s_w[1]
-                    if anchor.get("end", 0) is not None:
-                        a, b = _XT.window(cal, res, n, parts, pool, **anchor)
-                    b_out = anchor["end"] if anchor.get("end") is not None else b   # AN ASK THAT NAMES ITS END KEEPS IT AS THE WINDOW'S END (the slots drawn are those begun in it, the one holding the end as it stands there); one laid from its start or its middle ends with its last slot
-                    nw = _XT.slot_at(cal, now - 1, res, parts, pool)       # THE NEWEST SLOT of the size: the one holding the latest traded moment
-                    live = b_out > (nw[0] if nw else now - 1)              # A WINDOW REACHING THE NEWEST SLOT IS LIVE (as a drag to the newest candle makes it): its end lies in that slot or after it - through the newest candle, refreshed as it forms; judged on the window, never on how it was asked
-                    if live and nw and not (g1("end") == "live" and not sh):   # A LIVE WINDOW IS n SLOTS THROUGH THE NEWEST SLOT (its end the newest slot's own end, so a stride back and forward lands on the same n)
-                        a, b = _XT.back(cal, nw[1], n, res, parts, pool), nw[1]
-                if live and b > now:                                        # A LIVE WINDOW HOLDS THE SLOTS THAT EXIST (2026-11-03): a period's unit under way reaches past now (6M in November = through Dec 1), so the pick and the count ran over
-                    b = now                                                 # the calendar's future (293 slots at 4h, 256 of them real) and a jump keeping the count grew the window; the stretch ends at now - the slots begun by now
-                counts = None
-                szs = [sz for sz in (g1("sizes") or "").split(",") if sz]
-                if szs:
-                    res, counts = _XT.pick(cal, a, b, szs, int(g1("max", "300")), parts, pool)
-                if live:                                                    # the end served is the newest slot's end at the size laid (the slot under way, drawn with what is known so far)
-                    nw2 = _XT.slot_at(cal, now - 1, res, parts, pool)
-                    if nw2 and nw2[1] > b:
-                        b = nw2[1]
-                least = int(g1("min", "0"))
-                if least and _XT.count(cal, a, b, res, parts, pool) < least:
-                    a = _XT.back(cal, b, least, res, parts, pool)
-                self._reply(json.dumps({"a": a // 1_000_000, "b": "live" if live else b_out // 1_000_000, "end": b // 1_000_000, "now": now // 1_000_000, "res": res, "counts": counts,
-                                        "n": _XT.count(cal, a, b, res, parts, pool)}).encode(), code=200)   # end: the window laid, a moment even when live (the slot under way's end); now: the latest traded moment it was laid by; n: the window's slots by the cut (the count the arrows keep - the drawn candles may be fewer while the feed trails the clock)
-            except (ValueError, KeyError) as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._error(e)
+                    anchor["around"] = ms(g1("around"))
+                sh = int(g1("shift", "0"))
+                if sh and anchor.get("end") is not None:                # A STRIDE MOVES THE END MOMENT by |shift| slots of shift_size, keeping its place inside its slot (exchange_time.stride): a stride back and the same one forward return to it (laid as a window edge it lost the place, and a stride back from a live window took two forward while the market traded)
+                    anchor["end"] = _XT.stride(cal, anchor["end"], sh, g1("shift_size", res), parts, pool)
+                tk_w = g1("ticker")
+                if anchor.get("end") is not None and tk_w and tk_w in _candles.dq._load()["by_t"]:   # THE START IS A WALL (2026-11-10, the suite's 'start is a wall' honest at last: a step back at the wall laid the window 21 days before the first candle, and the step had read before the reply came): a window asked by its end never ends before the security's first slot - it is laid at the wall, the window ending with that slot (as `first` asks it); the left mirror of a live window holding the slots that exist
+                    f_w = _candles.first_moment(tk_w, res, parts, pool)   # the security's first candle of the size (the drag's left wall: one fact)
+                    s_w = _XT.slot_at(cal, ms(f_w), res, parts, pool) if f_w is not None else None
+                    if s_w is not None and anchor["end"] < s_w[1]:
+                        anchor["end"] = s_w[1]
+                if anchor.get("end", 0) is not None:
+                    a, b = _XT.window(cal, res, n, parts, pool, **anchor)
+                b_out = anchor["end"] if anchor.get("end") is not None else b   # AN ASK THAT NAMES ITS END KEEPS IT AS THE WINDOW'S END (the slots drawn are those begun in it, the one holding the end as it stands there); one laid from its start or its middle ends with its last slot
+                nw = _XT.slot_at(cal, now - 1, res, parts, pool)       # THE NEWEST SLOT of the size: the one holding the latest traded moment
+                live = b_out > (nw[0] if nw else now - 1)              # A WINDOW REACHING THE NEWEST SLOT IS LIVE (as a drag to the newest candle makes it): its end lies in that slot or after it - through the newest candle, refreshed as it forms; judged on the window, never on how it was asked
+                if live and nw and not (g1("end") == "live" and not sh):   # A LIVE WINDOW IS n SLOTS THROUGH THE NEWEST SLOT (its end the newest slot's own end, so a stride back and forward lands on the same n)
+                    a, b = _XT.back(cal, nw[1], n, res, parts, pool), nw[1]
+            if live and b > now:                                        # A LIVE WINDOW HOLDS THE SLOTS THAT EXIST (2026-11-03): a period's unit under way reaches past now (6M in November = through Dec 1), so the pick and the count ran over
+                b = now                                                 # the calendar's future (293 slots at 4h, 256 of them real) and a jump keeping the count grew the window; the stretch ends at now - the slots begun by now
+            counts = None
+            szs = [sz for sz in (g1("sizes") or "").split(",") if sz]
+            if szs:
+                res, counts = _XT.pick(cal, a, b, szs, int(g1("max", "300")), parts, pool)
+            if live:                                                    # the end served is the newest slot's end at the size laid (the slot under way, drawn with what is known so far)
+                nw2 = _XT.slot_at(cal, now - 1, res, parts, pool)
+                if nw2 and nw2[1] > b:
+                    b = nw2[1]
+            least = int(g1("min", "0"))
+            if least and _XT.count(cal, a, b, res, parts, pool) < least:
+                a = _XT.back(cal, b, least, res, parts, pool)
+            self._reply(json.dumps({"a": a // 1_000_000, "b": "live" if live else b_out // 1_000_000, "end": b // 1_000_000, "now": now // 1_000_000, "res": res, "counts": counts,
+                                    "n": _XT.count(cal, a, b, res, parts, pool)}).encode(), code=200)   # end: the window laid, a moment even when live (the slot under way's end); now: the latest traded moment it was laid by; n: the window's slots by the cut (the count the arrows keep - the drawn candles may be fewer while the feed trails the clock)
+        except (ValueError, KeyError) as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        except Exception as e:
+            self._error(e)
+
+    # WHAT A (WINDOW, SIZE) PAIR WOULD NEED (2026-10-13: the impossible and the too heavy greyed, with the reason):
+    # /fit?name=<measure>&set&floor&b=<ms>&win=<signed size>|&a&b&sizes=1m,5m,..&eth[&cw=<size>] -> {size: {slots, names, bytes, ok, why}}
+    def _read_fit(self):
+        from urllib.parse import urlparse, parse_qs
+        import derivations
+        import comove as _cmv
+        import exchange_time as _XT
+        import candles as _candles
+        import world as _world
+        import dataset_query as _dq
+        q = parse_qs(urlparse(self.path).query)
+        g1 = lambda k, d=None: (q.get(k) or [d])[0]
+        try:
+            name = g1("name") or "return"
+            kind = g1("set") or "sp500"
+            floor = float(g1("floor") or "50000000")
+            eth = g1("eth") or "0"
+            cw = (int(g1("cw")), g1("cwres") or None) if g1("cw") else None    # the crowd window: a count of candles of its own size (cwres; absent: the measure's)
+            cal = _XT.Calendar.xnys()
+            parts, pool = _candles.parts_of_eth(eth)
+            out = {}
+            for size in [x for x in (g1("sizes") or _dq.SIZE).split(",") if x]:
+                a, b = _stretch(q, size, eth)
+                slots = _XT.count(cal, a, b, size, parts, pool)                   # the window's own candles of this size: those begun in it
+                n, m, nbytes, view = _world.fit(_dq._load(), kind, floor, size, derivations._reach(name, cal, a, b, size, parts, (cw[0], cw[1] or size) if cw else None, _dq._load()), b, parts)
+                why = None
+                if slots < 1:
+                    why = "no candle of this size lies in the window"
+                elif name == "cluster" and slots - 1 < _cmv.CMV_MIN_OVERLAP:   # the clustering's floor (comove.CMV_MIN_OVERLAP returns inside the window): a shorter window clusters nothing - greyed, with the count
+                    why = "the clustering needs %d returns inside the window, this size gives %d" % (_cmv.CMV_MIN_OVERLAP, max(0, slots - 1))
+                elif nbytes > _world.KEPT_BUDGET:
+                    why = "too heavy: %.1f GB of candles over the measure's reach, the kept budget is %.0f GB" % (nbytes / 1e9, _world.KEPT_BUDGET / 1e9)
+                out[size] = {"slots": slots, "names": n, "reach": m, "bytes": nbytes, "ok": why is None, "why": why}
+            self._reply(json.dumps(out).encode(), code=200)
+        except (ValueError, KeyError) as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        except Exception as e:
+            self._error(e)
+
+    # Data freshness, surfaced so the browser can SHOW it: the status refresh.py DERIVES from real state
+    # (store completeness, the dataset's through-date, the worker's phase/progress, the last error) and
+    # writes at every transition; served back as-is.
+    def _read_datastatus(self):
+        try:
+            import candles_archive as _arc
+            import brokers
+            body = json.dumps(dict(refresh.reach() if _VERIFY else refresh.served(), brokers=brokers.offered(), alerts=_alerts(), events_at=_events_at(), feed_behind=XT.words(_arc.FEED_BEHIND), feed_delay_ms=_arc.FEED_DELAY // 1_000_000, settle_ms=_arc.SETTLED_AFTER // 1_000_000)).encode()   # what each broker thing needs, given or the reason (brokers.offered: the page greys what is not given, learning a change with this poll), the alert bar, the moment the events feed last learned something (_events_at: the page reads /events again when it moved), how far the feed trails the market (the one fact: in words for the reader, in milliseconds for the page's clock) and how long past a part's end its candles keep arriving ride the status poll; the refresh's process derives and writes the status with its work; a verify instance does no data work, so it serves where its data reaches (refresh.reach), derived here
+        except Exception as e:
+            body = json.dumps({"state": "unknown", **_said.refused({"where": "status", "msg": _said_of(e)})}).encode()
+        self._reply(body, code=200)
+
+    # MEMBERSHIP + METADATA — what the browser holds instead of a price matrix (every price fact it
+    # shows is served: /candles, /derive, /backtest, ...). /members?set=sp500|expanded[&floor=] -> the
+    # kept data's life + every record in the universe on at least one trading day (identity facts: t, name, sector +
+    # sector_src, gics, sic, type, kind, shares, eps, earn, first, last - the record's life as moments; no market cap:
+    # computed by /derive); &at=<epoch ms> -> the ids whose membership holds as of that moment (the trading day begun before it)
+    # on that day (the umask at i); ?names=A,B,C -> the metadata of specific names (benchmarks, the
+    # watchlist, any-name search; a name the dataset lacks is absent). Cached per dataset version.
+    # ?find=<typed text> -> the security the text names (dataset_query.resolve: an id, the holder of the ticker exactly, else of its
+    # upper case, else its last carrier; none = absent). ?held=SPY,QQQ -> {ticker: the id of the security holding it today}.
+    def _read_members(self):
+        from urllib.parse import urlparse, parse_qs
+        import dataset_query
+        q = parse_qs(urlparse(self.path).query)
+        names = [t for t in (q.get("names") or [""])[0].split(",") if t.strip()]
+        find = (q.get("find") or [""])[0]
+        held = [t for t in (q.get("held") or [""])[0].split(",") if t]
+        shown = [t for t in (q.get("tickers") or [""])[0].split(",") if t]
+        try:
+            if shown:                                           # ?tickers=<ids> -> the ticker each is shown by (dataset_query.tickers_of): a saved list keeps ids, a person reads tickers
+                body = json.dumps({"tickers": dataset_query.tickers_of(shown)}).encode("utf-8")
+            elif held:                                            # ?held=SPY,QQQ,XLK -> the permanent ids of the securities holding the tickers the PAGE names (its benchmarks, its sector panes): an edge, asked once at boot
+                body = json.dumps({"held": {t: dataset_query.holder_of(t) for t in held}}).encode("utf-8")
+            elif find:
+                tk = dataset_query.resolve(find)
+                if tk:
+                    body = dataset_query.members_named([tk])
+                else:                                    # a name the world does not have: in words
+                    body = json.dumps({"members": [], "said": str(dataset_query.NoSuchSecurity(find))}).encode("utf-8")
+            elif names:
+                body = dataset_query.members_named(names)
+            else:
+                kind = (q.get("set") or ["sp500"])[0]
+                floor = float((q.get("floor") or ["50000000"])[0])
+                at = (q.get("at") or [None])[0]
+                body = dataset_query.members(kind, floor, None if at in (None, "") else int(at) * 1_000_000)
+        except ValueError as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
             return
-        # WHAT A (WINDOW, SIZE) PAIR WOULD NEED (2026-10-13: the impossible and the too heavy greyed, with the reason):
-        # /fit?name=<measure>&set&floor&b=<ms>&win=<signed size>|&a&b&sizes=1m,5m,..&eth[&cw=<size>] -> {size: {slots, names, bytes, ok, why}}
-        if self.path.startswith("/fit"):
-            from urllib.parse import urlparse, parse_qs
-            import derivations
-            import comove as _cmv
+        except FileNotFoundError as e:
+            self._no_dataset(e)
+            return
+        except Exception as e:
+            self._error(e)
+            return
+        self._reply(body, code=200)
+
+    # THE candle service: OHLCV+vw at ANY resolution, from the ONE binary source (dataset.bin daily,
+    # unmasked full history; the minute store intraday) via one bucketer. The browser asks for a res and
+    # renders what it gets, aggregating nothing — this collapses the four client render forks.
+    # /candles?ticker=<id>&res=<size>&t0=<epoch ms>&t1=<epoch ms>&eth=0|1|collapse
+    # (the per-candle off-exchange split is an INDICATOR now — /indicators&ind=offex:20b — not a candle flag)
+    def _read_candles(self):
+        from urllib.parse import urlparse, parse_qs
+        import candles as _candles, derivations
+        q = parse_qs(urlparse(self.path).query)
+        tk = (q.get("ticker") or [""])[0]
+        res = (q.get("res") or ["1D"])[0]
+        t0, t1 = XT.window_asked(q)
+        eth = (q.get("eth") or ["0"])[0]
+        job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (intraday months) -> /progress fills a real bar
+        prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
+        group = (q.get("group") or [None])[0]         # a GROUP average (treemap sector / co-move cluster header): group=<label>&tickers=A,B,C&set=sp500|expanded — the server computes the equal-weight index (candles.group_candles), the browser draws it like any other candles
+        own = (q.get("own") or [None])[0]             # an OWN-MOVES lens (viz/comove.py): own=rspy|rall|rclu|rpair -> the residual price path as closes-only candles (daily family only; the ONE candle path, candles.candles(own=)), + the lens's metadata under "own"
+        def newest(rows):                              # THE REPLY HOLDS THE NEWEST CANDLE (2026-10-12): the stretch asked reaches the latest traded moment, so its last candle is the newest the data has - a drag reaching it makes the window live
+            if not rows:
+                return False
+            import exchange_time as _XT
+            cal = _XT.Calendar.xnys()
+            parts, pool = _candles.parts_of_eth(eth)
+            return t1 is None or t1 >= _XT.latest_traded(cal, _candles.series_clock(tk), parts)   # THE ASK REACHED THE LATEST TRADED MOMENT BY THE SERIES' CLOCK (candles.series_clock: the wall clock, or the end of an ended security's life): whatever candle it holds last is the newest there is (the feed trails the clock; at a size shorter than its lag the newest candle ends before now, so the candle's own end cannot say)
+        try:
+            with _candles.unread_noted() as unread:   # THE SESSION UNDER WAY NOT READ, NOTED BY THE READ (candles.unread_noted): said in the reply beside the candles
+                if own is not None:
+                    import comove as _cmv
+                    if not tk:
+                        raise RuntimeError("no ticker")
+                    rows = _candles.candles(tk, res, t0, t1, eth, own=own, progress=prog)
+                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth)), "own": _cmv.own_meta(tk, own, res), "unread": unread.said()}).encode(), code=200)
+                    return
+                if group is not None:
+                    import group_line as _gl
+                    g = _group_of(q)
+                    rows = _gl.candles(g["recipe"], g["avg"], res, t0, t1, eth)   # the group's line from the world matrix, one rule at every size (its past, 100 at the open of the candle it is bought at)
+                    self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _gl.first_moment(g["recipe"], g["avg"], res, _candles.parts_of_eth(eth)[0], rows=rows, t0=t0), **_gl.header(g["recipe"], _candles.parts_of_eth(eth)[0]), "born": g["born"] // 1_000_000, "bought": g["bought"] // 1_000_000, "chosen": g["chosen"] // 1_000_000, "recipe": (q.get("recipe") or [""])[0], "avg": g["avg"], "others": _gl.others_word(g["recipe"], _candles.parts_of_eth(eth)[0]), "unread": unread.said()}).encode(), code=200)   # avg: how the line holds its members (THE TITLE SAYS HOW THE LINE HOLDS ITS NAMES, 2026-11-03); members, since, unshown: the header's - the members in force at the moment chosen, read from the members both panes draw by (group_line.header)
+                    return
+                if not tk:
+                    raise RuntimeError("no ticker")
+                rows = _candles.candles(tk, res, t0, t1, eth, progress=prog)
+                opens = None
+                if (q.get("opens") or [""])[0] == "1":                # THE MOMENT EACH CANDLE'S OPEN WAS SET (2026-11-07): the matcher's own (matcher.open_moments), for a reader that holds a fill against it
+                    import matcher as _mt, timeline as _tl, exchange_time as _xt
+                    opens = [None if m_ is None else m_ // 1_000_000 for m_ in _mt.open_moments(tk, [(r_["t"] * 1_000_000, r_["tEnd"] * 1_000_000) for r_ in rows], _tl.Truncated(_tl.StoreSource(), _xt.Calendar.xnys(), _xt.now_ns()), _xt.Calendar.xnys())]   # the records as known now, as the engine reads them
+                self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "opens": opens, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth)), "unread": unread.said()}).encode(), code=200)
+        except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens, an unknown lens, a name not in the dataset) — the caller's error, said plainly
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        except Exception as e:
+            self._error(e)
+        finally:
+            derivations._progdone(job)
+
+    # THE TRADE STRIP (2026-10-03): the page names each source's trades on screen (row key: a, b, pct; ...) and
+    # whether a run of one sign merges; the streaks and the row's total come back (trades.strip).
+    # /strip?merge=1&rows=chip3:0,4,2.5;6,9,-1.25|strategy:
+    def _read_strip(self):
+        from urllib.parse import urlparse, parse_qs
+        import trades as _trd
+        q = parse_qs(urlparse(self.path).query)
+        try:
+            merge = (q.get("merge") or ["1"])[0] == "1"
+            out = {}
+            for row in [r for r in (q.get("rows") or [""])[0].split("|") if r]:
+                key, _, body = row.partition(":")
+                bands = []
+                for band in [b for b in body.split(";") if b]:
+                    got = band.split(",")
+                    bands.append((int(got[0]), int(got[1])) + tuple(float(x) for x in got[2:]))
+                out[key] = _trd.strip(bands, merge)
+            self._reply(json.dumps({"rows": out}).encode(), code=200)
+        except ValueError as e:
+            self._reply(json.dumps({"error": "a strip row is key:a,b,pct;... - %s" % e}).encode(), code=400)
+
+    # INDICATORS (L2): server-computed values per candle, for the SAME (ticker|group, res, window) as
+    # /candles — arrays aligned to the candle index. ind=ema:20b,ema:200d,rsi:14b,atr:14d,macd:12,26,9b
+    # (unit b = candles at this res, d = sessions; see viz/indicators.py for the contract).
+    def _read_gains(self):   # THE WINDOW'S GAINS, ONE REPLY ADDRESSED BY THE WINDOW (2026-10-29, the sector stack re-sorting row by row as twelve replies landed): series=<address>;<address>... - each series exactly as /candles addresses it (ticker or group recipe, res, eth, own), without a stretch - and the window t0= / t1= in moments; each series' gain over the window's candles (the first candle's open -> the last close), SPY's over the same candles, the excess, and the order of the series by excess (highest first, none last)
+        from urllib.parse import urlparse, parse_qs
+        import indicators as _ind
+        q = parse_qs(urlparse(self.path).query)
+        t0, t1 = XT.window_asked(q)
+        try:
+            items = []
+            for piece in [p for p in (q.get("series") or [""])[0].split(";") if p]:
+                sq = parse_qs(piece)
+                g = lambda k: (sq.get(k) or [None])[0]
+                items.append((g("ticker"), _group_of(sq) if g("recipe") else None, g("res") or "1D", g("eth") or "0", g("own")))
+            if not items:
+                raise RuntimeError("no series (series=)")
+            rows = _ind.window_gains_of(items, t0, t1)
+            self._reply(json.dumps({"rows": rows, "order": _ind.ranked(rows)}).encode(), code=200)
+        except Exception as e:
+            self._error(e)
+
+    def _read_indicators(self):
+        from urllib.parse import urlparse, parse_qs
+        import indicators as _ind
+        import re as _re
+        import derivations
+        q = parse_qs(urlparse(self.path).query)
+        specs = [s for s in _re.split(r",(?=[a-z$(])", (q.get("ind") or [""])[0]) if s.strip()]   # a new spec starts at a comma before a letter: a name begins with one, a parameter list (macd:12,26,9) never does - and a spec may have no parameters at all (wiggle, rvwap)
+        tk = (q.get("ticker") or [""])[0]
+        res = (q.get("res") or ["1D"])[0]
+        t0, t1 = XT.window_asked(q)
+        eth = (q.get("eth") or ["0"])[0]
+        group = (q.get("group") or [None])[0]
+        i0 = (q.get("i0") or [None])[0]               # the client's VISIBLE bar range, for window-relative specs (range VWAP): the server computes over exactly those bars
+        i1 = (q.get("i1") or [None])[0]
+        own = (q.get("own") or [None])[0]             # the series' own-moves lens (same address as /candles?own=): the indicators run over the OWN closes
+        job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (CMF fine over daily-family candles) -> /progress fills a real bar
+        prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
+        try:
+            if not specs:
+                raise RuntimeError("no indicator specs (ind=)")
+            if group is not None:
+                out = _ind.indicators(specs, group=_group_of(q), res=res, t0=t0, t1=t1, i0=i0, i1=i1, progress=prog)
+                self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
+                return
+            if not tk:
+                raise RuntimeError("no ticker")
+            out = _ind.indicators(specs, ticker=tk, res=res, t0=t0, t1=t1, eth=eth, i0=i0, i1=i1, progress=prog, own=own)
+            self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
+        except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens) — said plainly
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        except Exception as e:
+            self._error(e)
+        finally:
+            derivations._progdone(job)
+
+    # PROFILES (L2): the volume-at-price / impact / $-at-VWAP profile of the VISIBLE candles i0..i1, out of
+    # the finest candles stored under them, and the positioning-ledger family (the whole history through the
+    # last visible candle, binned at the client's dollar step). Same series address as /candles.
+    # /profile?<series>&src=vol|walls|vwapd|flow|flownet|flownetfar|flowboth&i0&i1&nbins&dollar&inv&dstep
+    def _read_profile(self):
+        from urllib.parse import urlparse, parse_qs
+        import profiles as _prof
+        import derivations
+        q = parse_qs(urlparse(self.path).query)
+        g1 = lambda k, d=None: (q.get(k) or [d])[0]
+        tk = g1("ticker", "")
+        res, eth, group = g1("res", "1D"), g1("eth", "0"), g1("group")
+        t0, t1 = XT.window_asked(q)
+        src = g1("src", "vol")
+        i0, i1 = g1("i0"), g1("i1")
+        nbins = int(g1("nbins", "64")); dollar = g1("dollar", "0") == "1"; inv = g1("inv", "0") == "1"
+        dstep = float(g1("dstep")) if g1("dstep") not in (None, "") else None
+        own = g1("own")                               # the series' own-moves lens (same address as /candles?own=): refused — volume-at-price is a raw-price fact and cannot sit on a residual axis
+        job = g1("job")                               # progress for the trading days the store lacks, asked cold
+        prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
+        try:
+            if group is not None:
+                out = _prof.profile(src, group=_group_of(q), res=res, t0=t0, t1=t1, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep)
+                self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
+                return
+            if not tk:
+                raise RuntimeError("no ticker")
+            out = _prof.profile(src, ticker=tk, res=res, t0=t0, t1=t1, eth=eth, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, progress=prog, own=own)
+            self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
+        except ValueError as e:                        # a request that cannot mean anything (a profile over an own-moves series) — said plainly
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        except Exception as e:
+            self._error(e)
+        finally:
+            derivations._progdone(job)
+
+    # The SETUP SCREEN (the List panel's "setup" metric): the breakout detector's live state at day i over the
+    # universe or an explicit names list — viz/tape.setup_screen over the same matrix the engine trades.
+    # /setups?i=<dayIdx>&w=<window>[&names=A,B,C]
+    def _read_setups(self):   # THE SETUP SCREEN ON THE MATRIX (step 4c): /setups?b=<ms>&win=<signed size>&res=<size>[&names=] - the List's window at its size, the detector's spans in candles of that size before it
+        from urllib.parse import urlparse, parse_qs
+        import tape as _tape
+        q = parse_qs(urlparse(self.path).query)
+        try:
+            import dataset_query as _dq
             import exchange_time as _XT
             import candles as _candles
             import world as _world
-            import dataset_query as _dq
-            q = parse_qs(urlparse(self.path).query)
-            g1 = lambda k, d=None: (q.get(k) or [d])[0]
-            try:
-                name = g1("name") or "return"
-                kind = g1("set") or "sp500"
-                floor = float(g1("floor") or "50000000")
-                eth = g1("eth") or "0"
-                cw = (int(g1("cw")), g1("cwres") or None) if g1("cw") else None    # the crowd window: a count of candles of its own size (cwres; absent: the measure's)
-                cal = _XT.Calendar.xnys()
-                parts, pool = _candles.parts_of_eth(eth)
-                out = {}
-                for size in [x for x in (g1("sizes") or _dq.SIZE).split(",") if x]:
-                    a, b = _stretch(q, size, eth)
-                    slots = _XT.count(cal, a, b, size, parts, pool)                   # the window's own candles of this size: those begun in it
-                    n, m, nbytes, view = _world.fit(_dq._load(), kind, floor, size, derivations._reach(name, cal, a, b, size, parts, (cw[0], cw[1] or size) if cw else None, _dq._load()), b, parts)
-                    why = None
-                    if slots < 1:
-                        why = "no candle of this size lies in the window"
-                    elif name == "cluster" and slots - 1 < _cmv.CMV_MIN_OVERLAP:   # the clustering's floor (comove.CMV_MIN_OVERLAP returns inside the window): a shorter window clusters nothing - greyed, with the count
-                        why = "the clustering needs %d returns inside the window, this size gives %d" % (_cmv.CMV_MIN_OVERLAP, max(0, slots - 1))
-                    elif nbytes > _world.KEPT_BUDGET:
-                        why = "too heavy: %.1f GB of candles over the measure's reach, the kept budget is %.0f GB" % (nbytes / 1e9, _world.KEPT_BUDGET / 1e9)
-                    out[size] = {"slots": slots, "names": n, "reach": m, "bytes": nbytes, "ok": why is None, "why": why}
-                self._reply(json.dumps(out).encode(), code=200)
-            except (ValueError, KeyError) as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._error(e)
-            return
-        if self.path.startswith("/datastatus"):
-            try:
-                import candles_archive as _arc
-                import brokers
-                body = json.dumps(dict(refresh.reach() if _VERIFY else refresh.served(), brokers=brokers.offered(), alerts=_alerts(), events_at=_events_at(), feed_behind=XT.words(_arc.FEED_BEHIND), feed_delay_ms=_arc.FEED_DELAY // 1_000_000, settle_ms=_arc.SETTLED_AFTER // 1_000_000)).encode()   # what each broker thing needs, given or the reason (brokers.offered: the page greys what is not given, learning a change with this poll), the alert bar, the moment the events feed last learned something (_events_at: the page reads /events again when it moved), how far the feed trails the market (the one fact: in words for the reader, in milliseconds for the page's clock) and how long past a part's end its candles keep arriving ride the status poll; the refresh's process derives and writes the status with its work; a verify instance does no data work, so it serves where its data reaches (refresh.reach), derived here
-            except Exception as e:
-                body = json.dumps({"state": "unknown", **_said.refused({"where": "status", "msg": _said_of(e)})}).encode()
-            self._reply(body, code=200)
-            return
-        # MEMBERSHIP + METADATA — what the browser holds instead of a price matrix (every price fact it
-        # shows is served: /candles, /derive, /backtest, ...). /members?set=sp500|expanded[&floor=] -> the
-        # kept data's life + every record in the universe on at least one trading day (identity facts: t, name, sector +
-        # sector_src, gics, sic, type, kind, shares, eps, earn, first, last - the record's life as moments; no market cap:
-        # computed by /derive); &at=<epoch ms> -> the ids whose membership holds as of that moment (the trading day begun before it)
-        # on that day (the umask at i); ?names=A,B,C -> the metadata of specific names (benchmarks, the
-        # watchlist, any-name search; a name the dataset lacks is absent). Cached per dataset version.
-        # ?find=<typed text> -> the security the text names (dataset_query.resolve: an id, the holder of the ticker exactly, else of its
-        # upper case, else its last carrier; none = absent). ?held=SPY,QQQ -> {ticker: the id of the security holding it today}.
-        if self.path.startswith("/members"):
-            from urllib.parse import urlparse, parse_qs
-            import dataset_query
-            q = parse_qs(urlparse(self.path).query)
-            names = [t for t in (q.get("names") or [""])[0].split(",") if t.strip()]
-            find = (q.get("find") or [""])[0]
-            held = [t for t in (q.get("held") or [""])[0].split(",") if t]
-            shown = [t for t in (q.get("tickers") or [""])[0].split(",") if t]
-            try:
-                if shown:                                           # ?tickers=<ids> -> the ticker each is shown by (dataset_query.tickers_of): a saved list keeps ids, a person reads tickers
-                    body = json.dumps({"tickers": dataset_query.tickers_of(shown)}).encode("utf-8")
-                elif held:                                            # ?held=SPY,QQQ,XLK -> the permanent ids of the securities holding the tickers the PAGE names (its benchmarks, its sector panes): an edge, asked once at boot
-                    body = json.dumps({"held": {t: dataset_query.holder_of(t) for t in held}}).encode("utf-8")
-                elif find:
-                    tk = dataset_query.resolve(find)
-                    if tk:
-                        body = dataset_query.members_named([tk])
-                    else:                                    # a name the world does not have: in words
-                        body = json.dumps({"members": [], "said": str(dataset_query.NoSuchSecurity(find))}).encode("utf-8")
-                elif names:
-                    body = dataset_query.members_named(names)
-                else:
-                    kind = (q.get("set") or ["sp500"])[0]
-                    floor = float((q.get("floor") or ["50000000"])[0])
-                    at = (q.get("at") or [None])[0]
-                    body = dataset_query.members(kind, floor, None if at in (None, "") else int(at) * 1_000_000)
-            except ValueError as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-                return
-            except FileNotFoundError as e:
-                self._no_dataset(e)
-                return
-            except Exception as e:
-                self._error(e)
-                return
-            self._reply(body, code=200)
-            return
-        # THE candle service: OHLCV+vw at ANY resolution, from the ONE binary source (dataset.bin daily,
-        # unmasked full history; the minute store intraday) via one bucketer. The browser asks for a res and
-        # renders what it gets, aggregating nothing — this collapses the four client render forks.
-        # /candles?ticker=<id>&res=<size>&t0=<epoch ms>&t1=<epoch ms>&eth=0|1|collapse
-        # (the per-candle off-exchange split is an INDICATOR now — /indicators&ind=offex:20b — not a candle flag)
-        if self.path.startswith("/candles"):
-            from urllib.parse import urlparse, parse_qs
-            import candles as _candles, derivations
-            q = parse_qs(urlparse(self.path).query)
-            tk = (q.get("ticker") or [""])[0]
-            res = (q.get("res") or ["1D"])[0]
-            t0, t1 = XT.window_asked(q)
-            eth = (q.get("eth") or ["0"])[0]
-            job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (intraday months) -> /progress fills a real bar
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
-            group = (q.get("group") or [None])[0]         # a GROUP average (treemap sector / co-move cluster header): group=<label>&tickers=A,B,C&set=sp500|expanded — the server computes the equal-weight index (candles.group_candles), the browser draws it like any other candles
-            own = (q.get("own") or [None])[0]             # an OWN-MOVES lens (viz/comove.py): own=rspy|rall|rclu|rpair -> the residual price path as closes-only candles (daily family only; the ONE candle path, candles.candles(own=)), + the lens's metadata under "own"
-            def newest(rows):                              # THE REPLY HOLDS THE NEWEST CANDLE (2026-10-12): the stretch asked reaches the latest traded moment, so its last candle is the newest the data has - a drag reaching it makes the window live
-                if not rows:
-                    return False
-                import exchange_time as _XT
-                cal = _XT.Calendar.xnys()
-                parts, pool = _candles.parts_of_eth(eth)
-                return t1 is None or t1 >= _XT.latest_traded(cal, _candles.series_clock(tk), parts)   # THE ASK REACHED THE LATEST TRADED MOMENT BY THE SERIES' CLOCK (candles.series_clock: the wall clock, or the end of an ended security's life): whatever candle it holds last is the newest there is (the feed trails the clock; at a size shorter than its lag the newest candle ends before now, so the candle's own end cannot say)
-            try:
-                with _candles.unread_noted() as unread:   # THE SESSION UNDER WAY NOT READ, NOTED BY THE READ (candles.unread_noted): said in the reply beside the candles
-                    if own is not None:
-                        import comove as _cmv
-                        if not tk:
-                            raise RuntimeError("no ticker")
-                        rows = _candles.candles(tk, res, t0, t1, eth, own=own, progress=prog)
-                        self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth)), "own": _cmv.own_meta(tk, own, res), "unread": unread.said()}).encode(), code=200)
-                        return
-                    if group is not None:
-                        import group_line as _gl
-                        g = _group_of(q)
-                        rows = _gl.candles(g["recipe"], g["avg"], res, t0, t1, eth)   # the group's line from the world matrix, one rule at every size (its past, 100 at the open of the candle it is bought at)
-                        self._reply(json.dumps({"ticker": group, "res": res, "n": len(rows), "candles": rows, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _gl.first_moment(g["recipe"], g["avg"], res, _candles.parts_of_eth(eth)[0], rows=rows, t0=t0), **_gl.header(g["recipe"], _candles.parts_of_eth(eth)[0]), "born": g["born"] // 1_000_000, "bought": g["bought"] // 1_000_000, "chosen": g["chosen"] // 1_000_000, "recipe": (q.get("recipe") or [""])[0], "avg": g["avg"], "others": _gl.others_word(g["recipe"], _candles.parts_of_eth(eth)[0]), "unread": unread.said()}).encode(), code=200)   # avg: how the line holds its members (THE TITLE SAYS HOW THE LINE HOLDS ITS NAMES, 2026-11-03); members, since, unshown: the header's - the members in force at the moment chosen, read from the members both panes draw by (group_line.header)
-                        return
-                    if not tk:
-                        raise RuntimeError("no ticker")
-                    rows = _candles.candles(tk, res, t0, t1, eth, progress=prog)
-                    opens = None
-                    if (q.get("opens") or [""])[0] == "1":                # THE MOMENT EACH CANDLE'S OPEN WAS SET (2026-11-07): the matcher's own (matcher.open_moments), for a reader that holds a fill against it
-                        import matcher as _mt, timeline as _tl, exchange_time as _xt
-                        opens = [None if m_ is None else m_ // 1_000_000 for m_ in _mt.open_moments(tk, [(r_["t"] * 1_000_000, r_["tEnd"] * 1_000_000) for r_ in rows], _tl.Truncated(_tl.StoreSource(), _xt.Calendar.xnys(), _xt.now_ns()), _xt.Calendar.xnys())]   # the records as known now, as the engine reads them
-                    self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "opens": opens, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth)), "unread": unread.said()}).encode(), code=200)
-            except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens, an unknown lens, a name not in the dataset) — the caller's error, said plainly
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._error(e)
-            finally:
-                derivations._progdone(job)
-            return
-        # THE TRADE STRIP (2026-10-03): the page names each source's trades on screen (row key: a, b, pct; ...) and
-        # whether a run of one sign merges; the streaks and the row's total come back (trades.strip).
-        # /strip?merge=1&rows=chip3:0,4,2.5;6,9,-1.25|strategy:
-        if self.path.startswith("/strip"):
-            from urllib.parse import urlparse, parse_qs
-            import trades as _trd
-            q = parse_qs(urlparse(self.path).query)
-            try:
-                merge = (q.get("merge") or ["1"])[0] == "1"
-                out = {}
-                for row in [r for r in (q.get("rows") or [""])[0].split("|") if r]:
-                    key, _, body = row.partition(":")
-                    bands = []
-                    for band in [b for b in body.split(";") if b]:
-                        got = band.split(",")
-                        bands.append((int(got[0]), int(got[1])) + tuple(float(x) for x in got[2:]))
-                    out[key] = _trd.strip(bands, merge)
-                self._reply(json.dumps({"rows": out}).encode(), code=200)
-            except ValueError as e:
-                self._reply(json.dumps({"error": "a strip row is key:a,b,pct;... - %s" % e}).encode(), code=400)
-            return
-        # INDICATORS (L2): server-computed values per candle, for the SAME (ticker|group, res, window) as
-        # /candles — arrays aligned to the candle index. ind=ema:20b,ema:200d,rsi:14b,atr:14d,macd:12,26,9b
-        # (unit b = candles at this res, d = sessions; see viz/indicators.py for the contract).
-        if self.path.startswith("/gains"):                 # THE WINDOW'S GAINS, ONE REPLY ADDRESSED BY THE WINDOW (2026-10-29, the sector stack re-sorting row by row as twelve replies landed): series=<address>;<address>... - each series exactly as /candles addresses it (ticker or group recipe, res, eth, own), without a stretch - and the window t0= / t1= in moments; each series' gain over the window's candles (the first candle's open -> the last close), SPY's over the same candles, the excess, and the order of the series by excess (highest first, none last)
-            from urllib.parse import urlparse, parse_qs
-            import indicators as _ind
-            q = parse_qs(urlparse(self.path).query)
-            t0, t1 = XT.window_asked(q)
-            try:
-                items = []
-                for piece in [p for p in (q.get("series") or [""])[0].split(";") if p]:
-                    sq = parse_qs(piece)
-                    g = lambda k: (sq.get(k) or [None])[0]
-                    items.append((g("ticker"), _group_of(sq) if g("recipe") else None, g("res") or "1D", g("eth") or "0", g("own")))
-                if not items:
-                    raise RuntimeError("no series (series=)")
-                rows = _ind.window_gains_of(items, t0, t1)
-                self._reply(json.dumps({"rows": rows, "order": _ind.ranked(rows)}).encode(), code=200)
-            except Exception as e:
-                self._error(e)
-            return
-        if self.path.startswith("/indicators"):
-            from urllib.parse import urlparse, parse_qs
-            import indicators as _ind
-            import re as _re
-            import derivations
-            q = parse_qs(urlparse(self.path).query)
-            specs = [s for s in _re.split(r",(?=[a-z$(])", (q.get("ind") or [""])[0]) if s.strip()]   # a new spec starts at a comma before a letter: a name begins with one, a parameter list (macd:12,26,9) never does - and a spec may have no parameters at all (wiggle, rvwap)
-            tk = (q.get("ticker") or [""])[0]
-            res = (q.get("res") or ["1D"])[0]
-            t0, t1 = XT.window_asked(q)
-            eth = (q.get("eth") or ["0"])[0]
-            group = (q.get("group") or [None])[0]
-            i0 = (q.get("i0") or [None])[0]               # the client's VISIBLE bar range, for window-relative specs (range VWAP): the server computes over exactly those bars
-            i1 = (q.get("i1") or [None])[0]
-            own = (q.get("own") or [None])[0]             # the series' own-moves lens (same address as /candles?own=): the indicators run over the OWN closes
-            job = (q.get("job") or [None])[0]             # progress for a cold minute fetch (CMF fine over daily-family candles) -> /progress fills a real bar
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
-            try:
-                if not specs:
-                    raise RuntimeError("no indicator specs (ind=)")
-                if group is not None:
-                    out = _ind.indicators(specs, group=_group_of(q), res=res, t0=t0, t1=t1, i0=i0, i1=i1, progress=prog)
-                    self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
-                    return
-                if not tk:
-                    raise RuntimeError("no ticker")
-                out = _ind.indicators(specs, ticker=tk, res=res, t0=t0, t1=t1, eth=eth, i0=i0, i1=i1, progress=prog, own=own)
-                self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
-            except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens) — said plainly
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._error(e)
-            finally:
-                derivations._progdone(job)
-            return
-        # PROFILES (L2): the volume-at-price / impact / $-at-VWAP profile of the VISIBLE candles i0..i1, out of
-        # the finest candles stored under them, and the positioning-ledger family (the whole history through the
-        # last visible candle, binned at the client's dollar step). Same series address as /candles.
-        # /profile?<series>&src=vol|walls|vwapd|flow|flownet|flownetfar|flowboth&i0&i1&nbins&dollar&inv&dstep
-        if self.path.startswith("/profile"):
-            from urllib.parse import urlparse, parse_qs
-            import profiles as _prof
-            import derivations
-            q = parse_qs(urlparse(self.path).query)
-            g1 = lambda k, d=None: (q.get(k) or [d])[0]
-            tk = g1("ticker", "")
-            res, eth, group = g1("res", "1D"), g1("eth", "0"), g1("group")
-            t0, t1 = XT.window_asked(q)
-            src = g1("src", "vol")
-            i0, i1 = g1("i0"), g1("i1")
-            nbins = int(g1("nbins", "64")); dollar = g1("dollar", "0") == "1"; inv = g1("inv", "0") == "1"
-            dstep = float(g1("dstep")) if g1("dstep") not in (None, "") else None
-            own = g1("own")                               # the series' own-moves lens (same address as /candles?own=): refused — volume-at-price is a raw-price fact and cannot sit on a residual axis
-            job = g1("job")                               # progress for the trading days the store lacks, asked cold
-            prog = (lambda d, t: derivations._prog(job, d, t)) if job else None
-            try:
-                if group is not None:
-                    out = _prof.profile(src, group=_group_of(q), res=res, t0=t0, t1=t1, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep)
-                    self._reply(json.dumps({"ticker": group, "res": res, **out}).encode(), code=200)
-                    return
-                if not tk:
-                    raise RuntimeError("no ticker")
-                out = _prof.profile(src, ticker=tk, res=res, t0=t0, t1=t1, eth=eth, i0=i0, i1=i1, nbins=nbins, dollar=dollar, inv=inv, dstep=dstep, progress=prog, own=own)
-                self._reply(json.dumps({"ticker": tk, "res": res, **out}).encode(), code=200)
-            except ValueError as e:                        # a request that cannot mean anything (a profile over an own-moves series) — said plainly
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._error(e)
-            finally:
-                derivations._progdone(job)
-            return
-        # The SETUP SCREEN (the List panel's "setup" metric): the breakout detector's live state at day i over the
-        # universe or an explicit names list — viz/tape.setup_screen over the same matrix the engine trades.
-        # /setups?i=<dayIdx>&w=<window>[&names=A,B,C]
-        if self.path.startswith("/setups"):                   # THE SETUP SCREEN ON THE MATRIX (step 4c): /setups?b=<ms>&win=<signed size>&res=<size>[&names=] - the List's window at its size, the detector's spans in candles of that size before it
-            from urllib.parse import urlparse, parse_qs
-            import tape as _tape
-            q = parse_qs(urlparse(self.path).query)
-            try:
-                import dataset_query as _dq
-                import exchange_time as _XT
-                import candles as _candles
-                import world as _world
-                res = (q.get("res") or [""])[0]
-                if not res:
-                    raise ValueError("the setup screen runs at a candle size: res=<size>")
-                a_, b_ = _stretch(q, res, "0")
-                cal = _XT.Calendar.xnys()
-                parts, _pool = _candles.parts_of_eth("0")
-                a0 = min(a_, _XT.back(cal, b_, max(sp for sp, _l in _tape.SPANS), res, parts))   # the detector reads its longest span of candles before the window's end
-                names = [t for t in (q.get("names") or [""])[0].split(",") if t] or None
-                key = ("setups", _dq._load()["mtime"], res, a_, b_, tuple(names or []))
+            res = (q.get("res") or [""])[0]
+            if not res:
+                raise ValueError("the setup screen runs at a candle size: res=<size>")
+            a_, b_ = _stretch(q, res, "0")
+            cal = _XT.Calendar.xnys()
+            parts, _pool = _candles.parts_of_eth("0")
+            a0 = min(a_, _XT.back(cal, b_, max(sp for sp, _l in _tape.SPANS), res, parts))   # the detector reads its longest span of candles before the window's end
+            names = [t for t in (q.get("names") or [""])[0].split(",") if t] or None
+            key = ("setups", _dq._load()["mtime"], res, a_, b_, tuple(names or []))
 
-                def make():
-                    M = _world.matrix(_dq._load(), "full" if names else "sp500", _dq.FLOOR, res, a0, b_, parts, ids=names)
-                    j0, j1 = M.slots(a_, b_)
-                    rows = _tape.setup_screen(M, j0, j1 - 1, names) if j1 > j0 else []
-                    return {"rows": rows, **_laid(res, a_, b_, "0")}
-                out = _SETUPS.reply(key, make)
-                self._reply(out, code=200)
-            except ValueError as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._error(e)
-            return
-        # The wall-case DIE: a random S&P name's wall-signal firings (v1 and/or v2) over its whole history in the kept matrix - the deck
-        # is the server's (tape.wall_cases over the name's row); the browser only jumps to the dealt candle. /wallcase?v1=1&v2=1&not=<lastKey>
-        if self.path.startswith("/wallcase"):
-            from urllib.parse import urlparse, parse_qs
-            import tape as _tape, random as _rnd
-            q = parse_qs(urlparse(self.path).query)
-            try:
-                import dataset_query as _dq
-                import world as _world
-                import candles as _candles
-                ds = _dq._load(); mx_ = ds["matrix"]
-                use1 = (q.get("v1") or ["0"])[0] == "1"; use2 = (q.get("v2") or ["0"])[0] == "1"; last = (q.get("not") or [""])[0]
-                named = (q.get("key") or [""])[0]                    # A CASE BY ITS KEY (the key a dealt case carries, `not`'s word): that case if the world as held has it, else none
-                names = [named.split("|")[0]] if named else _sp_names(ds); dealt = None
-                parts, _pool = _candles.parts_of_eth("0")
-                for tries in range(60):
-                    t = names[_rnd.randrange(len(names))]
-                    ck = ("wallcase", ds["mtime"], t)
-                    cc = _WALLCASES.get(ck)
-                    if cc is None:
-                        M = _world.matrix(ds, "full", _dq.FLOOR, mx_["size"], int(mx_["starts"][0]), int(mx_["ends"][-1]), parts, ids=[t])   # the name's own candles over the kept history
-                        cc = _tape.wall_cases(_tape.columns(M, M.m - 1, t)); cc["starts"] = M.starts; cc["ends"] = M.ends; _WALLCASES.put(ck, cc)
-                    cases = (cc["v1"] if use1 else []) + (cc["v2"] if use2 else [])
+            def make():
+                M = _world.matrix(_dq._load(), "full" if names else "sp500", _dq.FLOOR, res, a0, b_, parts, ids=names)
+                j0, j1 = M.slots(a_, b_)
+                rows = _tape.setup_screen(M, j0, j1 - 1, names) if j1 > j0 else []
+                return {"rows": rows, **_laid(res, a_, b_, "0")}
+            out = _SETUPS.reply(key, make)
+            self._reply(out, code=200)
+        except ValueError as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        except Exception as e:
+            self._error(e)
+
+    # The wall-case DIE: a random S&P name's wall-signal firings (v1 and/or v2) over its whole history in the kept matrix - the deck
+    # is the server's (tape.wall_cases over the name's row); the browser only jumps to the dealt candle. /wallcase?v1=1&v2=1&not=<lastKey>
+    def _read_wallcase(self):
+        from urllib.parse import urlparse, parse_qs
+        import tape as _tape, random as _rnd
+        q = parse_qs(urlparse(self.path).query)
+        try:
+            import dataset_query as _dq
+            import world as _world
+            import candles as _candles
+            ds = _dq._load(); mx_ = ds["matrix"]
+            use1 = (q.get("v1") or ["0"])[0] == "1"; use2 = (q.get("v2") or ["0"])[0] == "1"; last = (q.get("not") or [""])[0]
+            named = (q.get("key") or [""])[0]                    # A CASE BY ITS KEY (the key a dealt case carries, `not`'s word): that case if the world as held has it, else none
+            names = [named.split("|")[0]] if named else _sp_names(ds); dealt = None
+            parts, _pool = _candles.parts_of_eth("0")
+            for tries in range(60):
+                t = names[_rnd.randrange(len(names))]
+                ck = ("wallcase", ds["mtime"], t)
+                cc = _WALLCASES.get(ck)
+                if cc is None:
+                    M = _world.matrix(ds, "full", _dq.FLOOR, mx_["size"], int(mx_["starts"][0]), int(mx_["ends"][-1]), parts, ids=[t])   # the name's own candles over the kept history
+                    cc = _tape.wall_cases(_tape.columns(M, M.m - 1, t)); cc["starts"] = M.starts; cc["ends"] = M.ends; _WALLCASES.put(ck, cc)
+                cases = (cc["v1"] if use1 else []) + (cc["v2"] if use2 else [])
+                if named:
+                    cases = [c_ for c_ in cases if f"{t}|{c_['t']}|{c_['ver']}" == named]
+                if not cases:
                     if named:
-                        cases = [c_ for c_ in cases if f"{t}|{c_['t']}|{c_['ver']}" == named]
-                    if not cases:
-                        if named:
-                            break
-                        continue
-                    cs = cases[_rnd.randrange(len(cases))]; key = f"{t}|{cs['t']}|{cs['ver']}"
-                    if key == last and tries < 59:
-                        continue
-                    dealt = {"ticker": t, "t0": int(cc["starts"][cs["t"]]) // 1_000_000, "t1": int(cc["ends"][cs["t"]]) // 1_000_000,   # the absorption candle as a stretch of moments (epoch ms): the chart lands on it
-                             "dir": cs["dir"], "ver": cs["ver"], "hollow": cs.get("hollow", False), "key": key}; break
-                self._reply(json.dumps({"case": dealt}).encode(), code=200)
-            except Exception as e:
-                self._error(e)
-            return
-        # The chart QUIZ die (on the matrix, step 4c): /quiz?hzn=<size> deals a random S&P member at a random candle's end with a year of
-        # history behind it and the horizon's candles after it, all while a member (the set's matrix, masked); /quiz?ticker=&cut=&hzn=
-        # scores the round on the name's own candles (its last close inside the horizon if it stopped trading). The browser only jumps and shows.
-        if self.path.startswith("/quiz"):
-            from urllib.parse import urlparse, parse_qs
-            import random as _rnd
-            q = parse_qs(urlparse(self.path).query)
-            try:
-                import numpy as _np
-                import dataset_query as _dq
-                import exchange_time as _XT
-                import candles as _candles
-                import world as _world
-                ds = _dq._load(); mx_ = ds["matrix"]
-                cal = _XT.Calendar.xnys()
-                hz = (q.get("hzn") or ["21"])[0]                                    # the horizon: a count of candles of the kept size, laid forward from the cut
-                if not hz.isdigit() or int(hz) < 1:
-                    raise ValueError("a quiz horizon is a count of candles: hzn=21")
-                n_ = int(hz)
-                parts, pool = _candles.parts_of_eth("0")
-                ms_ = lambda t_: int(t_) // 1_000_000
-                size = mx_["size"]
-                whole = lambda ids=None, kind="sp500": _world.matrix(_dq._load(), kind, _dq.FLOOR, size, int(mx_["starts"][0]), int(mx_["ends"][-1]), parts, ids=ids)
-                horizon = lambda cut_ns: _XT.forward(cal, cut_ns, n_, size, parts, pool)   # the moment the horizon ends: the next n whole candles of the kept size
-                tk = (q.get("ticker") or [""])[0]
-                if tk:                                                              # score
-                    cut_ns = int((q.get("cut") or ["0"])[0]) * 1_000_000
-                    M = whole([tk], "full")
-                    if not M.n:
-                        raise ValueError("unknown ticker " + tk)
-                    px = M.vals("c", 0, M.m)[0]
-                    cut = M.before(cut_ns)
-                    fwd = M.before(horizon(cut_ns)); j = fwd; p1 = None
-                    while j > cut:
-                        if px[j] == px[j]:
-                            p1 = float(px[j]); break
-                        j -= 1
-                    p0 = float(px[cut]) if cut >= 0 and px[cut] == px[cut] else None
-                    ret = (p1 / p0 - 1) if (p1 is not None and p0 is not None and p0 > 0) else 0.0
-                    after = _XT.forward(cal, int(M.ends[fwd]), 10, size, parts, pool)   # ten candles past the horizon's end: the reveal's window end
-                    self._reply(json.dumps({"ticker": tk, "cut": ms_(cut_ns), "hzn": hz, "ret": ret, "died": j < fwd, "last": ms_(M.ends[max(j, 0)]),
-                                            "end": ms_(M.ends[fwd]), "after": ms_(after), "live": after >= int(mx_["ends"][-1])}).encode(), code=200)
-                    return
-                M = whole(); dealt = None
-                C = M.vals("c", 0, M.m)
-                for _ in range(300):
-                    r = _rnd.randrange(M.n)
-                    cut = _rnd.randrange(M.m)
-                    cut_ns = int(M.ends[cut])
-                    year = M.before(_XT.back(cal, cut_ns, 12, "1M", parts, pool))  # a year of history: the candle ended by twelve months before the cut
-                    fwd = M.before(horizon(cut_ns))
-                    if year < 0 or fwd <= cut or int(M.ends[fwd]) > int(mx_["ends"][-1]) or horizon(cut_ns) > int(mx_["ends"][-1]):
-                        continue
-                    if not (C[r, cut] == C[r, cut] and C[r, year] == C[r, year] and C[r, fwd] == C[r, fwd]):   # a member, priced, across the year and the horizon (masked: outside the set NaN)
-                        continue
-                    dealt = {"ticker": M.ids[r], "cut": ms_(cut_ns), "hzn": hz}; break
-                self._reply(json.dumps({"quiz": dealt}).encode(), code=200)
-            except ValueError as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._error(e)
-            return
-        if self.path.startswith("/saved"):                # the saved strategies, in name order, as the store holds them (library/saved_strategies.py: one writer spells every saved text, nothing respells it)
-            try:
-                self._reply(json.dumps(_saved_list()).encode(), code=200)
-            except ValueError as ex:
-                self._error(ex)
-            return
-        if self.path.split("?", 1)[0] == "/lines":        # the saved lines, as /machines serves them, and the shipped ones removed (library/lines.py, 2026-11-04)
-            import lines as _lines
-            self._reply(json.dumps({"lines": _lines.served(), "removed": _lines.removed()}).encode(), code=200)
-            return
-        if self.path.startswith("/mixes"):                # the saved mixes, in name order (library/mix.py, 2026-10-24)
-            import mix as _mix
-            try:
-                self._reply(json.dumps({"mixes": _mix.every()}).encode(), code=200)
-            except ValueError as ex:
-                self._error(ex)
-            return
-        if self.path.startswith("/machines"):              # WHAT EACH INDICATOR IS FED (2026-10-15, the registry's own answer - the page keeps no copy): {name: {reads: "c" (one series) | "bar" (whole candles), lines: its columns or null, line: whether it is a line (one value at each candle: a ratio's side can be it), source: whether it can also be another indicator's source line}}
-            import indicators as _ind
-            out = {}
-            for name, (_ctor, kind, outs, bare, _measure) in _ind.REGISTRY.items():
-                out[name] = {"reads": kind, "words": _ind.WORDS[name], "lines": None if (bare is not None or callable(outs)) else list(outs),   # a machine read by its bare output lists none; one whose outputs follow its numbers lists none either
-                             "line": _ind.is_line(name), "source": _ind.is_source(name),
-                             "params": [list(p) for p in _ind.PARAMS.get(name, [])]}   # words: the machine's own (indicators.WORDS, every machine has them, n where its number goes); the numbers it takes: (what each means, its usual value, its least) - indicators.PARAMS, the one place (2026-10-21)
-            out[_ind.EACH] = {"reads": "c", "lines": None, "line": True, "source": True, "params": [], "leaves": dict(_ind.MEMBER_LEAVES), "says": _ind.EACH_WORDS}   # says: the words of a line read for each member, its line's words in the hole
-            for k_ in ("place", "placed"):                     # A MEMBER'S PLACE AMONG ITS GROUP, AND HOW MANY HOLD ONE: one line as its input (the add row's 'on')
-                out[k_] = {"reads": "c", "lines": None, "line": True, "source": True, "params": []}   # EACH (a line written for one name, made for every member): one line as its input, and the leaves a member has besides a name's
-            import breadth as _br
-            out[_br.NAME] = {"reads": "c", "lines": None, "line": True, "source": True, "universes": list(_br.KINDS), "params": [list(p) for p in _br.PARAMS]}   # A UNIVERSE'S LINE (2026-10-20): a line of its own, any one-series indicator can be of it
-            import rank as _rk
-            out["rank"] = {"reads": "c", "lines": None, "line": True, "source": True, "universes": list(_rk.KINDS)}   # A RANK IN A UNIVERSE (2026-10-21): of a line (the page lists the lines under 'on'); an average of it allowed
-            import lines as _lines
-            import dataset_query as _dqw
-            out["_universes"] = dict(_dqw.UNIVERSE_WORDS)
-            out["_language"] = _lines.served()   # THE SAVED LINES, EVERY ONE, AS THE MENUS READ THEM (2026-11-04); THE LANGUAGE'S TEMPLATES (2026-10-23): the treemap's measures that are the language's lines - each its spec, its words and its usual count (ONE WORD FOR ONE FACT, 2026-11-03): the page's presets, the chart's menu, a chip's words and a basket's measure read this one table
-            self._reply(json.dumps(out).encode(), code=200)
-            return
-        if self.path.startswith("/vocab"):                  # THE RULE EDITOR'S WORDS (2026-10-05): what a rule can say with an indicator, as the engine reads it (rule_strategy.vocabulary) - the browser keeps no copy
-            from urllib.parse import urlparse, parse_qs
-            import rule_strategy as _rs
-            q = parse_qs(urlparse(self.path).query)
-            try:
-                if (q.get("subjects") or [""])[0]:              # WHAT EACH KIND OF SUBJECT TAKES (2026-11-04: nothing a person can select may be meaningless for its subject): every menu's set, each thing taken or not with its reason (library/subjects.py)
-                    import subjects as _subj
-                    self._reply(json.dumps(_subj.subjects()).encode(), code=200)
-                    return
-                if (q.get("of_name") or [""])[0]:               # WHICH SETS HOLD THE CHART'S NAME (2026-11-04): the membership a run reads, said before the run
-                    import subjects as _subj
-                    self._reply(json.dumps(_subj.of_name(q["of_name"][0])).encode(), code=200)
-                    return
-                if (q.get("group") or [""])[0]:
-                    self._reply(json.dumps({"group": _rs.group_word((q.get("s") or [""])[0])}).encode(), code=200)
-                    return
-                if "add" in q:                                  # + k x LINE: may this line be added to the object, in the language's one answer (rules.add_refused) - the editor's add menu offers what it takes, greyed in its words
-                    import rules as _rl_a
-                    self._reply(json.dumps({"why": _rl_a.add_refused((q.get("s") or [""])[0], q["add"][0], (q.get("chart") or [None])[0] or None, (q.get("act") or [None])[0])}).encode(), code=200)
-                    return
-                s_ = (q.get("s") or [""])[0]
-                import rules as _rl_d
-                try:
-                    drawn_ = _rl_d.drawn(s_)                     # WHERE THE LINE IS DRAWN (rules.drawn): on its input's pane, or one of its own
-                except ValueError:
-                    drawn_ = "own"                               # a line the language refuses has its own pane, where it says why
-                try:
-                    _ind_w = __import__("indicators")
-                    _ind_w.written(_ind_w.resolve(s_))
-                    try:
-                        _ind_w.machine(_ind_w.resolve(s_))      # the one builder refuses a source that reads beyond the candles in words (BeyondCandles): the add of it would be refused as much as one the writer refuses
-                    except _ind_w.BeyondCandles:
-                        raise
-                    except ValueError:
-                        pass                                    # any other refusal is said where it is raised (the chart's reply), not a line the language does not write
-                    unwritten_ = None
-                except ValueError as e_:
-                    unwritten_ = str(e_)                          # A LINE THE LANGUAGE DOES NOT WRITE (indicators.written, its one writer): the add of it would be refused, in these words
-                self._reply(json.dumps({"words": _rs.vocabulary(s_, (q.get("chart") or [None])[0]), "drawn": drawn_, "unwritten": unwritten_, "said": _ind_w.spoken(s_)}).encode(), code=200)   # chart = the chart's security: what a line measures there
-            except Exception as e:
-                self._error(e)
-            return
-        if self.path.startswith("/execution"):              # A RULE'S EXECUTION CHOICES (2026-10-01): the editor asks the one rule (library/execution.panel_lines) which options a select offers, which are fixed, whether the unclear minute exists - the browser keeps no copy
-            from urllib.parse import urlparse, parse_qs
-            import execution as _exe
-            q = parse_qs(urlparse(self.path).query)
-            g = lambda k: (q.get(k) or [""])[0]
-            try:
-                if not g("rule"):
-                    raise ValueError("the execution's choices are a rule's: ask with rule=rule:<its spec>")
-                import base64 as _b64, rules as _rl, rule_strategy as _rs   # THE STRATEGY CHIP (2026-10-03; each line its own, 2026-10-17): what each line can take comes from the rule itself - the lines whose swings end their candle, the lines with a level
-                raw_ = g("rule")[5:]
-                rule_ = json.loads(_b64.urlsafe_b64decode(raw_ + "=" * (-len(raw_) % 4)).decode("utf-8"))
-                end_, lv_ = _rs.lines_facts(rule_, g("res"), (g("chart") or None))   # on the chart's candles: which words the rule reads on its own decides what can rest
-                body_ = _exe.panel_lines(tuple(ln.get("exec") or "" for ln in rule_["buy"]), tuple(ln.get("exec") or "" for ln in rule_["sell"]), _rl.entering(rule_), rule_.get("unclear"), end_, lv_)
-                self._reply(json.dumps(body_).encode(), code=200)
-            except ValueError as e:                        # a rule the language refuses: said, the editor shows it
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._error(e)
-            return
-        # The strategy registry's static facts (labels / flags / warm-ups) for the panel — the browser holds no strategy definitions
-        if self.path.startswith("/strategies"):
-            import strategy as _eng
-            try:
-                self._reply(json.dumps(_eng.metadata()).encode(), code=200)
-            except Exception as e:
-                self._error(e)
-            return
-        # THE STRATEGY PANE'S RESULT (L3): the strategy run by the engine through the window end, its record accounted
-        # (library/strategy.py; the panel and the chart draw the returned bt/ledger). Cached per config + dataset mtime.
-        # /backtest?strategy=signal&t0=<ms>&t1=<ms>&res=1D&ticker&spec&col&exec&own&side | strategy=mix&name&mixv&...
-        if _family(self.path, "/book"):                    # THE BOOK OF A UNIVERSE STRATEGY (2026-11-03): its taken trades as the fills that made them, per instrument (strategy.book_fills) - made and kept by the engine's child, read by every chart's child and the Strategy pane alike
-            from urllib.parse import urlparse, parse_qs
-            import strategy as _eng
-            q = parse_qs(urlparse(self.path).query)
-            try:
-                B = _eng.book_fills((q.get("spec") or [""])[0], (q.get("res") or ["1D"])[0])
-                self._reply(json.dumps({k: sorted(v) if k == "instruments" else v for k, v in B.items() if k != "key"}, default=str).encode(), code=200)   # the book; `key`, what its kept file was made from, is the file's own (strategy._book_kept holds it against the ask) and is on a book read from disk alone, never on one just made
-            except ValueError as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._error(e)
-            return
-        if self.path.startswith("/backtest"):
-            from urllib.parse import urlparse, parse_qs
-            import strategy as _eng
-            q = parse_qs(urlparse(self.path).query)
-            job = (q.get("job") or [None])[0]                          # the backtest's job: bound so the engine's day loop ticks; a superseded run answers {aborted}
-            import derivations                                          # (a local import: later routes in this method import it locally, which makes the name local to the whole method)
-            try:
-                cfg = _eng.asked(q)                                     # THE ASK AS THE RUN READS IT (strategy.asked): the one reading of a /backtest, the maker's too
-                try:
-                    key, make = _eng.served(cfg)                   # A REPLY IS KEPT BY WHAT IT READ (strategy.served): the run's own key, the ask as normalized there (the warm-up and the window), what it reads beside the run - never the world file's version or a clamped end
-                    out = _BACKTESTS.reply(key, make)
-                finally:
-                    derivations._progdone(job)
-                self._reply(out, code=200)
-            except Exception as e:
-                self._error(e)
-            return
-        # SPY drawdown episodes for the timeline bands — a server DERIVATION (SPY close -> peak/trough
-        # periods), replacing the baked D.drawdowns (the browser only renders the bands). /drawdowns
-        if self.path.startswith("/drawdowns"):
-            import derivations
-            import dataset_query as _dq                      # bound here: the method's other branches import it locally, which makes the name local to the whole method (the page's drawdown bands answered 500 since the alias moved, live and dev alike - 2026-10-29)
-            try:
-                out = derivations.drawdowns(ds=_dq._load())
-            except Exception as e:
-                self._error(e)
-                return
-            self._reply(json.dumps({"drawdowns": out}).encode(), code=200)
-            return
-        # COMPUTE PROGRESS: a concurrent poll (ThreadingHTTPServer) returning {done,total} for a running
-        # derivation `job`, so the browser fills a REAL progress bar during a cold compute. /progress?job=
-        if self.path.startswith("/progress"):      # ONE POLL FOR EVERY JOB (the task layer): /progress?jobs=a,b,c -> {"jobs": {job: {done, total, at} | null}} - ours answered here, the rest asked of each child once (one proxied ask per child, every job at once); the old /progress?job= form answers one
-            from urllib.parse import urlparse, parse_qs
-            import derivations
-            qq = parse_qs(urlparse(self.path).query)
-            one = (qq.get("job") or [""])[0]
-            jobs = [j for j in (qq.get("jobs") or [""])[0].split(",") if j] or ([one] if one else [])
-            out = {j: derivations.get_progress(j) for j in jobs}
-            missing = [j for j in jobs if not out[j]]
-            if missing and _POOL is not None:      # not ours (cold minute fetches run here) -> a job lives in exactly ONE process, and the pool knows which
-                import urllib.request
-                at = collections.defaultdict(list)
-                for j in missing:
-                    if _POOL.port_of(j) is not None:
-                        at[_POOL.port_of(j)].append(j)
-                for _cp, _js in at.items():
-                    try:
-                        pj = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{_cp}/progress?jobs=" + ",".join(_js), timeout=2).read() or b"{}")
-                        for j, p in ((pj.get("jobs") or {}).items()):
-                            if p:
-                                out[j] = p
-                    except Exception:
-                        pass
-            if one and not (qq.get("jobs") or [""])[0]:
-                self._reply(json.dumps(out.get(one) or {}).encode(), code=200)
-            else:
-                self._reply(json.dumps({"jobs": out}).encode(), code=200)
-            return
-        # DERIVATIONS: values COMPUTED from the raw dataset (return, later RS/ranks/strategy),
-        # single-source on the server, cached + versioned to the dataset. The browser consumes;
-        # it never derives. /derive?name=return&set=sp500&i=<sessionIdx>&w=<windowLen>
-        if self.path.startswith("/lineages"):              # THE LINEAGES IN FORCE AT A MOMENT (2026-10-30, library/lineage.py): /lineages?set=&win=&res=&cad=&b=<epoch ms> -> {b: the birth in force, lineages: [{id, name, n, since, node}]}; {computing, done, total} while the table builds in the background (asked again)
-            from urllib.parse import urlparse, parse_qs
-            import lineage as _ln
-            q = parse_qs(urlparse(self.path).query)
-            g1 = lambda k, d=None: (q.get(k) or [d])[0]
-            try:
-                win = g1("win") or "all"
-                g = _ln.check({"g": "cluster", "set": g1("set", "sp500"), "window": win if win == "all" else int(str(win).lstrip("-")), "res": g1("res", "1D"), "cadence": g1("cad")})
-                b = int(g1("b")) * 1_000_000
-                T = _ln.table_async(g)
-                if T is None:
-                    p = _ln.progress(g) or (0, 0)
-                    import derivations
-                    left = derivations.paced(("lineage table", json.dumps(g, sort_keys=True, default=str)), p[0], p[1]) if p[1] else None   # the time left at the pace the table's making kept, the server's
-                    self._reply(json.dumps({"computing": True, "done": int(p[0]), "total": int(p[1]), "left": left}).encode(), code=200)
-                    return
-                born = _ln.born_at(g, b)
-                rows = _ln.alive(g, b)
-                self._reply(json.dumps({"b": (born // 1_000_000) if born is not None else None, "lineages": [{k_: v_ for k_, v_ in r_.items() if k_ != "members"} for r_ in rows]}).encode(), code=200)
-            except ValueError as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._error(e)
-            return
-        if self.path.startswith("/superclusters"):         # SUPERCLUSTERS AT A MOMENT (2026-10-28): the sets never apart in the top-level circles of any tree of the window, as they stand at the slot of their size holding the moment (library/groups.py `super`), each with the moment it became itself; the treemap's boxes are these sets, a box's header charts its recipe
-            from urllib.parse import urlparse, parse_qs
-            import groups as _g
-            q = parse_qs(urlparse(self.path).query)
-            g1 = lambda k, d=None: (q.get(k) or [d])[0]
-            try:
-                as_of, res = int(g1("as_of")), g1("res")
-                grp = _g.check({"g": "super", "set": g1("set", "sp500"), "window": "all" if g1("window") == "all" else int(g1("window") or 0), "res": res})   # every window, all history too
-                self._reply(json.dumps({"as_of": as_of, "sets": _g.sets_at(grp, as_of * 1_000_000)}).encode(), code=200)   # the sets at the last slot of the grouping's own candles begun before the moment: a cursor at a slot's start reads them as of that end (groups.sets_at)
-            except ValueError as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._error(e)
-            return
-        if self.path.startswith("/ranking"):               # THE RANKING A RANKED BASKET IS CUT FROM (2026-10-08): the universe's names on a close, by a measure, highest first - computed as of that close (library/selection.py); the treemap's ranked boxes are this list
-            from urllib.parse import urlparse, parse_qs
-            import selection as _sel
-            q = parse_qs(urlparse(self.path).query)
-            g = lambda k, d=None: (q.get(k) or [d])[0]
-            try:
-                cw = g("cw")
-                rk = _sel.ranked(g("set", "sp500"), int(g("as_of")), g("measure"), g("window"), cw or None, g("res") or None, g("cwres") or None)   # as_of: a moment, epoch ms; window / cw: sizes (the calendar's units back from it); res / cwres: the candles they run over
-                self._reply(json.dumps({"as_of": g("as_of"), "names": [t for t, _v in rk["order"]], "values": [v for _t, v in rk["order"]], "why": rk["why"]}).encode(), code=200)   # the names left unranked with the reading's reasons
-            except ValueError as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._error(e)
-            return
-        if self.path.startswith("/derive"):
-            from urllib.parse import urlparse, parse_qs
-            import derivations
-            q = parse_qs(urlparse(self.path).query, keep_blank_values=True)   # blanks kept: an EMPTY names= is an empty pool (a watchlist with no names), never the universe
-            name = (q.get("name") or [""])[0]
-            kind = (q.get("set") or [""])[0] or "sp500"
-            floor = float((q.get("floor") or ["50000000"])[0] or "50000000")
+                        break
+                    continue
+                cs = cases[_rnd.randrange(len(cases))]; key = f"{t}|{cs['t']}|{cs['ver']}"
+                if key == last and tries < 59:
+                    continue
+                dealt = {"ticker": t, "t0": int(cc["starts"][cs["t"]]) // 1_000_000, "t1": int(cc["ends"][cs["t"]]) // 1_000_000,   # the absorption candle as a stretch of moments (epoch ms): the chart lands on it
+                         "dir": cs["dir"], "ver": cs["ver"], "hollow": cs.get("hollow", False), "key": key}; break
+            self._reply(json.dumps({"case": dealt}).encode(), code=200)
+        except Exception as e:
+            self._error(e)
+
+    # The chart QUIZ die (on the matrix, step 4c): /quiz?hzn=<size> deals a random S&P member at a random candle's end with a year of
+    # history behind it and the horizon's candles after it, all while a member (the set's matrix, masked); /quiz?ticker=&cut=&hzn=
+    # scores the round on the name's own candles (its last close inside the horizon if it stopped trading). The browser only jumps and shows.
+    def _read_quiz(self):
+        from urllib.parse import urlparse, parse_qs
+        import random as _rnd
+        q = parse_qs(urlparse(self.path).query)
+        try:
+            import numpy as _np
             import dataset_query as _dq
-            res = (q.get("res") or [""])[0] or _dq.SIZE          # the candle size the measure runs over (the kept world's until the pane carries one - step 4)
-            eth = (q.get("eth") or ["0"])[0]                      # the parts of the trading day the candles lie in, as /candles takes it
-            cw = (q.get("cw") or [""])[0] or None                 # the CROWD window (rscrowd alone): a size - who the peers are; absent = the default
-            cwres = (q.get("cwres") or [""])[0] or None           # .. and its candle size (every window has one; absent = the measure's)
-            job = (q.get("job") or [""])[0] or None
-            names = [t for t in q["names"][0].split(",") if t.strip()] if "names" in q else None   # None = no names list (the set= universe); [] = an explicit empty list
-            tier = (q.get("tier") or [""])[0] or None
-            try:
-                a, b = _stretch(q, res, eth)              # THE STRETCH [a, b) the measure runs over (moments): b as of, a given or laid from b by the signed window
-                if name == "rankrows":                    # the List's general rows: universe (set) OR an explicit names list (watchlist); + the window's SPY-red-candle count (the rsred gate)
-                    rr = derivations.rankrows(kind, floor, res, a, b, names, job, eth, ds=_dq._load())
-                    self._reply(json.dumps({"name": name, "set": kind, "values": rr["rows"], "red": rr["red"], **_laid(res, a, b, eth)}).encode(), code=200)
-                    return
-                if name == "marketrows":                  # the whole US market / one cap tier over the stretch (every name)
-                    out = derivations.marketrows(res, a, b, tier, eth, ds=_dq._load())
-                    self._reply(json.dumps({"name": name, **out, **_laid(res, a, b, eth)}).encode(), code=200)
-                    return
-                if name == "offexrows":                   # off-exchange share: set / names / a cap tier's top-N (the accessor's flow columns)
-                    out = derivations.offexrows(kind, floor, res, a, b, names, tier, job, eth, ds=_dq._load())
-                    self._reply(json.dumps({"name": name, **out, **_laid(res, a, b, eth)}).encode(), code=200)
-                    return
-                out = derivations.compute(name, kind, floor, res, a, b, job, cw=cw, eth=eth, cwres=cwres, ds=_dq._load())   # the pane's measures in the world as it stands (the tree reads the world as of the cursor's moment - one world for both)
-                extra = {"spy": derivations.bench_ret("SPY", res, a, b, eth, ds=_dq._load())} if name == "return" else {}   # the legend's "SPY +x%" over the SAME stretch, beside the return measure it anchors
-                import lines as _lines
-                if not _lines.holds(name) and name not in derivations._METRICS and name not in derivations._WHOLE:
-                    import facts as _facts
-                    extra["signed"] = _facts.signed(name)             # a custom measure (a spec of the language): whether its colour centres on zero
-            except ValueError as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-                return
-            except FileNotFoundError as e:
-                self._no_dataset(e)
-                return
-            except Exception as e:
-                self._error(e)
-                return
-            self._reply(json.dumps({"name": name, "set": kind, "values": out["values"], "why": out["why"], **extra, **_laid(res, a, b, eth)}).encode(), code=200)   # the reasons beside the values (facts.reading)
-            return
-        # TERRITORY SCORES (2026-08-30: every treemap territory is an INSTRUMENT scored by the
-        # same metric as its tiles — comove.group_scores). The partition is a structure's (set, res, win, b: the clustering window
-        # the tree is grouped by; for the sector partition the tiling window itself - the set's names over it), each territory
-        # measured over the measure window the server lays (b + a signed size, or a / b), at the measure's own size.
-        # /gderive?name=<metric>&kind=<sector|tree|own>&set=&swin=<size>&sres=<size>&sb=<epoch ms>&b=<epoch ms>&win=<signed size>&res=<size>[&eth=]
-        if self.path.startswith("/gderive"):
-            from urllib.parse import urlparse, parse_qs
-            import comove as _cmv
-            q = parse_qs(urlparse(self.path).query)
-            g1 = lambda k, d=None: (q.get(k) or [d])[0]
-            try:
-                import dataset_query as _dq
-                eth = g1("eth") or "0"
-                res = g1("res") or _dq.SIZE
-                a_, b_ = _stretch(q, res, eth)
-                S = _struct(q, g1("set") or "sp500", eth)
-                out = _cmv.group_scores(S, g1("kind") or "sector", g1("name") or "", a_, b_, res)
-            except (ValueError, KeyError) as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-                return
-            except Exception as e:
-                self._error(e)
-                return
-            self._reply(json.dumps({"name": g1("name") or "", "kind": g1("kind") or "", "how": out.get("_how"),   # how the territories took the measure (comove.group_scores): the legend's word (2026-11-03)
-                                    "undef": bool(out.get("_undef")), "values": ({} if out.get("_undef") else {k: v for k, v in out.items() if k != "_how"}), **_laid(res, a_, b_, eth)}).encode(), code=200)
-            return
-        # THE WORLD TREE (world_hierarchy.md, 2026-09-01): the full measured hierarchy of a set at a size over a window -
-        # recursive divisive clustering (raw at the root, parent-residual below) + the above-cut merge order per node (agg). The client
-        # cuts the tree; the server measures it. /world?set=world&res=<size>&win=<size>&b=<epoch ms>[&prev=<the previously shown window's b, epoch ms>][&floor=&eth=]
-        if self.path.startswith("/world"):
-            from urllib.parse import urlparse, parse_qs
-            import comove as _cmv
-            q = parse_qs(urlparse(self.path).query)
-            g1 = lambda k, d=None: (q.get(k) or [d])[0]
-            try:
-                S = _struct(q, g1("set") or "world", g1("eth") or "0", "res", "win", "b")
-                out = _cmv.world_tree(S)
-                prev = g1("prev") or ""
-                pb = int(prev) * 1_000_000 if prev.isdigit() else None
-                if pb is not None:                       # CARRY, SERVER-SIDE (2026-09-02): the client names the previously shown window; the server says which node continues which
-                    out = dict(out, lineage=_cmv.world_lineage(S, pb), prevB=int(prev))   # a shallow copy: the cached tree object is never mutated
-                import dataset_query as _dq
-                _by = _dq._load()["by_t"]
-                out = dict(out, b=S.b // 1_000_000, cad=S.cad, labels={t_: (_by.get(t_) or {}).get("label") for t_ in S.ids},   # b: THE MOMENT THE TREE SHOWN WAS BORN (2026-10-30) - the ask's own structure moment (the cursor's, or the end of the last cadence slot ended by it), never the cached tree's first asker's   # the tickers of the securities in the tree (ids inside, tickers on screen)
-                           macro={m["t"]: _dq.macro_family(m) for m in _dq._load()["recs"] if _dq.macro_family(m)}, names=_cmv.cluster_names_resolved(S, pb), events=(_cmv.world_events(S, pb) if pb is not None else {}))   # the macro roster's families, every node's NAME + CHAIN (the registry: continuity from the previously shown window, 2026-09-07) and the EVENTS against that window ride with the tree; a shallow copy again
-                hd = _cmv.held(S)                         # THE NAMES EACH CIRCLE HOLDS AT THE TREE'S MOMENT (comove.circle_names): a box's tiles are its own, its count every one under it - the names its click charts
-                out = dict(out, held={nid: own for nid, (own, _whole) in hd.items()}, held_n={nid: len(whole) for nid, (_own, whole) in hd.items()},
-                           groups=_cmv.circle_groups(hd))   # WHICH CIRCLES ARE GROUPS, by their own names and by every name under them (comove.circle_groups): a circle of one name has no line, and the page offers none
-                self._reply(json.dumps(out).encode(), code=200)
-            except (ValueError, KeyError) as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._error(e)
-            return
-        # WORLD NODE VALUES: the colour channel at node grain - each frontier node's composite return over the measure window the server
-        # lays (mb + a signed size, or ma / mb) at the measure's own size, the same composite law as /gderive.
-        # /wderive?set=&res=&win=&b=<epoch ms>&mb=<epoch ms>&mwin=<signed size>|&ma=<epoch ms>&mres=<size>&ids=r.0,r.1[&lens=&floor=&eth=]
-        if self.path.startswith("/wderive"):
-            from urllib.parse import urlparse, parse_qs
-            import comove as _cmv
-            q = parse_qs(urlparse(self.path).query)
-            g1 = lambda k, d=None: (q.get(k) or [d])[0]
-            try:
-                eth = g1("eth") or "0"
-                S = _struct(q, g1("set") or "world", eth, "res", "win", "b")
-                mres = g1("mres") or S.res
-                am, bm = _stretch({"b": [g1("mb")], "win": [g1("mwin")], "a": [g1("ma")], "through": [g1("through")]}, mres, eth)
-                ids = [s for s in (g1("ids") or "").split(",") if s]
-                out = _cmv.world_node_values(S, ids, am, bm, mres, lens=g1("lens") or "raw")   # raw | world | parent: what the return is measured against
-                self._reply(json.dumps({"values": out, **_laid(mres, am, bm, eth)}).encode(), code=200)
-            except (ValueError, KeyError) as e:
-                self._reply(json.dumps({"error": str(e)}).encode(), code=400)
-            except Exception as e:
-                self._error(e)
-            return
-        # EGO neighbourhood: one focal name's crowd (corr-weighted peers) as of a cursor — the crowd
-        # engine, single-source with rscrowd. /ego?ticker=NVDA&set=sp500&i=<sessionIdx>
-        if self.path.startswith("/ego"):
-            from urllib.parse import urlparse, parse_qs
-            import derivations
-            q = parse_qs(urlparse(self.path).query)
+            import exchange_time as _XT
+            import candles as _candles
+            import world as _world
+            ds = _dq._load(); mx_ = ds["matrix"]
+            cal = _XT.Calendar.xnys()
+            hz = (q.get("hzn") or ["21"])[0]                                    # the horizon: a count of candles of the kept size, laid forward from the cut
+            if not hz.isdigit() or int(hz) < 1:
+                raise ValueError("a quiz horizon is a count of candles: hzn=21")
+            n_ = int(hz)
+            parts, pool = _candles.parts_of_eth("0")
+            ms_ = lambda t_: int(t_) // 1_000_000
+            size = mx_["size"]
+            whole = lambda ids=None, kind="sp500": _world.matrix(_dq._load(), kind, _dq.FLOOR, size, int(mx_["starts"][0]), int(mx_["ends"][-1]), parts, ids=ids)
+            horizon = lambda cut_ns: _XT.forward(cal, cut_ns, n_, size, parts, pool)   # the moment the horizon ends: the next n whole candles of the kept size
             tk = (q.get("ticker") or [""])[0]
-            kind = (q.get("set") or ["sp500"])[0]
-            floor = float((q.get("floor") or ["50000000"])[0])
-            import dataset_query as _dq
-            b = int((q.get("b") or ["0"])[0]) * 1_000_000       # as of this moment (epoch ms)
-            res = (q.get("res") or [""])[0] or _dq.SIZE
-            look = (q.get("look") or [""])[0] or None             # the map's crowd window (a size: the calendar's unit back from the last candle); absent = the default
-            try:
-                out = derivations.ego_neighbors(kind, floor, tk, res, b, look, (q.get("eth") or ["0"])[0], ds=_dq._load())
-            except Exception as e:
-                self._error(e)
+            if tk:                                                              # score
+                cut_ns = int((q.get("cut") or ["0"])[0]) * 1_000_000
+                M = whole([tk], "full")
+                if not M.n:
+                    raise ValueError("unknown ticker " + tk)
+                px = M.vals("c", 0, M.m)[0]
+                cut = M.before(cut_ns)
+                fwd = M.before(horizon(cut_ns)); j = fwd; p1 = None
+                while j > cut:
+                    if px[j] == px[j]:
+                        p1 = float(px[j]); break
+                    j -= 1
+                p0 = float(px[cut]) if cut >= 0 and px[cut] == px[cut] else None
+                ret = (p1 / p0 - 1) if (p1 is not None and p0 is not None and p0 > 0) else 0.0
+                after = _XT.forward(cal, int(M.ends[fwd]), 10, size, parts, pool)   # ten candles past the horizon's end: the reveal's window end
+                self._reply(json.dumps({"ticker": tk, "cut": ms_(cut_ns), "hzn": hz, "ret": ret, "died": j < fwd, "last": ms_(M.ends[max(j, 0)]),
+                                        "end": ms_(M.ends[fwd]), "after": ms_(after), "live": after >= int(mx_["ends"][-1])}).encode(), code=200)
                 return
-            self._reply(json.dumps(out).encode(), code=200)
-            return
-        # The live saved list — watchlist.txt (every watched name). The viz syncs from it at load so a
-        # just-added name shows without a rebuild.
-        if _family(self.path, "/own"):                     # THE PAGE'S MEMORY THROUGH THE DOOR - a read: the names its kept view holds at a security's place (kept=a,b), each under its record's id (dataset_query.own_name: a ticker, a name nobody carried, a machine with no world yet: as written)
-            self._reply(json.dumps(own_reply(self.path)).encode(), code=200)
-            return
-        if self.path.startswith("/watchlist"):
-            import dataset_query
-            body = json.dumps({"names": dataset_query.watched()}).encode()   # each watched security under its record's id, once - never the lines' spellings (dataset_query.watched)
-            self._reply(body, code=200)
-            return
-        # Live IBKR portfolio snapshot (positions + stop orders) via Self-Service OAuth —
-        # headless, no TWS. Fresh on every call — deliberately NO caching of account data.
-        if self.path.startswith("/books"):                # THE BOOKS (2026-09-24): every book under books/ with its state replayed from its ledger - read-only; the trader (app/trader.py) is the only writer
-            self._reply(json.dumps(_books_view(facts=self.path.startswith("/books/facts"))).encode(), code=200)   # /books/facts: THE COMMAND FACTS alone (the pane's each-second read while a command waits) - no broker word, no quote
-            return
-        if self.path.startswith("/portfolio"):
-            if active_count() > 100:                 # leak tripwire, not a working limit (~12 threads healthy, ~30 under the suites): if the client lifecycle ever regresses, the dock says so within minutes instead of the machine silently saturating for hours (the 2026-08-24 incident ran invisible — no console, no log)
-                self._reply(json.dumps(_said.refused(f"thread tripwire: {active_count()} threads alive — the server is leaking threads; restart it and investigate serve.py's IBKR client lifecycle")).encode(), code=200)
+            M = whole(); dealt = None
+            C = M.vals("c", 0, M.m)
+            for _ in range(300):
+                r = _rnd.randrange(M.n)
+                cut = _rnd.randrange(M.m)
+                cut_ns = int(M.ends[cut])
+                year = M.before(_XT.back(cal, cut_ns, 12, "1M", parts, pool))  # a year of history: the candle ended by twelve months before the cut
+                fwd = M.before(horizon(cut_ns))
+                if year < 0 or fwd <= cut or int(M.ends[fwd]) > int(mx_["ends"][-1]) or horizon(cut_ns) > int(mx_["ends"][-1]):
+                    continue
+                if not (C[r, cut] == C[r, cut] and C[r, year] == C[r, year] and C[r, fwd] == C[r, fwd]):   # a member, priced, across the year and the horizon (masked: outside the set NaN)
+                    continue
+                dealt = {"ticker": M.ids[r], "cut": ms_(cut_ns), "hzn": hz}; break
+            self._reply(json.dumps({"quiz": dealt}).encode(), code=200)
+        except ValueError as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        except Exception as e:
+            self._error(e)
+
+    def _read_saved(self):   # the saved strategies, in name order, as the store holds them (library/saved_strategies.py: one writer spells every saved text, nothing respells it)
+        try:
+            self._reply(json.dumps(_saved_list()).encode(), code=200)
+        except ValueError as ex:
+            self._error(ex)
+
+    def _read_lines(self):   # the saved lines, as /machines serves them, and the shipped ones removed (library/lines.py, 2026-11-04)
+        import lines as _lines
+        self._reply(json.dumps({"lines": _lines.served(), "removed": _lines.removed()}).encode(), code=200)
+
+    def _read_mixes(self):   # the saved mixes, in name order (library/mix.py, 2026-10-24)
+        import mix as _mix
+        try:
+            self._reply(json.dumps({"mixes": _mix.every()}).encode(), code=200)
+        except ValueError as ex:
+            self._error(ex)
+
+    def _read_machines(self):   # WHAT EACH INDICATOR IS FED (2026-10-15, the registry's own answer - the page keeps no copy): {name: {reads: "c" (one series) | "bar" (whole candles), lines: its columns or null, line: whether it is a line (one value at each candle: a ratio's side can be it), source: whether it can also be another indicator's source line}}
+        import indicators as _ind
+        out = {}
+        for name, (_ctor, kind, outs, bare, _measure) in _ind.REGISTRY.items():
+            out[name] = {"reads": kind, "words": _ind.WORDS[name], "lines": None if (bare is not None or callable(outs)) else list(outs),   # a machine read by its bare output lists none; one whose outputs follow its numbers lists none either
+                         "line": _ind.is_line(name), "source": _ind.is_source(name),
+                         "params": [list(p) for p in _ind.PARAMS.get(name, [])]}   # words: the machine's own (indicators.WORDS, every machine has them, n where its number goes); the numbers it takes: (what each means, its usual value, its least) - indicators.PARAMS, the one place (2026-10-21)
+        out[_ind.EACH] = {"reads": "c", "lines": None, "line": True, "source": True, "params": [], "leaves": dict(_ind.MEMBER_LEAVES), "says": _ind.EACH_WORDS}   # says: the words of a line read for each member, its line's words in the hole
+        for k_ in ("place", "placed"):                     # A MEMBER'S PLACE AMONG ITS GROUP, AND HOW MANY HOLD ONE: one line as its input (the add row's 'on')
+            out[k_] = {"reads": "c", "lines": None, "line": True, "source": True, "params": []}   # EACH (a line written for one name, made for every member): one line as its input, and the leaves a member has besides a name's
+        import breadth as _br
+        out[_br.NAME] = {"reads": "c", "lines": None, "line": True, "source": True, "universes": list(_br.KINDS), "params": [list(p) for p in _br.PARAMS]}   # A UNIVERSE'S LINE (2026-10-20): a line of its own, any one-series indicator can be of it
+        import rank as _rk
+        out["rank"] = {"reads": "c", "lines": None, "line": True, "source": True, "universes": list(_rk.KINDS)}   # A RANK IN A UNIVERSE (2026-10-21): of a line (the page lists the lines under 'on'); an average of it allowed
+        import lines as _lines
+        import dataset_query as _dqw
+        out["_universes"] = dict(_dqw.UNIVERSE_WORDS)
+        out["_language"] = _lines.served()   # THE SAVED LINES, EVERY ONE, AS THE MENUS READ THEM (2026-11-04); THE LANGUAGE'S TEMPLATES (2026-10-23): the treemap's measures that are the language's lines - each its spec, its words and its usual count (ONE WORD FOR ONE FACT, 2026-11-03): the page's presets, the chart's menu, a chip's words and a basket's measure read this one table
+        self._reply(json.dumps(out).encode(), code=200)
+
+    def _read_vocab(self):   # THE RULE EDITOR'S WORDS (2026-10-05): what a rule can say with an indicator, as the engine reads it (rule_strategy.vocabulary) - the browser keeps no copy
+        from urllib.parse import urlparse, parse_qs
+        import rule_strategy as _rs
+        q = parse_qs(urlparse(self.path).query)
+        try:
+            if (q.get("subjects") or [""])[0]:              # WHAT EACH KIND OF SUBJECT TAKES (2026-11-04: nothing a person can select may be meaningless for its subject): every menu's set, each thing taken or not with its reason (library/subjects.py)
+                import subjects as _subj
+                self._reply(json.dumps(_subj.subjects()).encode(), code=200)
                 return
-            with _ib_lock:
-                data = _portfolio()
-            body = json.dumps(data).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        # Whole-market live snapshot (as delayed as the feed, candles_archive.FEED_BEHIND): ONE Polygon call for all
-        # ~13k names -> slim rows for the treemap's "today · LIVE" window. In-memory cache
-        # 55s so the browser can poll every minute without burning API calls.
-        if self.path.startswith("/events"):
-            import events as _ev                      # the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx): viz/macro.json + the calendar, each row a moment - the panel lists, computes nothing
-            import dataset_query as _dq
+            if (q.get("of_name") or [""])[0]:               # WHICH SETS HOLD THE CHART'S NAME (2026-11-04): the membership a run reads, said before the run
+                import subjects as _subj
+                self._reply(json.dumps(_subj.of_name(q["of_name"][0])).encode(), code=200)
+                return
+            if (q.get("group") or [""])[0]:
+                self._reply(json.dumps({"group": _rs.group_word((q.get("s") or [""])[0])}).encode(), code=200)
+                return
+            if "add" in q:                                  # + k x LINE: may this line be added to the object, in the language's one answer (rules.add_refused) - the editor's add menu offers what it takes, greyed in its words
+                import rules as _rl_a
+                self._reply(json.dumps({"why": _rl_a.add_refused((q.get("s") or [""])[0], q["add"][0], (q.get("chart") or [None])[0] or None, (q.get("act") or [None])[0])}).encode(), code=200)
+                return
+            s_ = (q.get("s") or [""])[0]
+            import rules as _rl_d
             try:
-                fed = _events_served(_events_waits())
-                with_id = lambda a: _ev.with_rows(a, lambda r: dict(r, id=_dq.holder_of(r.get("t") or "")))   # THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a ticker is not a security - each row names the id of the security holding its symbol today (None: no security holds it), so the page filters and charts by id; what a source's answer lacks travels untouched
-                body = json.dumps({**fed, "earnings": with_id(fed["earnings"]), "divs": with_id(fed["divs"]), "macro": _ev.macro_schedule(XT.now_ns())}).encode()
-                self._reply(body, code=200)
-            except Exception as e:
-                self._error(e)
-            return
-        # Quarterly fundamentals rows (the earnings bars' diluted EPS + the anatomy): the QUARTERS store,
-        # EDGAR XBRL, one source, announcement-driven freshness (viz/fundq.py).
-        if self.path.startswith("/fin"):
-            from urllib.parse import urlparse, parse_qs
-            q = parse_qs(urlparse(self.path).query)
-            sid = (q.get("ticker") or [""])[0]
+                drawn_ = _rl_d.drawn(s_)                     # WHERE THE LINE IS DRAWN (rules.drawn): on its input's pane, or one of its own
+            except ValueError:
+                drawn_ = "own"                               # a line the language refuses has its own pane, where it says why
             try:
-                if not sid:
-                    raise RuntimeError("no security")
-                import fundq
-                tk = _ticker_now(sid)
-                body = json.dumps({"t": sid, **(fundq.quarters(tk) if tk else {"q": []})}).encode()   # ONE store logic (viz/fundq.py) shared with the events layer's EPS bars
-                self._reply(body, code=200)
-            except Exception as e:
-                self._error(e)
-            return
-        # Company guidance per earnings release (action + guided ranges), extracted by the local
-        # LLM and source-verified — READ-ONLY cache view. Populating is a deliberate offline step
-        # (python researchv2/guidance.py TICKER — ~2 min/release on CPU); an empty {} here simply
-        # means nobody has run it for this name, and the viz shows no guidance line. No pretense.
-        if self.path.startswith("/guidance"):
-            from urllib.parse import urlparse, parse_qs
-            q = parse_qs(urlparse(self.path).query)
-            sid = (q.get("ticker") or [""])[0]
-            import fundq
-            tk = _ticker_now(sid) if sid else None
-            body = json.dumps({"t": sid, "g": fundq.guidance(tk) if tk else {}}).encode()
-            self._reply(body, code=200)
-            return
-        # Quarterly NET-INCOME ANATOMY (the Fund panel): operating income / interest / taxes /
-        # "other" residual per quarter from EDGAR XBRL — other = NI − (OI − int − tax), so every
-        # quarter SUMS to net income by construction; big |other| = one-times/non-operating (the
-        # GEV Prolec gain, GOOG's investment gains). Cache-first, refetch after 7 days.
-        if self.path.startswith("/fundamentals"):
-            from urllib.parse import urlparse, parse_qs
-            q = parse_qs(urlparse(self.path).query)
-            sid = (q.get("ticker") or [""])[0]
-            try:
-                if not sid:
-                    raise RuntimeError("no security")
-                import fundq
-                import datetime as _dt
-                tk = _ticker_now(sid)
-                rec = fundq.quarters(tk) if tk else {"q": []}   # the SAME store the EPS bars and P/E read — the anatomy rides in the same rows
-                ann = fundq.latest_announcement(tk) if tk else ""
-                newest = max((r.get("end") or "" for r in rec.get("q", [])), default="")
-                gap = (_dt.date.fromisoformat(ann) - _dt.date.fromisoformat(newest)).days if (ann and newest) else 0
-                body = json.dumps({"t": sid, "announced": ann or None,
-                                   "awaitingXbrl": bool(gap > 50),   # an announced quarter (ends ~2-6 weeks before its announcement) not yet in companyfacts
-                                   **rec}).encode()
-                self._reply(body)
-            except Exception as e:
-                self._error(e)
-            return
-        # Redirect the bare entry URL to a uniquely-versioned one so the browser can
-        # NEVER serve a cached index.html (earlier preview-server loads cached it
-        # without no-store, and no-store alone wasn't dislodging it). The unique ?v=
-        # busts index.html; the page's data all comes from no-store JSON endpoints.
-        if self.path in ("/", "/index.html"):
-            self.send_response(302)
-            self.send_header("Location", "/index.html?v=" + str(int(time.time() * 1000)))
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
-        # The actual versioned page load triggers a sync; asset requests (the
-        # viz/*.js scripts, favicon) are served straight. refresh() is cheap when data is current; the
-        # lock serializes concurrent loads during a genuine refetch.
-        if self.path.startswith("/subsectors.json"):
-            # the curated map lives in library/data (its ONE home); the static handler below only serves
-            # files beside serve.py, and the browser's boot fetch has a silent {} fallback — found 2026-08-23
-            # when the restructure moved the file and every subsector consumer (own:rall's f3, rsub, subavg,
-            # the client labels) quietly degraded rather than failing. Parity caught it (use3 false).
-            import paths
-            self._reply(paths.SUBSECTORS.read_bytes(), code=200)
-            return
-        if self.path.startswith("/index.html"):
-            with _refresh_lock:
+                _ind_w = __import__("indicators")
+                _ind_w.written(_ind_w.resolve(s_))
                 try:
-                    (None if _VERIFY else refresh.main())                            # non-blocking: starts the data worker if none runs, writes the derived status
-                except Exception as e:
-                    refresh.note_error("page-load refresh", e)   # recorded in the status (the chip says FAILED + why), never swallowed
-            body = _stamped_page()                                     # the page, stamped with its version
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+                    _ind_w.machine(_ind_w.resolve(s_))      # the one builder refuses a source that reads beyond the candles in words (BeyondCandles): the add of it would be refused as much as one the writer refuses
+                except _ind_w.BeyondCandles:
+                    raise
+                except ValueError:
+                    pass                                    # any other refusal is said where it is raised (the chart's reply), not a line the language does not write
+                unwritten_ = None
+            except ValueError as e_:
+                unwritten_ = str(e_)                          # A LINE THE LANGUAGE DOES NOT WRITE (indicators.written, its one writer): the add of it would be refused, in these words
+            self._reply(json.dumps({"words": _rs.vocabulary(s_, (q.get("chart") or [None])[0]), "drawn": drawn_, "unwritten": unwritten_, "said": _ind_w.spoken(s_)}).encode(), code=200)   # chart = the chart's security: what a line measures there
+        except Exception as e:
+            self._error(e)
+
+    def _read_execution(self):   # A RULE'S EXECUTION CHOICES (2026-10-01): the editor asks the one rule (library/execution.panel_lines) which options a select offers, which are fixed, whether the unclear minute exists - the browser keeps no copy
+        from urllib.parse import urlparse, parse_qs
+        import execution as _exe
+        q = parse_qs(urlparse(self.path).query)
+        g = lambda k: (q.get(k) or [""])[0]
+        try:
+            if not g("rule"):
+                raise ValueError("the execution's choices are a rule's: ask with rule=rule:<its spec>")
+            import base64 as _b64, rules as _rl, rule_strategy as _rs   # THE STRATEGY CHIP (2026-10-03; each line its own, 2026-10-17): what each line can take comes from the rule itself - the lines whose swings end their candle, the lines with a level
+            raw_ = g("rule")[5:]
+            rule_ = json.loads(_b64.urlsafe_b64decode(raw_ + "=" * (-len(raw_) % 4)).decode("utf-8"))
+            end_, lv_ = _rs.lines_facts(rule_, g("res"), (g("chart") or None))   # on the chart's candles: which words the rule reads on its own decides what can rest
+            body_ = _exe.panel_lines(tuple(ln.get("exec") or "" for ln in rule_["buy"]), tuple(ln.get("exec") or "" for ln in rule_["sell"]), _rl.entering(rule_), rule_.get("unclear"), end_, lv_)
+            self._reply(json.dumps(body_).encode(), code=200)
+        except ValueError as e:                        # a rule the language refuses: said, the editor shows it
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        except Exception as e:
+            self._error(e)
+
+    # The strategy registry's static facts (labels / flags / warm-ups) for the panel — the browser holds no strategy definitions
+    def _read_strategies(self):
+        import strategy as _eng
+        try:
+            self._reply(json.dumps(_eng.metadata()).encode(), code=200)
+        except Exception as e:
+            self._error(e)
+
+    def _read_book(self):   # THE BOOK OF A UNIVERSE STRATEGY (2026-11-03): its taken trades as the fills that made them, per instrument (strategy.book_fills) - made and kept by the engine's child, read by every chart's child and the Strategy pane alike
+        from urllib.parse import urlparse, parse_qs
+        import strategy as _eng
+        q = parse_qs(urlparse(self.path).query)
+        try:
+            B = _eng.book_fills((q.get("spec") or [""])[0], (q.get("res") or ["1D"])[0])
+            self._reply(json.dumps({k: sorted(v) if k == "instruments" else v for k, v in B.items() if k != "key"}, default=str).encode(), code=200)   # the book; `key`, what its kept file was made from, is the file's own (strategy._book_kept holds it against the ask) and is on a book read from disk alone, never on one just made
+        except ValueError as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        except Exception as e:
+            self._error(e)
+
+    # THE STRATEGY PANE'S RESULT (L3): the strategy run by the engine through the window end, its record accounted
+    # (library/strategy.py; the panel and the chart draw the returned bt/ledger). Cached per config + dataset mtime.
+    # /backtest?strategy=signal&t0=<ms>&t1=<ms>&res=1D&ticker&spec&col&exec&own&side | strategy=mix&name&mixv&...
+    def _read_backtest(self):
+        from urllib.parse import urlparse, parse_qs
+        import strategy as _eng
+        q = parse_qs(urlparse(self.path).query)
+        job = (q.get("job") or [None])[0]                          # the backtest's job: bound so the engine's day loop ticks; a superseded run answers {aborted}
+        import derivations
+        try:
+            cfg = _eng.asked(q)                                     # THE ASK AS THE RUN READS IT (strategy.asked): the one reading of a /backtest, the maker's too
+            try:
+                key, make = _eng.served(cfg)                   # A REPLY IS KEPT BY WHAT IT READ (strategy.served): the run's own key, the ask as normalized there (the warm-up and the window), what it reads beside the run - never the world file's version or a clamped end
+                out = _BACKTESTS.reply(key, make)
+            finally:
+                derivations._progdone(job)
+            self._reply(out, code=200)
+        except Exception as e:
+            self._error(e)
+
+    # SPY drawdown episodes for the timeline bands — a server DERIVATION (SPY close -> peak/trough
+    # periods), replacing the baked D.drawdowns (the browser only renders the bands). /drawdowns
+    def _read_drawdowns(self):
+        import derivations
+        import dataset_query as _dq
+        try:
+            out = derivations.drawdowns(ds=_dq._load())
+        except Exception as e:
+            self._error(e)
             return
-        super().do_GET()
+        self._reply(json.dumps({"drawdowns": out}).encode(), code=200)
+
+    # COMPUTE PROGRESS: a concurrent poll (ThreadingHTTPServer) returning {done,total} for a running
+    # derivation `job`, so the browser fills a REAL progress bar during a cold compute. /progress?job=
+    def _read_progress(self):   # ONE POLL FOR EVERY JOB (the task layer): /progress?jobs=a,b,c -> {"jobs": {job: {done, total, at} | null}} - ours answered here, the rest asked of each child once (one proxied ask per child, every job at once); the old /progress?job= form answers one
+        from urllib.parse import urlparse, parse_qs
+        import derivations
+        qq = parse_qs(urlparse(self.path).query)
+        one = (qq.get("job") or [""])[0]
+        jobs = [j for j in (qq.get("jobs") or [""])[0].split(",") if j] or ([one] if one else [])
+        out = {j: derivations.get_progress(j) for j in jobs}
+        missing = [j for j in jobs if not out[j]]
+        if missing and _POOL is not None:      # not ours (cold minute fetches run here) -> a job lives in exactly ONE process, and the pool knows which
+            import urllib.request
+            at = collections.defaultdict(list)
+            for j in missing:
+                if _POOL.port_of(j) is not None:
+                    at[_POOL.port_of(j)].append(j)
+            for _cp, _js in at.items():
+                try:
+                    pj = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{_cp}/progress?jobs=" + ",".join(_js), timeout=2).read() or b"{}")
+                    for j, p in ((pj.get("jobs") or {}).items()):
+                        if p:
+                            out[j] = p
+                except Exception:
+                    pass
+        if one and not (qq.get("jobs") or [""])[0]:
+            self._reply(json.dumps(out.get(one) or {}).encode(), code=200)
+        else:
+            self._reply(json.dumps({"jobs": out}).encode(), code=200)
+
+    def _read_lineages(self):   # THE LINEAGES IN FORCE AT A MOMENT (2026-10-30, library/lineage.py): /lineages?set=&win=&res=&cad=&b=<epoch ms> -> {b: the birth in force, lineages: [{id, name, n, since, node}]}; {computing, done, total} while the table builds in the background (asked again)
+        from urllib.parse import urlparse, parse_qs
+        import lineage as _ln
+        q = parse_qs(urlparse(self.path).query)
+        g1 = lambda k, d=None: (q.get(k) or [d])[0]
+        try:
+            win = g1("win") or "all"
+            g = _ln.check({"g": "cluster", "set": g1("set", "sp500"), "window": win if win == "all" else int(str(win).lstrip("-")), "res": g1("res", "1D"), "cadence": g1("cad")})
+            b = int(g1("b")) * 1_000_000
+            T = _ln.table_async(g)
+            if T is None:
+                p = _ln.progress(g) or (0, 0)
+                import derivations
+                left = derivations.paced(("lineage table", json.dumps(g, sort_keys=True, default=str)), p[0], p[1]) if p[1] else None   # the time left at the pace the table's making kept, the server's
+                self._reply(json.dumps({"computing": True, "done": int(p[0]), "total": int(p[1]), "left": left}).encode(), code=200)
+                return
+            born = _ln.born_at(g, b)
+            rows = _ln.alive(g, b)
+            self._reply(json.dumps({"b": (born // 1_000_000) if born is not None else None, "lineages": [{k_: v_ for k_, v_ in r_.items() if k_ != "members"} for r_ in rows]}).encode(), code=200)
+        except ValueError as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        except Exception as e:
+            self._error(e)
+
+    def _read_superclusters(self):   # SUPERCLUSTERS AT A MOMENT (2026-10-28): the sets never apart in the top-level circles of any tree of the window, as they stand at the slot of their size holding the moment (library/groups.py `super`), each with the moment it became itself; the treemap's boxes are these sets, a box's header charts its recipe
+        from urllib.parse import urlparse, parse_qs
+        import groups as _g
+        q = parse_qs(urlparse(self.path).query)
+        g1 = lambda k, d=None: (q.get(k) or [d])[0]
+        try:
+            as_of, res = int(g1("as_of")), g1("res")
+            grp = _g.check({"g": "super", "set": g1("set", "sp500"), "window": "all" if g1("window") == "all" else int(g1("window") or 0), "res": res})   # every window, all history too
+            self._reply(json.dumps({"as_of": as_of, "sets": _g.sets_at(grp, as_of * 1_000_000)}).encode(), code=200)   # the sets at the last slot of the grouping's own candles begun before the moment: a cursor at a slot's start reads them as of that end (groups.sets_at)
+        except ValueError as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        except Exception as e:
+            self._error(e)
+
+    def _read_ranking(self):   # THE RANKING A RANKED BASKET IS CUT FROM (2026-10-08): the universe's names on a close, by a measure, highest first - computed as of that close (library/selection.py); the treemap's ranked boxes are this list
+        from urllib.parse import urlparse, parse_qs
+        import selection as _sel
+        q = parse_qs(urlparse(self.path).query)
+        g = lambda k, d=None: (q.get(k) or [d])[0]
+        try:
+            cw = g("cw")
+            rk = _sel.ranked(g("set", "sp500"), int(g("as_of")), g("measure"), g("window"), cw or None, g("res") or None, g("cwres") or None)   # as_of: a moment, epoch ms; window / cw: sizes (the calendar's units back from it); res / cwres: the candles they run over
+            self._reply(json.dumps({"as_of": g("as_of"), "names": [t for t, _v in rk["order"]], "values": [v for _t, v in rk["order"]], "why": rk["why"]}).encode(), code=200)   # the names left unranked with the reading's reasons
+        except ValueError as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        except Exception as e:
+            self._error(e)
+
+    # DERIVATIONS: values COMPUTED from the raw dataset (return, later RS/ranks/strategy),
+    # single-source on the server, cached + versioned to the dataset. The browser consumes;
+    # it never derives. /derive?name=return&set=sp500&i=<sessionIdx>&w=<windowLen>
+    def _read_derive(self):
+        from urllib.parse import urlparse, parse_qs
+        import derivations
+        q = parse_qs(urlparse(self.path).query, keep_blank_values=True)   # blanks kept: an EMPTY names= is an empty pool (a watchlist with no names), never the universe
+        name = (q.get("name") or [""])[0]
+        kind = (q.get("set") or [""])[0] or "sp500"
+        floor = float((q.get("floor") or ["50000000"])[0] or "50000000")
+        import dataset_query as _dq
+        res = (q.get("res") or [""])[0] or _dq.SIZE          # the candle size the measure runs over (the kept world's until the pane carries one - step 4)
+        eth = (q.get("eth") or ["0"])[0]                      # the parts of the trading day the candles lie in, as /candles takes it
+        cw = (q.get("cw") or [""])[0] or None                 # the CROWD window (rscrowd alone): a size - who the peers are; absent = the default
+        cwres = (q.get("cwres") or [""])[0] or None           # .. and its candle size (every window has one; absent = the measure's)
+        job = (q.get("job") or [""])[0] or None
+        names = [t for t in q["names"][0].split(",") if t.strip()] if "names" in q else None   # None = no names list (the set= universe); [] = an explicit empty list
+        tier = (q.get("tier") or [""])[0] or None
+        try:
+            a, b = _stretch(q, res, eth)              # THE STRETCH [a, b) the measure runs over (moments): b as of, a given or laid from b by the signed window
+            if name == "rankrows":                    # the List's general rows: universe (set) OR an explicit names list (watchlist); + the window's SPY-red-candle count (the rsred gate)
+                rr = derivations.rankrows(kind, floor, res, a, b, names, job, eth, ds=_dq._load())
+                self._reply(json.dumps({"name": name, "set": kind, "values": rr["rows"], "red": rr["red"], **_laid(res, a, b, eth)}).encode(), code=200)
+                return
+            if name == "marketrows":                  # the whole US market / one cap tier over the stretch (every name)
+                out = derivations.marketrows(res, a, b, tier, eth, ds=_dq._load())
+                self._reply(json.dumps({"name": name, **out, **_laid(res, a, b, eth)}).encode(), code=200)
+                return
+            if name == "offexrows":                   # off-exchange share: set / names / a cap tier's top-N (the accessor's flow columns)
+                out = derivations.offexrows(kind, floor, res, a, b, names, tier, job, eth, ds=_dq._load())
+                self._reply(json.dumps({"name": name, **out, **_laid(res, a, b, eth)}).encode(), code=200)
+                return
+            out = derivations.compute(name, kind, floor, res, a, b, job, cw=cw, eth=eth, cwres=cwres, ds=_dq._load())   # the pane's measures in the world as it stands (the tree reads the world as of the cursor's moment - one world for both)
+            extra = {"spy": derivations.bench_ret("SPY", res, a, b, eth, ds=_dq._load())} if name == "return" else {}   # the legend's "SPY +x%" over the SAME stretch, beside the return measure it anchors
+            import lines as _lines
+            if not _lines.holds(name) and name not in derivations._METRICS and name not in derivations._WHOLE:
+                import facts as _facts
+                extra["signed"] = _facts.signed(name)             # a custom measure (a spec of the language): whether its colour centres on zero
+        except ValueError as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            return
+        except FileNotFoundError as e:
+            self._no_dataset(e)
+            return
+        except Exception as e:
+            self._error(e)
+            return
+        self._reply(json.dumps({"name": name, "set": kind, "values": out["values"], "why": out["why"], **extra, **_laid(res, a, b, eth)}).encode(), code=200)   # the reasons beside the values (facts.reading)
+
+    # TERRITORY SCORES (2026-08-30: every treemap territory is an INSTRUMENT scored by the
+    # same metric as its tiles — comove.group_scores). The partition is a structure's (set, res, win, b: the clustering window
+    # the tree is grouped by; for the sector partition the tiling window itself - the set's names over it), each territory
+    # measured over the measure window the server lays (b + a signed size, or a / b), at the measure's own size.
+    # /gderive?name=<metric>&kind=<sector|tree|own>&set=&swin=<size>&sres=<size>&sb=<epoch ms>&b=<epoch ms>&win=<signed size>&res=<size>[&eth=]
+    def _read_gderive(self):
+        from urllib.parse import urlparse, parse_qs
+        import comove as _cmv
+        q = parse_qs(urlparse(self.path).query)
+        g1 = lambda k, d=None: (q.get(k) or [d])[0]
+        try:
+            import dataset_query as _dq
+            eth = g1("eth") or "0"
+            res = g1("res") or _dq.SIZE
+            a_, b_ = _stretch(q, res, eth)
+            S = _struct(q, g1("set") or "sp500", eth)
+            out = _cmv.group_scores(S, g1("kind") or "sector", g1("name") or "", a_, b_, res)
+        except (ValueError, KeyError) as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+            return
+        except Exception as e:
+            self._error(e)
+            return
+        self._reply(json.dumps({"name": g1("name") or "", "kind": g1("kind") or "", "how": out.get("_how"),   # how the territories took the measure (comove.group_scores): the legend's word (2026-11-03)
+                                "undef": bool(out.get("_undef")), "values": ({} if out.get("_undef") else {k: v for k, v in out.items() if k != "_how"}), **_laid(res, a_, b_, eth)}).encode(), code=200)
+
+    # THE WORLD TREE (world_hierarchy.md, 2026-09-01): the full measured hierarchy of a set at a size over a window -
+    # recursive divisive clustering (raw at the root, parent-residual below) + the above-cut merge order per node (agg). The client
+    # cuts the tree; the server measures it. /world?set=world&res=<size>&win=<size>&b=<epoch ms>[&prev=<the previously shown window's b, epoch ms>][&floor=&eth=]
+    def _read_world(self):
+        from urllib.parse import urlparse, parse_qs
+        import comove as _cmv
+        q = parse_qs(urlparse(self.path).query)
+        g1 = lambda k, d=None: (q.get(k) or [d])[0]
+        try:
+            S = _struct(q, g1("set") or "world", g1("eth") or "0", "res", "win", "b")
+            out = _cmv.world_tree(S)
+            prev = g1("prev") or ""
+            pb = int(prev) * 1_000_000 if prev.isdigit() else None
+            if pb is not None:                       # CARRY, SERVER-SIDE (2026-09-02): the client names the previously shown window; the server says which node continues which
+                out = dict(out, lineage=_cmv.world_lineage(S, pb), prevB=int(prev))   # a shallow copy: the cached tree object is never mutated
+            import dataset_query as _dq
+            _by = _dq._load()["by_t"]
+            out = dict(out, b=S.b // 1_000_000, cad=S.cad, labels={t_: (_by.get(t_) or {}).get("label") for t_ in S.ids},   # b: THE MOMENT THE TREE SHOWN WAS BORN (2026-10-30) - the ask's own structure moment (the cursor's, or the end of the last cadence slot ended by it), never the cached tree's first asker's   # the tickers of the securities in the tree (ids inside, tickers on screen)
+                       macro={m["t"]: _dq.macro_family(m) for m in _dq._load()["recs"] if _dq.macro_family(m)}, names=_cmv.cluster_names_resolved(S, pb), events=(_cmv.world_events(S, pb) if pb is not None else {}))   # the macro roster's families, every node's NAME + CHAIN (the registry: continuity from the previously shown window, 2026-09-07) and the EVENTS against that window ride with the tree; a shallow copy again
+            hd = _cmv.held(S)                         # THE NAMES EACH CIRCLE HOLDS AT THE TREE'S MOMENT (comove.circle_names): a box's tiles are its own, its count every one under it - the names its click charts
+            out = dict(out, held={nid: own for nid, (own, _whole) in hd.items()}, held_n={nid: len(whole) for nid, (_own, whole) in hd.items()},
+                       groups=_cmv.circle_groups(hd))   # WHICH CIRCLES ARE GROUPS, by their own names and by every name under them (comove.circle_groups): a circle of one name has no line, and the page offers none
+            self._reply(json.dumps(out).encode(), code=200)
+        except (ValueError, KeyError) as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        except Exception as e:
+            self._error(e)
+
+    # WORLD NODE VALUES: the colour channel at node grain - each frontier node's composite return over the measure window the server
+    # lays (mb + a signed size, or ma / mb) at the measure's own size, the same composite law as /gderive.
+    # /wderive?set=&res=&win=&b=<epoch ms>&mb=<epoch ms>&mwin=<signed size>|&ma=<epoch ms>&mres=<size>&ids=r.0,r.1[&lens=&floor=&eth=]
+    def _read_wderive(self):
+        from urllib.parse import urlparse, parse_qs
+        import comove as _cmv
+        q = parse_qs(urlparse(self.path).query)
+        g1 = lambda k, d=None: (q.get(k) or [d])[0]
+        try:
+            eth = g1("eth") or "0"
+            S = _struct(q, g1("set") or "world", eth, "res", "win", "b")
+            mres = g1("mres") or S.res
+            am, bm = _stretch({"b": [g1("mb")], "win": [g1("mwin")], "a": [g1("ma")], "through": [g1("through")]}, mres, eth)
+            ids = [s for s in (g1("ids") or "").split(",") if s]
+            out = _cmv.world_node_values(S, ids, am, bm, mres, lens=g1("lens") or "raw")   # raw | world | parent: what the return is measured against
+            self._reply(json.dumps({"values": out, **_laid(mres, am, bm, eth)}).encode(), code=200)
+        except (ValueError, KeyError) as e:
+            self._reply(json.dumps({"error": str(e)}).encode(), code=400)
+        except Exception as e:
+            self._error(e)
+
+    # EGO neighbourhood: one focal name's crowd (corr-weighted peers) as of a cursor — the crowd
+    # engine, single-source with rscrowd. /ego?ticker=NVDA&set=sp500&i=<sessionIdx>
+    def _read_ego(self):
+        from urllib.parse import urlparse, parse_qs
+        import derivations
+        q = parse_qs(urlparse(self.path).query)
+        tk = (q.get("ticker") or [""])[0]
+        kind = (q.get("set") or ["sp500"])[0]
+        floor = float((q.get("floor") or ["50000000"])[0])
+        import dataset_query as _dq
+        b = int((q.get("b") or ["0"])[0]) * 1_000_000       # as of this moment (epoch ms)
+        res = (q.get("res") or [""])[0] or _dq.SIZE
+        look = (q.get("look") or [""])[0] or None             # the map's crowd window (a size: the calendar's unit back from the last candle); absent = the default
+        try:
+            out = derivations.ego_neighbors(kind, floor, tk, res, b, look, (q.get("eth") or ["0"])[0], ds=_dq._load())
+        except Exception as e:
+            self._error(e)
+            return
+        self._reply(json.dumps(out).encode(), code=200)
+
+    def _read_own(self):   # THE PAGE'S MEMORY THROUGH THE DOOR - a read: the names its kept view holds at a security's place (kept=a,b), each under its record's id (dataset_query.own_name: a ticker, a name nobody carried, a machine with no world yet: as written)
+        self._reply(json.dumps(own_reply(self.path)).encode(), code=200)
+
+    # The live saved list — watchlist.txt (every watched name). The viz syncs from it at load so a
+    # just-added name shows without a rebuild.
+    def _read_watchlist(self):
+        import dataset_query
+        body = json.dumps({"names": dataset_query.watched()}).encode()   # each watched security under its record's id, once - never the lines' spellings (dataset_query.watched)
+        self._reply(body, code=200)
+
+    def _read_books(self):   # THE BOOKS (2026-09-24): every book under books/ with its state replayed from its ledger - read-only; the trader (app/trader.py) is the only writer
+        self._reply(json.dumps(_books_view()).encode(), code=200)
+
+    def _read_books_facts(self):   # THE COMMAND FACTS alone (the pane's each-second read while a command waits) - no broker word, no quote
+        self._reply(json.dumps(_books_view(facts=True)).encode(), code=200)
+
+    # Live IBKR portfolio snapshot (positions + stop orders) via Self-Service OAuth —
+    # headless, no TWS. Fresh on every call — deliberately NO caching of account data.
+    def _read_portfolio(self):
+        if active_count() > 100:                 # leak tripwire, not a working limit (~12 threads healthy, ~30 under the suites): if the client lifecycle ever regresses, the dock says so within minutes instead of the machine silently saturating for hours (the 2026-08-24 incident ran invisible — no console, no log)
+            self._reply(json.dumps(_said.refused(f"thread tripwire: {active_count()} threads alive — the server is leaking threads; restart it and investigate serve.py's IBKR client lifecycle")).encode(), code=200)
+            return
+        with _ib_lock:
+            data = _portfolio()
+        body = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_events(self):
+        import events as _ev                      # the macro schedule (FOMC decisions + minutes, CPI, jobs, OpEx): viz/macro.json + the calendar, each row a moment - the panel lists, computes nothing
+        import dataset_query as _dq
+        try:
+            fed = _events_served(_events_waits())
+            with_id = lambda a: _ev.with_rows(a, lambda r: dict(r, id=_dq.holder_of(r.get("t") or "")))   # THE EVENTS FEED IS RESOLVED AT THE EDGE (2026-10-29): a ticker is not a security - each row names the id of the security holding its symbol today (None: no security holds it), so the page filters and charts by id; what a source's answer lacks travels untouched
+            body = json.dumps({**fed, "earnings": with_id(fed["earnings"]), "divs": with_id(fed["divs"]), "macro": _ev.macro_schedule(XT.now_ns())}).encode()
+            self._reply(body, code=200)
+        except Exception as e:
+            self._error(e)
+
+    # Quarterly fundamentals rows (the earnings bars' diluted EPS + the anatomy): the QUARTERS store,
+    # EDGAR XBRL, one source, announcement-driven freshness (viz/fundq.py).
+    def _read_fin(self):
+        from urllib.parse import urlparse, parse_qs
+        q = parse_qs(urlparse(self.path).query)
+        sid = (q.get("ticker") or [""])[0]
+        try:
+            if not sid:
+                raise RuntimeError("no security")
+            import fundq
+            tk = _ticker_now(sid)
+            body = json.dumps({"t": sid, **(fundq.quarters(tk) if tk else {"q": []})}).encode()   # ONE store logic (viz/fundq.py) shared with the events layer's EPS bars
+            self._reply(body, code=200)
+        except Exception as e:
+            self._error(e)
+
+    # Company guidance per earnings release (action + guided ranges), extracted by the local
+    # LLM and source-verified — READ-ONLY cache view. Populating is a deliberate offline step
+    # (python researchv2/guidance.py TICKER — ~2 min/release on CPU); an empty {} here simply
+    # means nobody has run it for this name, and the viz shows no guidance line. No pretense.
+    def _read_guidance(self):
+        from urllib.parse import urlparse, parse_qs
+        q = parse_qs(urlparse(self.path).query)
+        sid = (q.get("ticker") or [""])[0]
+        import fundq
+        tk = _ticker_now(sid) if sid else None
+        body = json.dumps({"t": sid, "g": fundq.guidance(tk) if tk else {}}).encode()
+        self._reply(body, code=200)
+
+    # Quarterly NET-INCOME ANATOMY (the Fund panel): operating income / interest / taxes /
+    # "other" residual per quarter from EDGAR XBRL — other = NI − (OI − int − tax), so every
+    # quarter SUMS to net income by construction; big |other| = one-times/non-operating (the
+    # GEV Prolec gain, GOOG's investment gains). Cache-first, refetch after 7 days.
+    def _read_fundamentals(self):
+        from urllib.parse import urlparse, parse_qs
+        q = parse_qs(urlparse(self.path).query)
+        sid = (q.get("ticker") or [""])[0]
+        try:
+            if not sid:
+                raise RuntimeError("no security")
+            import fundq
+            import datetime as _dt
+            tk = _ticker_now(sid)
+            rec = fundq.quarters(tk) if tk else {"q": []}   # the SAME store the EPS bars and P/E read — the anatomy rides in the same rows
+            ann = fundq.latest_announcement(tk) if tk else ""
+            newest = max((r.get("end") or "" for r in rec.get("q", [])), default="")
+            gap = (_dt.date.fromisoformat(ann) - _dt.date.fromisoformat(newest)).days if (ann and newest) else 0
+            body = json.dumps({"t": sid, "announced": ann or None,
+                               "awaitingXbrl": bool(gap > 50),   # an announced quarter (ends ~2-6 weeks before its announcement) not yet in companyfacts
+                               **rec}).encode()
+            self._reply(body)
+        except Exception as e:
+            self._error(e)
+
+    def _read_subsectors(self):
+        # the curated map lives in library/data (its ONE home); the static handler below only serves
+        # files beside serve.py, and the browser's boot fetch has a silent {} fallback — found 2026-08-23
+        # when the restructure moved the file and every subsector consumer (own:rall's f3, rsub, subavg,
+        # the client labels) quietly degraded rather than failing. Parity caught it (use3 false).
+        import paths
+        self._reply(paths.SUBSECTORS.read_bytes(), code=200)
+
+    # Redirect the bare entry URL to a uniquely-versioned one so the browser can
+    # NEVER serve a cached index.html (earlier preview-server loads cached it
+    # without no-store, and no-store alone wasn't dislodging it). The unique ?v=
+    # busts index.html; the page's data all comes from no-store JSON endpoints.
+    def _to_the_page(self):
+        self.send_response(302)
+        self.send_header("Location", "/index.html?v=" + str(int(time.time() * 1000)))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _read_root(self):
+        if self.path == "/":
+            self._to_the_page()
+            return
+        super().do_GET()                                 # with a query: the folder's own page, as its file
+
+    # The actual versioned page load triggers a sync; asset requests (the
+    # viz/*.js scripts, favicon) are served straight. refresh() is cheap when data is current; the
+    # lock serializes concurrent loads during a genuine refetch.
+    def _read_page(self):
+        if self.path == "/index.html":
+            self._to_the_page()
+            return
+        with _refresh_lock:
+            try:
+                (None if _VERIFY else refresh.main())                            # non-blocking: starts the data worker if none runs, writes the derived status
+            except Exception as e:
+                refresh.note_error("page-load refresh", e)   # recorded in the status (the chip says FAILED + why), never swallowed
+        body = _stamped_page()                                     # the page, stamped with its version
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def end_headers(self):
         # Never let the browser cache index.html or the endpoints, so a plain F5 always
@@ -3439,6 +3454,66 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         _wire(line)
 
 
+# THE READS, ONE TABLE: a GET's route and the Handler's method that answers it. Handler._get1 dispatches from this table and from nothing
+# else, by the whole name (_family's rule): a route is here or it does not exist, and no name is reached by its beginning. Two things asked
+# by GET are no route of it, each met in do_GET before the page's release is read: a heartbeat (/ping) and a page's life (/life).
+READS = {
+    "/asks": Handler._read_asks,
+    "/wants": Handler._read_wants,
+    "/ring/video": Handler._read_ring_video,
+    "/ring": Handler._read_ring,
+    "/proving": Handler._read_proving,
+    "/edge": Handler._read_edge,
+    "/slots": Handler._read_slots,
+    "/cadences": Handler._read_cadences,
+    "/words": Handler._read_words,
+    "/calendar": Handler._read_calendar,
+    "/window": Handler._read_window,
+    "/fit": Handler._read_fit,
+    "/datastatus": Handler._read_datastatus,
+    "/members": Handler._read_members,
+    "/candles": Handler._read_candles,
+    "/strip": Handler._read_strip,
+    "/gains": Handler._read_gains,
+    "/indicators": Handler._read_indicators,
+    "/profile": Handler._read_profile,
+    "/setups": Handler._read_setups,
+    "/wallcase": Handler._read_wallcase,
+    "/quiz": Handler._read_quiz,
+    "/saved": Handler._read_saved,
+    "/lines": Handler._read_lines,
+    "/mixes": Handler._read_mixes,
+    "/machines": Handler._read_machines,
+    "/vocab": Handler._read_vocab,
+    "/execution": Handler._read_execution,
+    "/strategies": Handler._read_strategies,
+    "/book": Handler._read_book,
+    "/backtest": Handler._read_backtest,
+    "/drawdowns": Handler._read_drawdowns,
+    "/progress": Handler._read_progress,
+    "/lineages": Handler._read_lineages,
+    "/superclusters": Handler._read_superclusters,
+    "/ranking": Handler._read_ranking,
+    "/derive": Handler._read_derive,
+    "/gderive": Handler._read_gderive,
+    "/world": Handler._read_world,
+    "/wderive": Handler._read_wderive,
+    "/ego": Handler._read_ego,
+    "/own": Handler._read_own,
+    "/watchlist": Handler._read_watchlist,
+    "/books": Handler._read_books,
+    "/books/facts": Handler._read_books_facts,
+    "/portfolio": Handler._read_portfolio,
+    "/events": Handler._read_events,
+    "/fin": Handler._read_fin,
+    "/guidance": Handler._read_guidance,
+    "/fundamentals": Handler._read_fundamentals,
+    "/subsectors.json": Handler._read_subsectors,
+    "/": Handler._read_root,
+    "/index.html": Handler._read_page,
+}
+
+
 # A GET CHANGES NOTHING (2026-12-20; a link on any web page may open the app - the door lets a top-level navigation by - so a GET that
 # changed something was a change any page could make: GET /cancel stopped the user's work). WHETHER AN ASK CHANGES SOMETHING is one fact of its
 # route and its method, defined here alone: a POST of a route of this table - it writes a kept thing, stops a job, arms the exit, marks
@@ -3446,7 +3521,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
 # else, so a write's method is reached by POST alone; do_GET answers a route of it that has no read of its own 405 before anything else
 # reads the request; a route that has (its name read by GET: the saved list, the ring) is read by GET and written by POST. A read that
 # keeps what it derived (a kept derivation, a memo, a cache of the vendor's facts keyed by what it read) or a log of the asks changes
-# nothing of the user's in this sense: it is a read. The rig (_writes_selftest) walks this table on a real server and reads Handler._get1.
+# nothing of the user's in this sense: it is a read. The rig (_writes_selftest) walks this table and READS on a real server.
 # Where a write from a page of another version goes (the door, Handler._door):
 ANSWERING = "the release answering"          # what a page says of itself, taken whatever the page's version
 PAGES_RELEASE = "the page's release"         # the page's own work, where it runs (every read goes there too)
@@ -3542,7 +3617,7 @@ def _reload_watch(server):
     flight (reads may only delay it, see _writes_in_flight), exit with _RELOAD_EXIT so the pid-stable
     supervisor respawns us on the new code — same tracked parent, same port; the fresh worker spawns a
     fresh compute child, so the PAIR reloads as one unit. The watch domain is the CODE, not the import
-    graph: modules only the COMPUTE CHILD imports (comove.py once /comove//world proxied) were
+    graph: modules only the COMPUTE CHILD imports (comove.py once /world proxied) were
     invisible to an imported-modules watch — the child served stale code forever (found 2026-09-01).
     Replaces the old 'detached child taskkills the parent' scheme, which churned pids and orphaned
     processes under an external process manager (the --no-reload / stale-code debt)."""
@@ -4016,9 +4091,10 @@ def _writes_selftest(chk):
     """A GET CHANGES NOTHING (2026-12-20), on a real server walking the real table (WRITES): each write's method swapped for a recorder,
     every route of the table asked by GET with the words of its write and then by POST - by GET no write is reached, a route with no read
     of its own answers 405, the server's own state (the jobs cancelled, the exit fuse, the leaving mark) as it was; by POST each route
-    reaches its own method. The real cancel: a GET of it stops nothing, a POST stops the job and says the server's stamp. And the GET
-    dispatch read from this file: Handler._get1 names no write route that has no read, names every one the table says has, and no line
-    of do_GET, _get or _get1 calls a write's method."""
+    reaches its own method. The reads the same way, on their table (READS): each route reaches its own method, and a path that only
+    begins with a route's name reaches none. The real cancel: a GET of it stops nothing, a POST stops the job and says the server's
+    stamp. And the GET dispatch: READS names no write route that has no read, names every one the table says has, and no line of
+    do_GET, _get, _get1 or a read's method calls a write's method."""
     import ast
     import http.client
     import derivations as _dv
@@ -4054,6 +4130,19 @@ def _writes_selftest(chk):
         ({r_: v_[0] for r_, v_ in by_get.items()}, reached_by_get, before, after))
     chk("...AND A POST REACHES EACH WRITE BY THE TABLE: every route of WRITES asked by POST reaches its own method, once",
         reached_by_post == list(real) and all(v_ == 200 for v_ in by_post.values()), (reached_by_post, by_post))
+    reads, answered = dict(READS), []
+    try:
+        for r_ in reads:
+            READS[r_] = lambda h, r_=r_: (answered.append(r_), h._reply(b"{}", code=200))
+        for r_ in reads:
+            ask("GET", r_ + "?writes-rig=1")
+        by_name, answered[:] = list(answered), []
+        longer = {p_: ask("GET", p_)[0] for r_ in reads for p_ in (r_ + "x", r_ + "/x", r_ + "x?writes-rig=1") if p_ not in reads}
+    finally:
+        READS.clear()
+        READS.update(reads)
+    chk("A READ IS REACHED BY ITS WHOLE NAME: each of the %d routes of READS asked by GET reaches its own method, once; a path that only begins with a route's name (%d asked) reaches none and answers 404" % (len(reads), len(longer)),
+        by_name == list(reads) and answered == [] and set(longer.values()) == {404}, (sorted(set(reads) ^ set(by_name)), answered[:8], {p_: c_ for p_, c_ in longer.items() if c_ != 404}))
     job = "writes-rig-%d" % os.getpid()
     st_g = ask("GET", "/cancel?job=" + job)[0]
     stopped_by_get = job in _dv._CANCELLED
@@ -4067,12 +4156,11 @@ def _writes_selftest(chk):
     tree = ast.parse((HERE / "serve.py").read_text(encoding="utf-8"))
     handler = next(c for c in tree.body if isinstance(c, ast.ClassDef) and c.name == "Handler")
     fns = {f.name: f for f in handler.body if isinstance(f, ast.FunctionDef)}
-    named = {n.value.split("?", 1)[0] for st in fns["_get1"].body if isinstance(st, ast.If) for n in ast.walk(st.test) if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.startswith("/")}
     makers = {w_.make.__name__ for w_ in real.values()}
-    called = sorted({n.attr for f in ("do_GET", "_get", "_get1") for n in ast.walk(fns[f]) if isinstance(n, ast.Attribute) and n.attr in makers})
-    chk("THE GET DISPATCH NAMES NO WRITE: Handler._get1 answers no route of WRITES that has no read (none left to a GET), answers every one the table says is also read, and no line of do_GET, _get or _get1 calls a write's method",
-        not (named & set(unread)) and {r_ for r_, w_ in real.items() if w_.read} <= named and not called,
-        (sorted(named & set(unread)), sorted({r_ for r_, w_ in real.items() if w_.read} - named), called))
+    called = sorted({n.attr for f in ["do_GET", "_get", "_get1"] + [m_.__name__ for m_ in READS.values()] for n in ast.walk(fns[f]) if isinstance(n, ast.Attribute) and n.attr in makers})
+    chk("THE GET DISPATCH NAMES NO WRITE: READS answers no route of WRITES that has no read (none left to a GET), answers every one the table says is also read, and no line of do_GET, _get, _get1 or a read's method calls a write's method",
+        not (set(READS) & set(unread)) and {r_ for r_, w_ in real.items() if w_.read} <= set(READS) and not called,
+        (sorted(set(READS) & set(unread)), sorted({r_ for r_, w_ in real.items() if w_.read} - set(READS)), called))
 
 
 def _events_waits():
@@ -4559,15 +4647,15 @@ def _selftest():
     srv3.server_close()
     chk("the browser's connection failing is _ClientGone and swallowed silently; any other connection error reaching the server is printed",
         named and "outbound" in cap3.getvalue() and "gone" not in cap3.getvalue(), str((named, cap3.getvalue()[-200:])))
-    fam = {"/derive?name=beta": "clustering", "/ranking?set=sp500": "clustering", "/setups?x=1": "clustering", "/comove?set=world": "clustering",
+    fam = {"/derive?name=beta": "clustering", "/ranking?set=sp500": "clustering", "/setups?x=1": "clustering",
            "/gderive?name=dollarvol&kind=sector": "clustering", "/gderive?name=dollarvol&kind=tree": "world", "/world?set=world": "world",
            "/wderive?x=1": "world", "/lineages?x=1": "world", "/backtest?x=1": "engine", "/book?x=1": "engine", "/candles?ticker=A": "candles",
            "/gains?series=a": "candles", "/indicators?ind=sma": "candles", "/profile?src=vol": "candles"}
     took = {p: [n for n, t in CHILDREN if t(p)] for p in list(fam) + ["/status", "/progress?jobs=a", "/cancel?job=a", "/index.html", "/events", "/datastatus",
                                                                      "/books", "/books/facts", "/books/new?mix=x&capital=1&mode=sim", "/books/cmd?name=a&cmd=pause"]}   # A ROUTE IS A NAME (2026-11-03): the Books pane's asks are the worker's, not /book's
-    chk("THE COMPUTE CHILDREN, ONE TABLE: each family's ask goes to exactly its child - the candle family's to its own; the page, its ticks, progress and cancel stay with the worker; "
+    chk("THE COMPUTE CHILDREN, ONE TABLE: each family's ask is a route of READS and goes to exactly its child - the candle family's to its own; the page, its ticks, progress and cancel stay with the worker; "
         "A ROUTE IS A NAME: /books, /books/new and /books/cmd are the worker's, not the engine's /book",
-        all(took[p] == [n] for p, n in fam.items()) and all(took[p] == [] for p in took if p not in fam), str(took))
+        {p.split("?", 1)[0] for p in fam} <= set(READS) and all(took[p] == [n] for p, n in fam.items()) and all(took[p] == [] for p in took if p not in fam), str(took))
     # THE BROKER'S WORD AS LAST READ (2026-11-06): a broker whose view takes 1.5 s - the pane's ask is answered at once, before the first word with
     # the moment its read began, then with the last word; one read under way at a time; a failed read is said as the word
     class _SlowIbkr:

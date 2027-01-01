@@ -7,7 +7,7 @@ The rig stands two real proving instances (app/proving.py env: the machine's fro
 the other: EARLY, pinned at the latest of the world's own candle ends that lies at least four weeks before its last, before the newest
 fact of every store beside the candles, and where an instance stands (chosen; proving.stands), and END, pinned at the world's last candle end (the
 instance every suite stands on today). It asks EVERY route the page can ask - the routes are read from the server's own handler
-(serve.py Handler._get1), so a route added later is asked or the rig fails naming it - each with no moment, a moment before now, now, a
+(serve.py's READS), so a route added later is asked or the rig fails naming it - each with no moment, a moment before now, now, a
 moment after now and the world's last end, at two candle sizes, for a security that split after EARLY's moment and one that did not, and
 for the companies whose filings the stores learned between the two (derived from the stores). A route's recipe says what kind of reply
 it is:
@@ -108,6 +108,7 @@ RECIPES = {
     "/watchlist": ("state", "the watchlist", ["/watchlist"]),
     "/own": ("data", "the page's kept names under their records' ids", ["/own?kept={KEPT}"]),
     "/books": ("account", "the trader's books as their ledgers stand now", []),
+    "/books/facts": ("account", "the same ledgers' command facts", []),
     "/portfolio": ("account", "the broker's account: asking it calls IBKR", []),
     "/events": ("schedule", "the market's announced events: dated ahead, as the feed was learned", ["/events"]),
     "/fin": ("data", "a company's statements", ["/fin?ticker={FID}"]),
@@ -160,16 +161,10 @@ STORE.update({"/own": "the world's labels", "/fin": "the quarters", "/fundamenta
 
 
 def routes():
-    """THE ROUTES THE PAGE CAN ASK, read from the server's own handler: each first path named by an `if` of serve.py Handler._get1."""
-    src = (HERE / "serve.py").read_text(encoding="utf-8")
-    fn = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == "_get1")
-    out = []
-    for st in fn.body:
-        if isinstance(st, ast.If):
-            lits = [n.value for n in ast.walk(st.test) if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.startswith("/")]
-            if lits and lits[0] not in out:
-                out.append(lits[0])
-    return out
+    """THE ROUTES A GET CAN ASK, read from the server's own table: the names of serve.py's READS."""
+    tree = ast.parse((HERE / "serve.py").read_text(encoding="utf-8"))
+    table = next(st.value for st in tree.body if isinstance(st, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "READS" for t in st.targets))
+    return [k.value for k in table.keys]
 
 
 def moments(end_ms):
@@ -415,7 +410,7 @@ def expand(template, ctx, at_ms):
                 p = template
                 own = [ctx["start"], ctx["before"]] + ([ctx["kept_at"]] if "{KEPT}" in template and ctx["kept"] else [])   # a kept name's first moment: the ask's words
                 if tw == "none":
-                    p = re.sub(r"[&?][a-z_0-9]+=\{T\}", "", p)
+                    p = re.sub(r"&[a-z_0-9]+=\{T\}", "", re.sub(r"\?[a-z_0-9]+=\{T\}&", "?", p))   # the first pair gives its ? to the next: a route's name ends there
                 elif tw is not None:
                     t = {"before": ctx["before"], "now": at_ms, "after": ctx["after"], "end": ctx["end"]}[tw]
                     p = p.replace("{T}", str(t))
@@ -444,7 +439,7 @@ def table(log=print):
     for r in odd:
         log("FAIL %s: a recipe whose kind is not one of data, calendar, schedule, state, account" % r)
     acct = [r for r in found if RECIPES.get(r, ("",))[0] == "account"]
-    log("the routes: %d read from serve.py Handler._get1, %d asked, %d the account's and never asked (%s)" % (len(found), len(found) - len(acct), len(acct), ", ".join(acct)))
+    log("the routes: %d read from serve.py's READS, %d asked, %d the account's and never asked (%s)" % (len(found), len(found) - len(acct), len(acct), ", ".join(acct)))
     return found, not (missing or gone or odd or unstored)
 
 
