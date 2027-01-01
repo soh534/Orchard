@@ -92,7 +92,7 @@ GATE_SUITE = "app/suite.py --port 8805"              # THE UI SUITE IN THE GATE 
 GATE_RIGS = ("app/tripwire.py", "app/backup.py --selftest", "app/size_rig.py", "app/day_rig.py", "app/landing.py --selftest", "app/maker.py --selftest", "library/subjects.py --selftest", "library/groups.py", "library/group_facts.py", "library/facts.py", "library/lineage.py", "library/mix.py", "library/mixbook.py", "library/exchange_time.py", "library/books.py", "library/ledger.py", "library/brokers/sim.py", "library/brokers/ibkr.py", "library/brokers/session.py", "app/gateway.py --selftest", "library/indicators.py", "library/swings.py", "library/timeline.py", "library/trades.py", "library/matcher.py", "library/simulate.py", "library/stepwise.py", "library/execution.py", "library/engine_chart.py", "library/candles.py --test", "library/reconcile.py", "library/account.py",
              "app/trader.py --selftest", "app/serve.py --selftest", "app/refresh.py --selftest", "app/suite.py --selftest", "app/supervisor.py --selftest", "library/rules.py --selftest", "library/saved_strategies.py", "library/lines.py", "library/candle_strategy.py", "library/rule_strategy.py", "library/basket_strategy.py", "library/board.py", "library/holding.py", "library/signal_strategy.py", "library/fileio.py", "library/memo.py", "library/derivations.py", "app/proving.py --selftest", "library/ring.py", "library/watchlist.py", "library/portfolio.py", "library/procs.py", "library/scratch.py", "library/releases.py", "library/sec.py", "library/settings.py", "app/public_rig.py", "library/strategy.py --selftest", "library/profiles.py", "library/comove.py", "library/keeper.py",
              "library/env.py", "library/tables.py", "library/factstore.py", "library/reference.py", "library/identity.py --selftest", "library/index_list.py --selftest", "library/sp500_universe.py --selftest", "library/ingest.py --selftest", "library/fundq.py", "library/candle_store.py", "library/world.py --selftest", "library/dataset_query.py --selftest", "library/selection.py", "library/candles_archive.py", "library/kept.py", "library/group_line.py", "library/events.py", "library/said.py", "library/modes.py", "library/rounds.py", "library/polygon_fetch.py", "app/review.py --selftest", "app/machine_page.py --selftest", "app/moment_rig.py --routes", "library/supervisor_doing.py", "app/research.py --selftest",
-             "library/breadth.py", "library/rank.py", "library/answered.py", "library/asking.py", "library/costs.py", "library/picks.py", "library/tape.py", "app/provision.py --selftest",
+             "library/breadth.py", "library/rank.py", "library/answered.py", "library/asking.py", "library/sign_in.py --selftest", "app/rig_release.py --selftest", "app/sign_in_rig.py", "library/costs.py", "library/picks.py", "library/tape.py", "app/provision.py --selftest",
              "library/asker.py --selftest", "app/asker_rig.py", "library/let_in.py", "library/transcript_line.py")
 _VENV = ROOT / ".venv" / "Scripts" / "python.exe"
 PY = str(_VENV) if _VENV.exists() else sys.executable
@@ -2057,7 +2057,7 @@ class Standing(dict):
 
 def firewall_command():
     """THE ONE COMMAND THAT CLOSES THIS MACHINE'S PORTS TO OTHER COMPUTERS, for the owner to run as administrator: an inbound block rule for
-    every port an Orchard of this machine listens at - the gateway's, the supervisor's, the app's - each from its owner. The code never runs
+    every port that answers this computer alone - the gateway's, the supervisor's, the app's - each from its owner. The code never runs
     it: a firewall rule is the owner's setting alone."""
     ports = (brokers.GATEWAY_PORT, paths.SUPERVISOR_PORT, SERVER_PORT)
     return 'New-NetFirewallRule -DisplayName "Orchard: this computer only" -Direction Inbound -Protocol TCP -LocalPort %s -Action Block -Profile Any' % ",".join(str(p_) for p_ in ports)
@@ -2516,6 +2516,12 @@ class Supervisor:
         oth = (self.gateway or {}).get("others")
         ev.add("the gateway's door", ({"gateway answers other computers": Alert(gateway_reached_words(oth["words"]), OWNER, "the gateway's door")} if oth and oth.get("kept_out") is False else {})
                if self.gateway is not None else None)   # OTHER COMPUTERS CANNOT REACH THE SIGNED-IN GATEWAY when either layer keeps them out (session.others): neither derived is the owner's alert - only the owner's firewall rule closes it - while the fact says so
+        import sign_in
+        try:
+            tried = sign_in.guessing()
+            ev.add("the sign-in", {"wrong passwords at the sign-in": Alert("%d wrong passwords were given at the sign-in in the last hour. If that was not you, shut it on this computer: python library/sign_in.py --close" % tried, OWNER, "the sign-in")} if tried else {})
+        except (OSError, ValueError):
+            ev.add("the sign-in", None)                                      # its record could not be read: whether someone is guessing is not known
         ev.add("the rounds", {"%s failing" % name: Alert(why, SESSIONS, "the rounds") for name, why in rounds.failing().items()})   # A LOOP'S ROUND IS SAID: every looping child's failing round, at once, until one passes (rounds.said)
         import refresh
         why = refresh.failing()
@@ -3572,6 +3578,22 @@ def _versions_rig(check, tmp, py):
               "refresh build failing" in ev_build and "life" in ev_build["refresh build failing"] and "WHAT RESUMES IT" in ev_build["refresh build failing"]
               and "refresh build failing" not in ev_sync and "refresh build failing" not in ev_ok and "refresh build failing" not in ev_none
               and "could not be read" in ev_bent.get("refresh build failing", ""), (ev_build.get("refresh build failing"), sorted(ev_sync), ev_bent.get("refresh build failing")))
+        import sign_in as _si
+        try:
+            paths.STATE = Path(tmp) / "sign_in_rig"
+            ev_quiet, t_ = sup_.active_events(), time.time()
+            _si.home().mkdir(parents=True)
+            fileio.write_json(_si.home() / "wrongs.json", {"peers": {}, "at": [t_ - 60 * k_ for k_ in range(_si.ALERT_AT)]})
+            ev_tried = sup_.active_events()
+            fileio.write_json(_si.home() / "wrongs.json", {"peers": {}, "at": [t_ - _si.HOUR - 60 * k_ for k_ in range(_si.ALERT_AT)]})
+            ev_past = sup_.active_events()
+            (_si.home() / "wrongs.json").write_text("{not json", encoding="utf-8")
+            ev_torn = sup_.active_events()
+        finally:
+            paths.STATE = st_was
+        a_ = ev_tried.get("wrong passwords at the sign-in")
+        check("SOMEONE GUESSING AT THE SIGN-IN IS THE OWNER'S ALERT: ten wrong passwords in an hour, saying how to shut it; over when they are an hour old, none with no sign-in, and a record that cannot be read is not known",
+              a_ is not None and a_.to == OWNER and "--close" in a_ and not any("wrong passwords at the sign-in" in e_ for e_ in (ev_quiet, ev_past, ev_torn)) and "the sign-in" in ev_torn.unread and "the sign-in" not in ev_past.unread, (a_, sorted(ev_torn.unread)))
         import rounds as _rn
         st_was_ = paths.STATE
         try:

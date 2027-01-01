@@ -175,7 +175,7 @@ described in [docs/settings.md](docs/settings.md).
 
 ## What kind of project this is
 
-Orchard is one person's research and trading tool, built for and run on one computer. It has no sign-in and is not a product.
+Orchard is one person's research and trading tool, built for and run on one computer. It is not a product.
 Nothing in it is investment advice, and trading through it is at your own risk.
 
 ## Rights

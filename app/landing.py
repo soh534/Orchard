@@ -185,10 +185,15 @@ def _landing(port, what, body=b""):
 def hand_over(old_port, new_port, front):
     """The user's port, held by the new server from this moment; the old one still holds it until told to leave. A server that is gone gives nothing to share: the new one binds it. The socket is shared with the process the new server says it is (a virtual environment's python.exe is a launcher: the pid a parent holds is not the interpreter's)."""
     try:
-        held = _landing(old_port, "do=share&pid=%d" % _landing(new_port, "do=pid")["pid"])["socket"]
+        held = _landing(old_port, "do=share&pid=%d" % _landing(new_port, "do=pid")["pid"])
     except OSError:
-        held = ""
-    _landing(new_port, "do=take&port=%d" % front, held.encode("ascii"))
+        held = {"socket": ""}
+    _landing(new_port, "do=take&port=%d" % front, held["socket"].encode("ascii"))
+    for beside in held.get("beside", ()):              # every listener the old one holds beside it, the same way; a version that knows no such door takes none, and the listener ends with the old one
+        try:
+            _landing(new_port, "do=take-beside", beside.encode("ascii"))
+        except OSError as ex:
+            print("a listener beside the front port was not taken: %s" % ex, flush=True)
     _landing(new_port, "do=foreground")
 
 

@@ -1,13 +1,14 @@
 """WHO ASKS (2026-12-19; the servers hold the keys of a real brokerage account, and nothing decided who may call them): whether a request is
 this computer's own is ONE fact of the request, decided once, where it enters - every server's handler (app/serve.py's: the app, every
 release, a proving and a suite server, a compute child; app/supervisor.py's status server) mixes in Own before its http.server
-handler, so a request that is not this computer's own is answered 403 before any route sees it. There is no sign-in yet, so another device
-has no way in.
+handler, so a request the rule refuses is answered 403 before any route sees it. Every server but one answers this computer alone; that one,
+the sign-in's listener (app/serve.py), answers another device of the owner's, and is there only while a password is set (library/sign_in.py).
 
 WHO ASKS IS A WORD EVERY REQUEST CARRIES, from the door it came through to the method that answers it: OWN (this computer), SIGNED_IN (a
 device of the owner's), STRANGER (anyone else), the widest first. It is derived at the door (carried), never handed in:
   THE LISTENER says who a request through it is at most (Listener.asker), and whether it reads a hop's words (Listener.hops). Each server's
-    class states its own; one that states none answers nothing.
+    class states its own; one that states none answers nothing. One that asks for a sign-in (Listener.session) makes a request whose session does
+    not stand a STRANGER's. It says as well what it speaks (Listener.scheme) and whom it hears (Listener.peer): the rule below reads both.
   A HOP - a server of this Orchard asking another on a request's behalf: a compute child, another release - is marked HOP and says for whom
     (FOR). Its word can only narrow: the asker is the narrowest of the listener's and every word given. A hop that says no word, or one that
     is no asker, is refused. A listener that reads no hop's words deletes them from the request first, so a client's own copy says nothing.
@@ -16,12 +17,12 @@ device of the owner's), STRANGER (anyone else), the widest first. It is derived 
     release older than this fact says nothing, so what it answers is relayed to this computer alone.
 
 THE RULE (refused, in this order; the first that holds is the refusal):
-  1. THE PEER IS THIS MACHINE: the connection's own peer address (the socket's, never a header) is a loopback address or one of this
-     machine's addresses. A local ask through the host name arrives from the machine's network address, not 127.0.0.1 (seen 2026-12-19).
+  1. THE PEER IS ONE THE LISTENER HEARS, and unless it says otherwise that is this machine alone: the connection's own peer address (the
+     socket's, never a header) is a loopback address or one of this machine's addresses. A local ask through the host name arrives from the machine's network address, not 127.0.0.1 (seen 2026-12-19).
   2. THE HOST IS THIS MACHINE'S: the Host header names this machine - localhost, a loopback address, its host name (any case, with and
      without its DNS suffix) or one of its addresses - at the port the connection came to (a page of another name pointed at this machine,
      DNS rebinding, is refused here).
-  3. NO OTHER SITE SPEAKS THROUGH THE BROWSER: an Origin header is this server's own origin (http, a name of rule 2, the port the connection
+  3. NO OTHER SITE SPEAKS THROUGH THE BROWSER: an Origin header is this server's own origin (what the listener speaks, a name of rule 2, the port the connection
      came to); "null" is no origin of this server's. A Sec-Fetch-Site other than same-origin or none (the person's own typing, a bookmark) is
      refused, save a top-level navigation - GET, Sec-Fetch-Mode navigate, Sec-Fetch-Dest document: a link on another site that opens the page
      shows the page to the person and nothing to the site (it cannot read a navigation's reply), and no GET changes anything (the rig).
@@ -35,7 +36,7 @@ peer and rule every SAID_EVERY_S.
   carried(listener, headers) -> the asker, or Refused      the word a request comes in with
   hop(who, sent, machine=False) -> {header: value}         the words one hop says
   heard(who, headers) -> bool                              whether the reply to a hop was given to the one it was asked for
-  judged(peer, here, method, headers, machine_now=None) -> None (it passes) or Refused(rule, words)
+  judged(peer, here, method, headers, machine_now=None, listener=PLAIN) -> None (it passes) or Refused(rule, words)
   machine(here=None) -> Machine(names, addresses)         this computer at the moment
   is_this_machine(address, here=None, mach=None)          a loopback address or one of this machine's
   Own                                                    the handler mixin: the door at parse_request, the headers at end_headers
@@ -52,13 +53,19 @@ from urllib.parse import urlsplit
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 SAID_EVERY_S = 300                                     # a refusal's line in the log: at most one per (peer, rule) in this long, so a scanner cannot fill the log
-NOT_HERE = "this Orchard answers only the computer it runs on - another device has no way in until a sign-in exists"
+NOT_HERE = "this address answers only the computer Orchard runs on"
 OWN, SIGNED_IN, STRANGER = "own", "signed-in", "stranger"
 ASKERS = (OWN, SIGNED_IN, STRANGER)                    # the widest first: what a later one may ask, an earlier one may too
 THIS_COMPUTER = frozenset({OWN})                       # who a route answers, as it states it: this computer alone ...
 A_DEVICE_TOO = frozenset({OWN, SIGNED_IN})             # ... or a signed-in device as well
+A_DEVICE = frozenset({SIGNED_IN})                      # ... or a signed-in device alone: how it leaves
+A_STRANGER = frozenset({STRANGER})                     # ... or one that has not signed in alone: how it comes in
+WHO_ANSWERED = (THIS_COMPUTER, A_DEVICE_TOO, A_DEVICE, A_STRANGER)
 FOR, HOP, MACHINE = "X-Orchard-For", "X-Ask-Sent", "X-Orchard-Machine"   # a hop's words: for whom, the moment it was sent, and that the machine asks rather than a person
-Listener = namedtuple("Listener", "asker hops")        # a server's own statement: who a request through it is at most; whether it reads a hop's words
+# a server's own statement: who a request through it is at most; whether it reads a hop's words; what it speaks; whom it hears (peer(address), None: this
+# machine alone); and whether a request's session stands (session(headers), None: it asks for none)
+Listener = namedtuple("Listener", "asker hops scheme peer session", defaults=("http", None, None))
+DEFAULT_PORT = {"http": 80, "https": 443}
 PLAIN = Listener(OWN, True)                            # a listener only this computer's own requests pass (judged): its programs', and its servers' hops
 Refused = namedtuple("Refused", "rule words")
 Machine = namedtuple("Machine", "names addresses")
@@ -78,12 +85,13 @@ def narrowest(askers):
 
 
 def carried(listener, headers):
-    """WHO A REQUEST IS FROM: the narrowest of the listener's asker and every word it carries (FOR, however many times it is given) - or the
-    refusal of a hop that says no word, or a word that is no asker."""
+    """WHO A REQUEST IS FROM: the narrowest of the listener's asker, a stranger where its session does not stand, and every word it carries (FOR,
+    however many times it is given) - or the refusal of a hop that says no word, or a word that is no asker."""
     words = headers.get_all(FOR) or []
     if (headers.get(HOP) is not None and not words) or any(w not in ASKERS for w in words):
         return REFUSALS["hop"]
-    return narrowest([listener.asker, *words])
+    signed = listener.session is None or listener.session(headers)
+    return narrowest([listener.asker, *([] if signed else [STRANGER]), *words])
 
 
 def hop(who, sent, machine=False):
@@ -152,8 +160,8 @@ def _names_this_machine(name, mach):
     return n != "" and n in mach.names
 
 
-def _host_port(text):
-    """A Host header as (name, port): the port as written, or 80 (http's) when none is; None when it cannot be read."""
+def _host_port(text, default):
+    """A Host header as (name, port): the port as written, or `default` (the scheme's own) when none is; None when it cannot be read."""
     t = str(text or "").strip()
     if not t:
         return None
@@ -172,15 +180,15 @@ def _host_port(text):
     else:
         name, port = t, ""
     if port == "":
-        return name, 80
+        return name, default
     if not port.isdigit():
         return None
     return name, int(port)
 
 
-def judged(peer, here, method, headers, machine_now=None):
-    """THE ONE JUDGMENT of who asks: peer the connection's peer address, here (address, port) the connection's own end, method the request's,
-    headers its headers (anything with .get). -> None when it is this computer's own ask, else the Refused of the first rule that holds.
+def judged(peer, here, method, headers, machine_now=None, listener=PLAIN):
+    """THE ONE JUDGMENT of whether a request is heard at a listener: peer the connection's peer address, here (address, port) the connection's own end, method the request's,
+    headers its headers (anything with .get). -> None when it is, else the Refused of the first rule that holds.
     machine_now: this computer as a rig gives it; else derived at the moment, and only when an address or a name is not plainly loopback."""
     here_address, here_port = here[0], int(here[1])
     seen = {}
@@ -190,19 +198,19 @@ def judged(peer, here, method, headers, machine_now=None):
             seen["m"] = machine_now if machine_now is not None else machine(here_address)
         return seen["m"]
     p = _address(peer)
-    if p is None or not (p.is_loopback or p in mach().addresses):
+    if p is None or not (listener.peer(str(p)) if listener.peer is not None else p.is_loopback or p in mach().addresses):
         return REFUSALS["peer"]
-    hp = _host_port(headers.get("Host"))
+    hp = _host_port(headers.get("Host"), DEFAULT_PORT[listener.scheme])
     if hp is None or hp[1] != here_port or not _names_this_machine(hp[0], mach()):
         return REFUSALS["host"]
     origin = headers.get("Origin")
     if origin is not None:
         try:
             o = urlsplit(origin.strip())
-            o_port = o.port if o.port is not None else 80
+            o_port = o.port if o.port is not None else DEFAULT_PORT[listener.scheme]
         except ValueError:
             return REFUSALS["origin"]
-        if o.scheme != "http" or o.path not in ("", "/") or o.query or o.username is not None or o_port != here_port or not _names_this_machine(o.hostname, mach()):
+        if o.scheme != listener.scheme or o.path not in ("", "/") or o.query or o.username is not None or o_port != here_port or not _names_this_machine(o.hostname, mach()):
             return REFUSALS["origin"]
     site = headers.get("Sec-Fetch-Site")
     if site is not None and site.strip().lower() not in ("same-origin", "none"):
@@ -247,7 +255,7 @@ class Own:
         if not listener.hops:
             for h in (FOR, HOP, MACHINE):
                 del self.headers[h]
-        got = judged(self.client_address[0], self.connection.getsockname()[:2], self.command, self.headers)
+        got = judged(self.client_address[0], self.connection.getsockname()[:2], self.command, self.headers, listener=listener)
         if got is None:
             who = carried(listener, self.headers)
             if isinstance(who, Refused):
@@ -367,6 +375,23 @@ def _selftest():
     ]
     for name, got, want in cases:
         check("%s -> %s" % (name, want or "passes"), rule(got) == want, got)
+    # THE LISTENER ANOTHER DEVICE SIGNS IN AT: https, hearing the addresses it says; the same rule
+    door, at = Listener(SIGNED_IN, False, "https", lambda a: a.startswith("192.168."), lambda h: h.get("Cookie") == "stands"), (lan, 8443)
+
+    def far(peer, method="GET", **h):
+        return judged(peer, at, method, {k.replace("_", "-"): v for k, v in h.items()}, machine_now=m, listener=door)
+    own_post = dict(Host="the-desktop:8443", Origin="https://the-desktop:8443", Sec_Fetch_Site="same-origin", Sec_Fetch_Mode="cors", Sec_Fetch_Dest="empty")
+    for name, got, want in [
+        ("a device beside it, its address typed", far("192.168.200.1", Host="the-desktop:8443", Sec_Fetch_Site="none", Sec_Fetch_Mode="navigate", Sec_Fetch_Dest="document"), None),
+        ("a device beside it, its page's own write over https", far("192.168.200.1", "POST", **own_post), None),
+        ("an address the listener does not hear, whatever it names", far("203.0.113.9", "POST", **own_post), "peer"),
+        ("this listener's port over http as the Origin", far("192.168.200.1", "POST", **dict(own_post, Origin="http://the-desktop:8443")), "origin"),
+        ("another site's page in the device's browser", far("192.168.200.1", "POST", **dict(own_post, Origin="https://evil.example")), "origin"),
+        ("another site's name pointed at this computer", far("192.168.200.1", Host="evil.example:8443"), "host"),
+        ("a Host with no port is https's 443, not this listener's", far("192.168.200.1", Host="the-desktop"), "host"),
+        ("the plain pages' port as the host", far("192.168.200.1", Host="the-desktop:8770"), "host"),
+    ]:
+        check("at the sign-in's listener: %s -> %s" % (name, want or "passes"), rule(got) == want, got)
     from email.message import Message
 
     def said(listener, *words):
@@ -383,6 +408,7 @@ def _selftest():
         ("A WORD NARROWS AND NEVER WIDENS: a device's listener told 'own'", said(Listener(SIGNED_IN, True), sent, (FOR, OWN)), SIGNED_IN),
         ("...a stranger's listener told 'signed-in'", said(Listener(STRANGER, True), (FOR, SIGNED_IN)), STRANGER),
         ("...two words: the narrower, in either order", (said(PLAIN, sent, (FOR, OWN), (FOR, SIGNED_IN)), said(PLAIN, sent, (FOR, SIGNED_IN), (FOR, OWN))), (SIGNED_IN, SIGNED_IN)),
+        ("A SESSION THAT STANDS is a signed-in device, one that does not, or none, is a stranger - never this computer", (said(door, ("Cookie", "stands")), said(door, ("Cookie", "x")), said(door)), (SIGNED_IN, STRANGER, STRANGER)),
         ("A HOP THAT SAYS NO WORD is refused", said(PLAIN, sent), "hop"),
         ("...and one whose word is no asker, or empty", (said(PLAIN, sent, (FOR, "admin")), said(PLAIN, (FOR, "")), said(PLAIN, sent, (FOR, OWN), (FOR, "x"))), ("hop",) * 3),
         ("the reply to a hop is relayed where it was given to the one it was asked for; an older release's, which says no one, to this computer alone",

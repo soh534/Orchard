@@ -25,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 import asker                                          # noqa: E402
+import rig_release                                    # noqa: E402
 import scratch                                        # noqa: E402
 import settings                                       # noqa: E402
 
@@ -95,8 +96,9 @@ def main():
     check("this computer has a network address its host name reaches (a local ask through the host name arrives from it)", bool(lan), lan)
     td = Path(scratch.folder(prefix="orchard-asker-"))
     state, data, local = td / "state", td / "data", td / "local"
-    for d in (state, data, local):
+    for d in (state, data, local, td / "app"):
         d.mkdir(parents=True)
+    (td / "app" / "launch.bat").write_bytes(b"@exit\r\n")    # the launcher of the release's root: nothing
     port = free_port()
     env = dict(settings.without(os.environ), ORCHARD_LOCAL=str(local), ORCHARD_STATE=str(state), ORCHARD_DATA=str(data), APP_ADDRESS="0.0.0.0",
                PYTHONIOENCODING="utf-8")
@@ -104,7 +106,7 @@ def main():
         env.pop(k, None)
     log_path = td / "serve.log"
     log = open(log_path, "ab")
-    srv = subprocess.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--worker", "--compute-off"], cwd=str(HERE), env=env, stdout=log, stderr=subprocess.STDOUT)
+    srv = subprocess.Popen(rig_release.command(port, "--worker", "--compute-off"), cwd=str(HERE), env=env, stdout=log, stderr=subprocess.STDOUT)
     sup_http = None
     try:
         deadline = time.time() + 90
@@ -142,9 +144,9 @@ def main():
             st, h, b = ask("127.0.0.1", port, "GET", path, {"Host": me})
             check("%s (%d) carries X-Frame-Options DENY and Cross-Origin-Resource-Policy same-origin" % (what, st), all(h.get(k) == v for k, v in FRAME_HEADERS.items()), (st, h))
         st, h, b = ask("127.0.0.1", port, "POST", "/books/cmd?name=no-such-book&cmd=pause", dict(page, Origin="http://%s" % me), b"")
-        check("the page's own write passes the door and reaches its route (the route's own answer, not the door's)", st != 403 and b.startswith(b"{"), (st, b[:160]))
+        check("the page's own write passes the door and reaches its route (where a stand-in says so: app/rig_release.py)", st == 200 and b == b'{"reached": "/books/cmd"}', (st, b[:160]))
         st, h, b = ask("127.0.0.1", port, "POST", "/books/cmd?name=no-such-book&cmd=pause", {"Host": "localhost:%d" % port, "Origin": "http://localhost:%d" % port}, b"")
-        check("...and through localhost with its own origin", st != 403, (st, b[:160]))
+        check("...and through localhost with its own origin", st == 200 and b == b'{"reached": "/books/cmd"}', (st, b[:160]))
 
         # WHAT IS REFUSED, BEFORE ITS ROUTE
         time.sleep(1.0)                                # the passing asks' own records (state/logs/asks.jsonl) are written after their replies: settled before the look

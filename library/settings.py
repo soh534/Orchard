@@ -99,6 +99,24 @@ def _remote(text, root):
     return text
 
 
+def _port(text, root):
+    """A TCP port a program of this computer may listen on."""
+    if not (text.isascii() and text.isdigit() and 1024 <= int(text) <= 65535):
+        raise ValueError("it is not a port: a whole number from 1024 to 65535")
+    return int(text)
+
+
+def _days(text, root):
+    """A number of days, more than none."""
+    try:
+        d = float(text)
+    except ValueError:
+        raise ValueError("it is not a number of days")
+    if not math.isfinite(d) or d <= 0:
+        raise ValueError("it is not a number of days of more than zero")
+    return d
+
+
 def _hours(text, root):
     """A number of hours, zero or more."""
     try:
@@ -141,10 +159,19 @@ TABLE = {
         "127.0.0.1", _address, "the address Orchard's pages answer on",
         "The network address the app and the supervisor's status page listen on. 127.0.0.1 is reached only as 127.0.0.1 or localhost. 0.0.0.0 "
         "is every network this computer is on, so this computer can also open Orchard by its own name or network address. Whatever the "
-        "address, Orchard answers only this computer's own requests: Orchard has no sign-in, so another device on the network, or another "
-        "site's page in your browser, is refused.",
+        "address, these pages answer only this computer's own requests; another device signs in at SIGN_IN_PORT.",
         "Orchard is opened at 127.0.0.1 or localhost alone.",
         "APP_ADDRESS=0.0.0.0"),
+    "SIGN_IN_PORT": Setting(
+        "8443", _port, "the port another device signs in at",
+        "The port another device of yours opens Orchard at, over https, after signing in. It is closed until you set a password on this computer.",
+        "it is 8443, closed until a password is set.",
+        "SIGN_IN_PORT=8443"),
+    "SIGN_IN_DAYS": Setting(
+        "30", _days, "how long a device stays signed in",
+        "How many days a sign-in lasts on a device.",
+        "a device signs in again after 30 days.",
+        "SIGN_IN_DAYS=30"),
     "UPDATES_FROM": Setting(
         None, _remote, "the git remote Orchard updates itself from",
         "The name of a git remote of this checkout, like origin. Every minute Orchard fetches it, tests the work pushed to its candidate branch "
@@ -385,8 +412,8 @@ def _selftest():
           and page_text.count("- Default: ") == len(NAMES), heads)
     check("NO SETTING'S NAME BEGINS WITH ORCHARD_: that namespace is a starter's words to its child, which the supervisor hands no child from the file",
           not [n for n in NAMES if n.upper().startswith("ORCHARD_")], [n for n in NAMES if n.upper().startswith("ORCHARD_")])
-    check("...and the address's words say what is true of every address: there is no sign-in, so only this computer's own requests are answered and another device is refused (library/asker.py)",
-          "no sign-in" in TABLE["APP_ADDRESS"].what and "only this computer's own requests" in TABLE["APP_ADDRESS"].what and "another device" in TABLE["APP_ADDRESS"].what
+    check("...and the address's words say what is true of every address: only this computer's own requests are answered there, and another device signs in at the port of its own (library/asker.py)",
+          "SIGN_IN_PORT" in TABLE["APP_ADDRESS"].what and "only this computer's own requests" in TABLE["APP_ADDRESS"].what and "another device" in TABLE["APP_ADDRESS"].what
           and "everyone" not in TABLE["APP_ADDRESS"].what)
     saved = {n: os.environ.pop(n, None) for n in NAMES}
     try:

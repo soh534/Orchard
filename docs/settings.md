@@ -30,11 +30,27 @@ To choose something else, add the setting's line to the same `.env`.
 
 ### APP_ADDRESS: the address Orchard's pages answer on
 
-The network address the app and the supervisor's status page listen on. 127.0.0.1 is reached only as 127.0.0.1 or localhost. 0.0.0.0 is every network this computer is on, so this computer can also open Orchard by its own name or network address. Whatever the address, Orchard answers only this computer's own requests: Orchard has no sign-in, so another device on the network, or another site's page in your browser, is refused.
+The network address the app and the supervisor's status page listen on. 127.0.0.1 is reached only as 127.0.0.1 or localhost. 0.0.0.0 is every network this computer is on, so this computer can also open Orchard by its own name or network address. Whatever the address, these pages answer only this computer's own requests; another device signs in at SIGN_IN_PORT.
 
 - Without it, Orchard is opened at 127.0.0.1 or localhost alone.
 - Default: `127.0.0.1`
 - Example: `APP_ADDRESS=0.0.0.0`
+
+### SIGN_IN_PORT: the port another device signs in at
+
+The port another device of yours opens Orchard at, over https, after signing in. It is closed until you set a password on this computer.
+
+- Without it, it is 8443, closed until a password is set.
+- Default: `8443`
+- Example: `SIGN_IN_PORT=8443`
+
+### SIGN_IN_DAYS: how long a device stays signed in
+
+How many days a sign-in lasts on a device.
+
+- Without it, a device signs in again after 30 days.
+- Default: `30`
+- Example: `SIGN_IN_DAYS=30`
 
 ### UPDATES_FROM: the git remote Orchard updates itself from
 

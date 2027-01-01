@@ -2775,7 +2775,7 @@ def _taken_selftest(chk):
 def rig_short():
     """A NAME THE MACHINE HOLDS SHORT OF WHAT A READ WANTS, on a hand archive and store at Friday 11:00 of one week: its finest candles of Wednesday held, of
     Thursday never asked, of the session under way read at 10:00 and no further - the archive and the feed stand-ins that answer, each ask of them in `asks`.
-    The whole market's candles of both days are held, and the name announced earnings on Wednesday.
+    The whole market's candles are held through Thursday, as the world's are, and the name announced earnings on Wednesday.
     -> (the name, asks, [Wednesday, Thursday, Friday] as their days' moments)."""
     import scratch
     import paths as _p
@@ -2801,17 +2801,25 @@ def rig_short():
         for scope, a, b in stretches:
             for d in [d for d in days if a <= d <= b]:
                 arc.add(reply(d, scope))
-    real = (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen)
+    real = (_p.ARCHIVE, _p.DERIVED, dq._load, dq._load_full, XT.now, XT.frozen)
     try:
         _p.ARCHIVE, _p.DERIVED = ingest.ARCHIVE, ingest.DERIVED = td / "archive", td / "derived"   # the ingest's own names of them too: read at its import
         XT.frozen = lambda: False
         XT.now = lambda: XT.moment(clock["now"])
         ingest.live_tail = lambda size, scope, cal_=None, fetch=None: real_lt(size, scope, cal_, feed)
         ingest.sync_candles = archive
-        rec = {"t": nm, "label": nm, "holder": True, "labels": [[nm, wed, fri]], "life": [1, None], "first": 0, "last": 1, "splits": [], "earn": [XT.et(wed, "09:30")]}
-        dq._load = lambda: {"mtime": 0.0, "dates": [wed, thu], "by_t": {nm: rec}, "recs": [rec]}
+        since = "2023-11-01"                                         # far enough back for a tree
+        held = XT.slots(cal, int(XT.parts_ns(cal, since)[0]), int(XT.parts_ns(cal, thu)[3]), dq.SIZE, EVERY_PART)      # the slots the world holds: through Thursday's
+        dates = [XT.wall(int(p[0]))[:10] for p in held]
+        rec = {"t": nm, "label": nm, "holder": True, "labels": [[nm, since, fri]], "life": [1, None], "first": 0, "last": len(held) - 1, "splits": [], "split_moments": [],
+               "stretches": [[nm, int(held[0][0]), int(XT.parts_ns(cal, fri)[3])]], "sp": [[int(held[0][0]), int(XT.parts_ns(cal, fri)[3])]], "earn": [XT.et(wed, "09:30")], "row": 0}
+        bench = dict(rec, t="SPY", label="SPY", labels=[["SPY", since, fri]], stretches=[["SPY"] + rec["stretches"][0][1:]], sp=[], earn=[], row=1)     # the name every gain is held against
+        mx = {"size": dq.SIZE, "row": {nm: 0, "SPY": 1}, "starts": np.array([p[0] for p in held], dtype=np.int64), "ends": np.array([p[1] for p in held], dtype=np.int64), "cut": False,
+              "cube": np.array([[[1.0, 1.5, 0.5, 1.0 + 0.1 * ((k * (row + 3)) % 7), 2000.0, 1.0, 200.0] for k in range(len(held))] for row in range(2)])}
+        dq._load = lambda: {"mtime": 0.0, "dates": dates, "ends": mx["ends"], "by_t": {nm: rec, "SPY": bench}, "recs": [rec, bench], "matrix": mx}
+        dq._load_full = dq._load                                     # one world, whichever way it is read
         arc.add(reply(wed, nm))
-        for d in (wed, thu):
+        for d in dates:
             day = [{"T": nm, "t": XT.parts_ns(cal, d)[2] // MS, "o": 1.0, "h": 1.5, "l": 0.5, "c": 1.0, "v": 2000.0, "vw": 1.0, "n": 200}]
             arc.add(dict(reply(d, pf.MARKET), size=cs.archive_size(dq.SIZE), pages=[json.dumps({"results": day}).encode()]))
         cs.refresh_market(dq.SIZE)
@@ -2820,7 +2828,7 @@ def rig_short():
         clock["now"] = XT.et(fri, "11:00")
         yield nm, asks, [int(XT.parts_ns(cal, d)[0]) for d in days]
     finally:
-        _p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen = real
+        _p.ARCHIVE, _p.DERIVED, dq._load, dq._load_full, XT.now, XT.frozen = real
         ingest.ARCHIVE, ingest.DERIVED = real[:2]
         ingest.live_tail, ingest.sync_candles = real_lt, real_sc
 
