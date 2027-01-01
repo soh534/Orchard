@@ -65,6 +65,7 @@ Header: {"size", "scope", "fields", "scales", "null", "rows", "first", "last", "
   read_rows(path, t0, t1)         (the header, the rows in the stretch) of one generation: a write where the file stands is never half seen (_steady, _in_place)
   refresh_market(size)            every security's file of `size` brought up to the whole-market pack (returns its state)
   version(size, scope, t0, t1)    what a read of the stretch is answered from, looked at: the same words, the same rows (no row read)
+  Look()                          the store as one look finds it: version's words of any number of names, no file opened
   asked(size, scope)              when each session's data was last seen: the moment the archive last asked it, by trading day
   fix_seq() / fixes_since(seq)    THE FIX LOG, until its last reader goes: every write that changes what a file holds of a session, from
                                   the first such session (no writer decides) - what a cube and a kept run ask to know whether the data they read is still the data
@@ -1536,33 +1537,84 @@ def _read(size, scope, t0, t1, arch, root, at, want, feed=True):
     return columns(m), rd
 
 
-def version(size, scope, t0, t1, arch=None, root=None, at=None):
-    """WHAT A READ OF [t0, t1) IS ANSWERED FROM, LOOKED AT AND NEVER STAMPED: (the words, whether the stretch reaches a session the feed is
-    still filling). Equal words at two moments: read answers the same rows at both. The words: the file as written (_file_version, the
-    one its header is kept by), and of a file built from another its source's; the newest frame of the pack that holds a session settled
-    (both an append-only list's: a frame that holds one stands after every frame before it, so any session newly held or put again moves
-    it, and a confirmation, which holds nothing, does not); and, where the stretch reaches the session under way, the market's reply as of
-    `at` or each of the name's tails read, by the moment it was asked. None while a file is being written, or was left part done by a writer that died:
-    nothing read then is kept. No writer is asked to say that it wrote."""
-    src = size if published(size, arch) else source_of(size, None, arch)
-    words = []
-    for z in dict.fromkeys((size, src)):
+class _BeingWritten(Exception):
+    """A file met while its writer is at it, or left part done by one that died: it has no version now."""
+
+
+class Look:
+    """THE STORE AS ONE LOOK FINDS IT: what reads of any number of names are answered from (version), each fact found once and no file opened - a
+    file by its folder's word (_listed), the whole folder in one listing. The folder's word is the part of a file's version that can be read
+    without opening it (_said's rule): a file written within the last _TICK may be written again inside one tick of the disk's clock, its
+    length the same, so its word here carries the look's own moment and equals no other look's. What is written after a look is the next
+    look's to find, so a look is made for one piece of work and let go: what is kept under its words was read after they were found."""
+
+    def __init__(self, arch=None, root=None):
+        self.arch, self.root, self.at, self._found = arch, root, time.time_ns(), {}
+        self.place = str(arch if arch is not None else paths.ARCHIVE), str(_root(root))   # the archive and the store looked at
+
+    def once(self, key, find):
+        """find()'s answer, found once in this look."""
+        if key not in self._found:
+            self._found[key] = find()
+        return self._found[key]
+
+    def file(self, size, scope):
+        """The word of a name's file of `size`, None where there is none."""
+        word = self.once(("files", size), lambda: _listed(size, self.root)).get(scope)
+        return word if word is None or self.at - word[0] > _TICK else word + (self.at,)
+
+    def source(self, size):
+        """The published size a file of `size` is made of: itself, or the one it is built from."""
+        return self.once(("source", size), lambda: size if published(size, self.arch) else source_of(size, None, self.arch))
+
+    def market(self, size):
+        return self.once(("market", size), lambda: market(size, self.arch))
+
+    def pack(self, size, scope):
+        """_pack's word of the pack `size`'s file is brought up from: (its frames, moved by every ask that held a session settled; the newest that brought one anything new)."""
+        src = self.source(size)
+        return self.once(("pack", src, None if self.market(src) else scope), lambda: _pack(src, scope, self.arch, self.root))
+
+    def feed(self, size, scope, at=None):
+        """The feed's answers a read of a published size takes, by session: the market's reply as of `at`, or the name's tails (_standing)."""
+        if not self.market(size):
+            return _standing(size, scope, self.arch, self.root)
+        rp = self.once(("reply", size, at), lambda: reply(size, self.root, at))
+        return [] if rp is None else [rp]
+
+
+class _Opened(Look):
+    """A LOOK THAT OPENS EACH FILE: its version as written (_file_version), true at any moment and under a writer's hand - for a reader of a few names while the store is being written."""
+
+    def file(self, size, scope):
         try:
-            with fileio.open_read(path_of(z, scope, root), 0) as fh:
+            with fileio.open_read(path_of(size, scope, self.root), 0) as fh:
                 g = _generation(fh)[0]
                 if g & 1:
-                    return None
-                words.append((z, _file_version(fh, g)))
+                    raise _BeingWritten
+                return _file_version(fh, g)
         except FileNotFoundError:
-            words.append((z, None))
-    words.append(_pack(src, scope, arch, root)[1])
+            return None
+
+
+def version(size, scope, t0, t1, arch=None, root=None, at=None, look=None):
+    """WHAT A READ OF [t0, t1) IS ANSWERED FROM, LOOKED AT AND NEVER STAMPED: (the words, whether the stretch reaches a session the feed is
+    still filling). Equal words at two moments: read answers the same rows at both. The words: the file as the look finds it (`look`: many
+    names at once from the folders' listings, Look; without one each file is opened, _Opened), and of a file built from another its source's; the newest frame of the pack that holds a session settled
+    (both an append-only list's: a frame that holds one stands after every frame before it, so any session newly held or put again moves
+    it, and a confirmation, which holds nothing, does not); and, where the stretch reaches a session the feed holds, the market's reply as of
+    `at` or each of the name's tails read, by the moment it was asked - a built size's source's too, as they stand now: the days they hold are the
+    source's to serve (candles.StoreRecord._days). None while a file is being written, or was left part done by a writer that died:
+    nothing read then is kept. No writer is asked to say that it wrote."""
+    look = look or _Opened(arch, root)
+    src = look.source(size)
+    try:
+        words = [(z, look.file(z, scope)) for z in dict.fromkeys((size, src))]
+    except _BeingWritten:
+        return None
+    words.append(look.pack(size, scope)[1])
     t1 = XT.by_now(t1)
-    if market(size, arch):
-        rp = reply(size, root, at)
-        under = [rp] if rp is not None else []
-    else:
-        under = _standing(size, scope, arch, root)
-    fed = [(u["session"], int(u["asked"]), len(u["rows"])) for u in under if int(u["since"]) < t1]
+    fed = [(u["session"], int(u["asked"]), len(u["rows"])) for u in (look.feed(size, scope, at) if src == size else look.feed(src, scope)) if int(u["since"]) < t1]
     return tuple(words + fed), bool(fed)
 
 
@@ -1808,21 +1860,26 @@ def _holder_selftest(chk):
         late = late + [bar(tue, "16:%02d" % (20 + k), 4.0 + k)]
         t_feed, t_pack = settled + (2 * k + 1) * step, settled + (2 * k + 2) * step
         words_was, b_held = looked()[2], closes(unmade)
+        of_built = lambda: [version(built, "T", 0, end, A, S), version(built, "T", 0, end, A, S, look=Look(A, S))]   # a built file's words: its source's tail among them, whichever way the files are looked at
+        built_was = of_built()
         fed(tue, day_bars + late, t_feed)
         _LACKS.clear(), _BEHIND.clear()                           # as a process that read nothing before the tail rose: what it makes now is what it keeps after the fall
         m_up = closes(unmade)
         up, tails_up, c_up, b_up = looked(), tails_of(size, "T", S, A), closes(), closes(built)
+        built_up = of_built()
         bring_up(quiet, A, S)
         stands = len(_tail_files(size, "T", S)) == 1 and closes() == c_up
         now_ = day_bars + (late if k % 2 else late[:max(k, 0)])     # k even: what the pack already holds (an equal reply, a confirmation)
         packed(tue, now_, t_pack)
+        built_down = of_built()
         down, c_down, on_disk, seq_d = looked(), closes(), len(_tail_files(size, "T", S)), fix_seq(S)
         m_down = closes(unmade)
         b_down = closes(built)                                    # before the bring-up: the built file's reader reads what the archive says now too
         done = bring_up(quiet, A, S)
         b_down = b_down == closes(built) == [1.0, 2.0, 3.0] + ([] if k == 0 else [5.0] if k < 3 else [7.0])
         after, again = looked(), take_down_tails(A, S)
-        turns.append({"up": c_up == [1.0, 2.0, 3.0] + [4.0 + j for j in range(k + 1)] and up[1] and up[2][1] and up[0][1][1] == UNDER_WAY and [x[0] for x in tails_up] == [tue] and tails_up[0][2] == t_feed,
+        turns.append({"built words": all(u_[0] not in (w_[0], d_[0]) and u_[1] and not w_[1] and not d_[1] for w_, u_, d_ in zip(built_was, built_up, built_down)),
+                      "up": c_up == [1.0, 2.0, 3.0] + [4.0 + j for j in range(k + 1)] and up[1] and up[2][1] and up[0][1][1] == UNDER_WAY and [x[0] for x in tails_up] == [tue] and tails_up[0][2] == t_feed,
                       "built": b_up == [1.0, 2.0, 3.0] + ([] if k < 2 else [5.0]) and closes(built)[:3] == [1.0, 2.0, 3.0], "stands": stands, "unmade": m_up == b_held and m_down == closes(size)[:1] + list({XT.span(cal, x["t"] * _MS, unmade)[0]: x["c"] for x in now_}.values()), "words": len({repr(x) for x in (words_was, up[2], down[2])}) == 3 or (k % 2 == 0 and words_was[0] == down[2][0] != up[2][0]),
                       "down": b_down and c_down == [1.0, 2.0] + [x["c"] for x in now_[1:]] and on_disk == 1 and tails_of(size, "T", S, A) == [] and not down[2][1] and down[1] and down[0][1][1] != UNDER_WAY,
                       "taken": done["tails"] == 1 and _tail_files(size, "T", S) == [] and fixes_since(seq_d, S)[0]["first"] == tue and again == 0 and closes() == c_down and after[0] == down[0],
@@ -1833,6 +1890,7 @@ def _holder_selftest(chk):
     chk("...the refresh then takes the tail down: the log told from its session once, the file gone, a second look finding nothing; after an equal reply no name's file is brought up", all(t_["taken"] and t_["equal"] for t_ in turns) and [t_["n"] for t_ in turns] == [[(size, tue)], [(size, tue)] * 2 + [(built, tue)]] * 2, turns)
     chk("...a file built from the minutes answers what the archive holds alone, the tail standing or not - one with no file yet too, made in memory", all(t_["built"] and t_["unmade"] for t_ in turns), turns)
     chk("...and every rise and fall moves the words a read is answered from, back to the very ones they were when the archive answered the same", all(t_["words"] for t_ in turns), turns)
+    chk("...OF A FILE BUILT FROM THE MINUTES TOO: the days its source's tail holds are the source's to serve, so a tail's rise and its fall move the built file's words, by a look that opens the files and by one that lists them", all(t_["built words"] for t_ in turns), turns)
     ids_a = looked()[0]
     fed(tue, day_bars + late, settled + 9 * step)
     ids_b = looked()[0]
@@ -1891,6 +1949,13 @@ def _holder_selftest(chk):
     chk("a failure of the feed is its last word only when asked after the archive and after its own reply", old_un is None and said == [False, True], (old_un, said))
 
 
+def rig_aged(root):
+    """A rig's store files under `root` as they stand once a while has passed since they were written: a file just written has no word of its own yet (_TICK)."""
+    for p_ in Path(root).rglob("s~*.bin"):
+        st = os.stat(p_)
+        os.utime(p_, ns=(st.st_atime_ns, st.st_mtime_ns - 10 * _TICK))
+
+
 def _pass_selftest(chk):
     """A PASS COSTS WHAT MOVED: three names' files of a published size and two built ones, and the files of a whole market, on a hand archive and
     store - what a bring-up opens counted, and every way a file or its pack can move while nobody says so, by this process or another."""
@@ -1912,10 +1977,7 @@ def _pass_selftest(chk):
         return read_ints(z, name, S)[:, 5].tolist()
 
     def aged():
-        """The files as they stand once a while has passed since they were written."""
-        for p_ in S.rglob("s~*.bin"):
-            st = os.stat(p_)
-            os.utime(p_, ns=(st.st_atime_ns, st.st_mtime_ns - 10 * _TICK))
+        rig_aged(S)
 
     def passed():
         """A bring-up, and the files of the store it opened."""
@@ -2007,8 +2069,12 @@ def _pass_selftest(chk):
         fh.seek(-16, 2)
         fh.write(b"12345678")
     os.utime(p_, ns=(now_, now_))
+    lately = Look(A, S).file(src, "C"), Look(A, S).file(src, "C")
     same, did = _listed(src, S)["C"] == was, passed()
     chk("...a file written again at the very moment its folder said, its length the same, is found", same and did[0]["files"] == 1 and _table_at(p_)[1] is not None, (same, did))
+    aged()
+    one_, two_ = Look(A, S), Look(A, S)
+    chk("...so a file just written has no word two looks share, one that has stood has (Look)", lately[0] != lately[1] and one_.file(src, "C") == two_.file(src, "C") is not None and one_.file(src, "NONE") is None, (lately, one_.file(src, "C")))
     # ONE NAME'S FILE THAT CANNOT BE READ: its failure is said, the names after it go on
     aged()
     passed()
