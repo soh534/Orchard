@@ -1389,7 +1389,8 @@ _TICK = 1_000_000_000                             # ns: a file written this late
 def _said(size, scope, root, listed):
     """WHAT A FILE'S HEADER AND TABLE SAY (_table_at, the table bound and unread; of the header what is compared), THE FILE OPENED ONLY WHEN ITS
     FOLDER SAYS IT IS ANOTHER THAN THE ONE LAST OPENED HERE (`listed`: _listed's word, taken before). Kept under what was looked at, so no
-    writer has to say that it wrote; a process's first look opens every file."""
+    writer has to say that it wrote; a process's first look opens every file. The folder's word is the part of a file's version (_file_version)
+    that can be read without opening it: the generation cannot, and _TICK stands in for it."""
     path, word = path_of(size, scope, root), listed.get(scope)
     hit = _SAID.get(str(path))
     if hit is not None and hit[0] == word:
@@ -1702,10 +1703,12 @@ def bring_up(log=print, arch=None, root=None, asked=()):
         done["failed"] += 1
         log("the store: %s %s: %s: %s" % (size, scope, type(ex).__name__, str(ex)[:200]))
 
-    def up(size, scope, kind):
+    def up(size, scope, kind, behind):
+        """One name's file looked at, and brought up where it is behind: what either raises is that name's failure."""
         nonlocal t_said
         try:
-            done[kind] += refresh(size, scope, arch, root) is not None
+            if behind():
+                done[kind] += refresh(size, scope, arch, root) is not None
         except Exception as ex:
             failed(size, scope, ex)
         if time.time() - t_said > 60:
@@ -1715,24 +1718,24 @@ def bring_up(log=print, arch=None, root=None, asked=()):
     for size in sizes(arch):                                 # EVERY FILE OF EVERY SIZE HAS ITS TABLE: a whole market's file is brought up by refresh_market, and made its table here where it has none
         mk = market(size, arch)
         files = _listed(size, root)
-        for scope in files:
+
+        def behind():
             h, bound = _said(size, scope, root, files)
-            if h is None or bound is None or (not mk and _behind_pack(h, _pack(size, scope, arch, root))):
-                up(size, scope, "files")
+            return h is None or bound is None or (not mk and _behind_pack(h, _pack(size, scope, arch, root)))
+        for scope in files:
+            up(size, scope, "files", behind)
     for size in kept_sizes(root, arch):
         src = source_of(size, None, arch)
         files, sources = _listed(size, root), _listed(src, root)   # the sources as they stand now: an earlier size's bring-up may have written one
         for scope in files:
-            if not _current(*_said(size, scope, root, files), src, *_said(src, scope, root, sources)):
-                up(size, scope, "kept")
+            up(size, scope, "kept", lambda: not _current(*_said(size, scope, root, files), src, *_said(src, scope, root, sources)))
     wanted = {}
     for size, scope in asked:
         wanted.setdefault(size, []).append(scope)
     for size, names in wanted.items():
         files = _listed(size, root)
         for scope in names:
-            if _said(size, scope, root, files)[0] is None:
-                up(size, scope, "wanted")
+            up(size, scope, "wanted", lambda: _said(size, scope, root, files)[0] is None)
     log("the store brought up: %s in %.0f s" % (done, time.time() - t0))
     return done
 
@@ -1985,12 +1988,29 @@ def _pass_selftest(chk):
     os.utime(p_, ns=(now_, now_))
     same, did = _listed(src, S)["C"] == was, passed()
     chk("...a file written again at the very moment its folder said, its length the same, is found", same and did[0]["files"] == 1 and _table_at(p_)[1] is not None, (same, did))
+    # ONE NAME'S FILE THAT CANNOT BE READ: its failure is said, the names after it go on
+    aged()
+    passed()
+    for z in (src, whole):
+        sound = path_of(z, "A", S).read_bytes()
+        with open(path_of(z, "A", S), "r+b") as fh:
+            fh.seek(8)
+            fh.write(b"?")
+        arc.add(reply_(archive_size(src), "C", days[2 + (z == whole)], 92.0), A)
+        said = []
+        try:
+            torn = bring_up(said.append, A, S)
+        except ValueError as ex:
+            torn = dict(none, stopped=str(ex))
+        chk("...a name whose header cannot be read is that name's failure, said by name; the names after it are brought up in the same pass (%s)" % ("a whole market's file" if z == whole else "a name's own"),
+            torn["failed"] >= 1 and torn["files"] == 1 and torn["kept"] == 2 and any("%s A:" % z in x for x in said) and closes(built[0], "C")[-1] == 93_000_000 and _sessions_of(read_ints(src, "C", S)[-1:, 0])[0] == days[2 + (z == whole)], (torn, said))
+        path_of(z, "A", S).write_bytes(sound)
     # WHAT WAS ASKED FOR, AND A FROZEN INSTANCE
     aged()
     passed()
     fileio.remove(path_of(built[0], "C", S))
     want = bring_up(quiet, A, S, asked=[(built[0], "C"), (built[1], "C"), (src, "NONE")])
-    chk("...a file asked for that is gone is made, one that stands is not", want == dict(none, wanted=1) and closes(built[0], "C")[-1] == 61_000_000, want)
+    chk("...a file asked for that is gone is made, one that stands is not", want == dict(none, wanted=1) and closes(built[0], "C")[-1] == 93_000_000, want)
     arc.add(reply_(archive_size(src), "C", days[2], 95.0), A)
     bytes_, pin = {str(x): x.read_bytes() for x in S.rglob("s~*.bin")}, XT._PINNED
     try:
