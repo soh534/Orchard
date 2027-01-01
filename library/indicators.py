@@ -3179,6 +3179,8 @@ def _lines_at(specs, ticker, group, res, t0, t1, eth, i0, i1, progress, own):
             continue
         if name in EVENT_FN:                                     # earnings markers + EPS bars / macro lines landed on these candles
             events[spec] = EVENT_FN[name](name, ps, cands, ticker, group, res, eth)
+            if events[spec].get("unread"):                       # the filings its bars are made of are not held: said at the chart, its moments drawn
+                meta[spec] = _said.refused(events[spec]["unread"])
             continue
         if name in WINDOW_FN:                                    # the tape overlays: shapes over the VISIBLE bars (the client names its range; the window is part of each definition)
             lo = max(0, int(i0)) if i0 is not None else 0

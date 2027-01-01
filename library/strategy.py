@@ -29,6 +29,7 @@ import env                                               # before any native lib
 import numpy as np
 
 import answered
+import asking
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
@@ -812,7 +813,7 @@ def _shared_run(key, path, make):
         m = _RUN_FLIGHT.get(key)
         if m is None:
             m = _RUN_FLIGHT[key] = _Making("run-" + hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:12])
-            threading.Thread(target=_make_run, args=(key, m, path, make), daemon=True).start()
+            threading.Thread(target=asking.carried(_make_run), args=(key, m, path, make), daemon=True).start()
         m.askers += 1
     t_wait = t_last = time.perf_counter()
     queued = 0.0
@@ -839,6 +840,8 @@ def _shared_run(key, path, make):
                 threading.Timer(RUN_LEFT_S, _run_left, args=(m,)).start()
     if isinstance(m.err, D.JobCancelled):
         return _shared_run(key, path, make)                       # the making stopped as this ask arrived: not this ask's cancel, so it is made again for it
+    if isinstance(m.err, asking.NotRead) and asking.allowed():
+        return _shared_run(key, path, make)                       # begun by an ask that may not ask for what is not held: this one may, and it is made again for it
     if m.err is not None:
         raise m.err
     return m.out
@@ -2199,6 +2202,36 @@ def _selftest():
         while _RUN_FLIGHT and _t.time() - t0_ < 5:
             _t.sleep(0.02)
         globals()["RUN_LEFT_S"] = was_left
+        let_, begun_, met_ = threading.Event(), threading.Event(), {}
+
+        def asks_more_():                                         # a run that reaches what is not held: where it may ask, it has it
+            begun_.set()
+            let_.wait(20)
+            if not asking.allowed():
+                raise asking.NotRead("a rig's candles")
+            return got["b"]
+
+        def as_(who, may):
+            with asking.within(may):
+                try:
+                    met_[who] = _shared_run(("more", 1), path_.with_name("run_more.json"), asks_more_)
+                except asking.NotRead as ex:
+                    met_[who] = str(ex)
+        pair_ = [threading.Thread(target=as_, args=("a device's", False)), threading.Thread(target=as_, args=("this computer's", True))]
+        pair_[0].start()
+        begun_.wait(20)
+        pair_[1].start()
+        t0_ = _t.time()
+        while _RUN_FLIGHT[("more", 1)].askers < 2 and _t.time() - t0_ < 20:
+            _t.sleep(0.02)
+        let_.set()
+        for t_ in pair_:
+            t_.join(20)
+        writing_ = _KEEPING.get(str(path_.with_name("run_more.json")))
+        if writing_ is not None:
+            writing_.wait()
+        chk("A RUN IS ALLOWED WHAT ITS ASKER IS, on its own thread: one a device began stops at what is not held, in words, for the device alone - this computer's ask that joined it has it made again, whole",
+            met_.get("a device's") == str(asking.NotRead("a rig's candles")) and isinstance(met_.get("this computer's"), tuple), met_)
         chk("no ask left: the making stops, nothing kept", not _RUN_FLIGHT and not path_.exists() and _RUNS.get(("k", 1)) is None, (_RUN_FLIGHT, path_.exists()))
     _rig_no_strategy_in_code(chk)
     _rig_one_rule_one_key(chk)

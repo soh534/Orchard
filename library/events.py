@@ -20,6 +20,7 @@ import datetime as dt
 import json
 import math
 
+import asking
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
@@ -109,7 +110,7 @@ def _guid_for(g, react_date):
 
 def earn_events(ticker, cands):
     """{earn: [at...], bars: [{at, eps, ni, rev, fq, pe, ttm, mix, guid, gap}]} for this candle series - each release at its moment
-    (epoch ms: by the open of the first session that trades on it)."""
+    (epoch ms: by the open of the first session that trades on it); `unread`: the words of the filings a read may not ask for (asking.NotRead)."""
     if not cands:
         return {"earn": [], "bars": []}
     ds = dq._load()
@@ -122,10 +123,12 @@ def earn_events(ticker, cands):
         at = int(t) // 1_000_000
         if lo <= at < hi:
             earn.append(at); tpos[XT.Calendar.xnys().session_of(int(t))[0]] = at   # the session the release's moment falls in (the calendar's one rule)
-    bars = []
+    bars, unread = [], {}
     if tpos:
         try:
             q = (fundq.quarters(dq.ticker_now(m)) or {}).get("q") or []   # the filings are keyed by the ticker the security carries today (it has earnings only while it holds it)
+        except asking.NotRead as ex:
+            q, unread = [], {"unread": str(ex)}
         except Exception:
             q = []
         g = fundq.guidance(dq.ticker_now(m))
@@ -154,7 +157,7 @@ def earn_events(ticker, cands):
                          "fq": (best["fp"] + (" FY" + str(best["fy"]) if best.get("fy") else "")) if best.get("fp") else None,
                          "pe": pe, "ttm": ttm, "mix": mix, "guid": gd,
                          "gap": None if best.get("eps") is not None else "no commensurable filed EPS — filings straddle a split"})
-    return {"earn": earn, "bars": bars}
+    return {"earn": earn, "bars": bars, **unread}
 
 
 # ---------------------------------------------------------------- the schedule (Events panel) ----------

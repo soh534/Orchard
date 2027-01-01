@@ -3754,6 +3754,8 @@ function indLayer(entry, reqs, a, b, bv) {                // a candle entry (its
     if (r.kind === "events") {                        // earnings / macro: the server's positions on this series (fractional t = the gap before a candle)
       const ev = ((src(r).events || {})[r.spec]) || {};
       if (ev.earn) { for (const m of ev.earn) { const p = eventAt(bv, m); if (p) { earn.push(p); } } for (const e of (ev.bars || [])) { const p = eventAt(bv, e.at); if (p) { earnBars.push({ ...e, ...p }); } } }
+      const lack = ((src(r).meta || {})[r.spec] || {}).error;
+      if (lack) { lines.push({ word: "earnings", name: "earnings · " + refusalWords(lack), arr: [], color: tone("ink-3"), quiet: false }); }   // the filings behind the bars are not held: the server's words, at the chart that asked
       if (ev.macro) { for (const e of ev.macro) { const p = eventAt(bv, e.at); if (p) { macro.push({ ...e, ...p, color: tone("event-" + e.kind) }); } } }   // an event's colour is its kind's, in the page's scheme
       continue;
     }

@@ -48,6 +48,7 @@ import env                                               # before any native lib
 import numpy as np
 
 import answered
+import asking
 import candle_store as cs
 import exchange_time as XT
 
@@ -171,7 +172,7 @@ _STAMP = {}                                      # a kept file -> its modificati
 # ---------------------------------------------------------------- ONE CODE IDENTITY PER DERIVATION (2026-11-04) ------------------------
 HERE = Path(__file__).resolve().parent
 LIBRARY = {p.stem for p in HERE.glob("*.py")}
-NOT_THE_CODE = {"lines", "world", "candles", "candle_store", "candles_archive", "dataset_query", "dataset_meta", "derivations", "kept", "ingest", "identity", "reference", "polygon_fetch", "tables", "paths", "fileio", "env", "memo", "procs"}   # THE DATA'S OWN LAYERS: what they answer is what a derivation read (world.cells_id, the membership), so a change to how they answer moves that, not this
+NOT_THE_CODE = {"lines", "world", "candles", "candle_store", "candles_archive", "dataset_query", "dataset_meta", "derivations", "kept", "ingest", "identity", "reference", "polygon_fetch", "tables", "paths", "fileio", "env", "memo", "procs", "asking"}   # THE DATA'S OWN LAYERS: what they answer is what a derivation read (world.cells_id, the membership), so a change to how they answer moves that, not this
 ENGINE = ("simulate", "execution", "matcher", "timeline", "rule_strategy", "candle_strategy", "basket_strategy", "signal_strategy")   # what a kept run's code is followed from
 
 
@@ -1137,7 +1138,7 @@ def _join(k, path, said, asker, held, make):
             m = _ONES[k] = _Making(k, path, said)
         m.askers = m.askers + (asker,)
     if start:
-        threading.Thread(target=m.run, args=(held, make, answered.on()), name="making " + said, daemon=True).start()
+        threading.Thread(target=asking.carried(m.run), args=(held, make, answered.on()), name="making " + said, daemon=True).start()
     return m
 
 
@@ -1176,6 +1177,8 @@ def one(k, path, held, make, said):
                     me.stop()
                 time.sleep(GIVE_WAY_S)              # IT GAVE WAY: asked again once the process above has what it asked
             continue                                # stopped for want of askers as this one came, or given way: made again
+        if isinstance(m.error, asking.NotRead) and asking.allowed():
+            continue                                # begun by an ask that may not ask for what is not held: this one may, and it is made again for it
         if m.error is not None:
             raise m.error
         return m.value
@@ -1542,6 +1545,31 @@ def _one_selftest(chk):
             t_.join()
         chk("...in one process the same: the cancelled ask answers at its cancel, the making goes on for the other and is made once",
             res.get("in-b") == "made" and isinstance(res.get("in-a"), tuple) and made_n[0] == 1 and len(steps) == 40, (res, made_n, len(steps)))
+        let, begun, met = threading.Event(), threading.Event(), {}
+
+        def asks_more(step):                                        # a making that reaches what is not held: where it may ask, it has it
+            begun.set()
+            let.wait(20)
+            if not asking.allowed():
+                raise asking.NotRead("a rig's candles")
+            return "whole"
+
+        def ask_as(who, may):
+            with asking.within(may):
+                try:
+                    met[who] = one(("rig-more", str(pth)), Path(d) / "more.bin", lambda: None, asks_more, "a rig's table")
+                except asking.NotRead as ex:
+                    met[who] = str(ex)
+        t_dev, t_own = threading.Thread(target=ask_as, args=("a device's", False)), threading.Thread(target=ask_as, args=("this computer's", True))
+        t_dev.start()
+        begun.wait(20)
+        t_own.start()
+        until(lambda: len(_ONES[("rig-more", str(pth))].askers) == 2, "both asks on the device's making")
+        let.set()
+        for t_ in (t_dev, t_own):
+            t_.join(20)
+        chk("A MAKING IS ALLOWED WHAT ITS ASKER IS, on its own thread: one a device began stops at what is not held, in words, for the device alone - this computer's ask that joined it has it made again, whole",
+            met == {"a device's": str(asking.NotRead("a rig's candles")), "this computer's": "whole"}, met)
         inner_steps, outer_res = [], {}
 
         def inner_mk(step):

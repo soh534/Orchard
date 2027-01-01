@@ -82,6 +82,7 @@ import time
 from memo import Memo
 from pathlib import Path
 
+import asking
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
@@ -1708,7 +1709,8 @@ WANTED_FILES = {}                                 # (size, scope) -> True: the f
 
 def want_file(size, scope, root=None):
     """A name's file of a size it has none of, asked for by a read here: a note in this process's memory, as a cube's want is (world.want). The serving program answers /wants from it and the refresh makes the file (bring_up), so a suite or a script makes no file of the machine's, whatever it reads: no mark exists to write. It reads through _behind meanwhile."""
-    WANTED_FILES[(size, scope)] = True
+    if asking.allowed():                                     # a read that may not ask for more wants nothing made: it is answered through the pack, as this one is
+        WANTED_FILES[(size, scope)] = True
 
 
 def bring_up(log=print, arch=None, root=None, asked=()):

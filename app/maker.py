@@ -38,6 +38,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))
 import env  # noqa: F401                                # where this process stands: where its starter named it (env.stand_as)
+import asker                                            # noqa: E402  (library/asker.py: who asks)
 import fileio                                           # noqa: E402  (library/fileio.py: a file another process replaces whole, read the one way)
 
 ROUND_S = 60.0                                          # seconds between two rounds: a birth or an official record is made within a minute of the world taking it
@@ -92,7 +93,7 @@ def what_the_page_opens_on(now_s=None):
                     continue
                 if "shortened" not in d or set(d["shortened"]) & set(_WORLD_READS):   # a line that does not say which of its values are whole (one written before 2026-12-16, cut at 200 characters), or one whose value read here is shortened, names no structure
                     continue
-                if now_s - 3600 <= d["at"] <= now_s and d["route"] == "/world":
+                if now_s - 3600 <= d["at"] <= now_s and d["route"] == "/world" and d.get("for") == asker.OWN:   # a device's asks are made when it asks them, never ahead (asking)
                     paths_.append(d["path"])
     out = []
     for p in paths_:
@@ -354,6 +355,7 @@ def _rig_trees(chk):
                {"at": now - 200, "route": "/derive", "path": "/derive?name=return&set=sp500&b=1&win=-1&res=1D", "shortened": []},
                {"at": now - 150, "route": "/world", "path": "/world?set=group%3Aabcdef...#0123456789ab&win=all&res=1D&b=1", "shortened": ["set"]},   # its set not whole in the record: no structure
                {"at": now - 100, "path": "/world?set=sp500&win=1M&res=1D&b=1"}]                                                                   # a line of the record's old shape: not read
+        rec = [dict(d, **{"for": asker.OWN}) for d in rec] + [dict(rec[0], path="/world?set=sp500&win=3M&res=1D&b=1", **{"for": asker.SIGNED_IN})]   # the last a device's: made when it asks, never ahead
         (home / "logs" / "asks.jsonl").write_text("\n".join(json.dumps(d) for d in rec) + "\n", encoding="utf-8")
         from_record = what_the_page_opens_on(now)
         (home / "opens.json").write_text(json.dumps({"laptop": {"life": "a", "at": now, "asks": [

@@ -50,6 +50,7 @@ import modes as _modes                                # noqa: E402  (library/mod
 import fileio                                         # noqa: E402  (library/fileio.py: whole-file writes, and the reads of files other processes replace)
 import exchange_time as XT                         # every exchange-time fact
 import said as _said                               # A REFUSAL INSIDE A REPLY: its one form (library/said.py)
+import asking                                      # whether an ask may go on to ask for what is not held (library/asking.py): this computer's may, a device's may not
 import asker                                       # WHO ASKS (library/asker.py): every request passes its door before any route, and only this computer's own pass
 import supervisor_doing as _sd                     # AN INSTANCE THAT YIELDS TO THE SUPERVISOR'S RUNS (a research bench): its environment read once, here; every other instance never reads the supervisor
 import kept                                        # THE KEPT LAYER IS THE PROCESS'S FROM ITS LOAD: every reply names how many runs the process made (kept.MADE), and a module read while another thread imports it is half made - every reply in a new child's first moments answered 500
@@ -1596,7 +1597,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         self._ask_code = None
         self._answered_by = None
         self.server.conns[self.connection] = True                     # an ask in flight on this connection: a server leaving the port waits for it
-        if ok and self.command == "GET" and not self.headers.get(asker.HOP) and not _machine(self.headers) and not self.path.startswith(_RECENT_NOT) and self._foreign() is None:   # what the user asked of this release, never what a warm did nor a page of another version (the next warm asks this code's own)
+        if ok and self.command == "GET" and self.asker == asker.OWN and not self.headers.get(asker.HOP) and not _machine(self.headers) and not self.path.startswith(_RECENT_NOT) and self._foreign() is None:   # what the user asked of this release, never what a warm did nor a page of another version (the next warm asks this code's own)
             _RECENT.append((time.time(), re.sub(r"[?&]job=[^&]*", lambda m: "?" if m.group(0)[0] == "?" else "", self.path)))
             if self.headers.get("X-Page-Open"):
                 from urllib.parse import urlparse as _upo, parse_qs as _pqo
@@ -1673,7 +1674,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         if not machine and not self.headers.get(asker.HOP) and not path.startswith(_RECENT_NOT):
             code = self._answered_by or _CODE_COMMIT                  # the release that answered it: this one, or the one a page of another version was routed to (its minutes are its own)
             _slo_note(waited, named, code)
-            _ask_record(dict(named, at=round(self._ask_at, 3), code=code[:12], wall=round(wall, 3), waited=round(waited, 3),
+            _ask_record(dict(named, at=round(self._ask_at, 3), code=code[:12], **{"for": self.asker}, wall=round(wall, 3), waited=round(waited, 3),
                              queued=round(self._ask_queued, 3), cpu=round(cpu, 3), blocked={k: round(v, 3) for k, v in self._ask_waits.items()},
                              beside=round(beside_s, 3), beside_of=beside_of, child=self._ask_split, cancelled=cancelled, stopped_ms=stopped))
         if wall < SLOW_ASK_S:
@@ -1771,8 +1772,11 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
 
     def _error(self, e, code=500, **more):
         """THE ONE DOOR AN ERROR LEAVES THE SERVER BY: the exception `e` as the page reads it (_failure: its words whole, and transient when its
-        class says it was born of the moment), with what the reply says beside it (`more`), at `code`. No other line of this file writes a reply of
+        class says it was born of the moment), with what the reply says beside it (`more`), at `code` - 400 where the work stopped at what is not held
+        and may not be asked for (asking.NotRead): no failure of the server's, whichever route it came by. No other line of this file writes a reply of
         a server's failure (the rig reads the tree: _one_door_selftest)."""
+        if isinstance(e, asking.NotRead):
+            code = 400
         self._reply(json.dumps(dict(_failure(e), **more)).encode(), code=code)
 
     def _reply(self, body, code=200):
@@ -2059,14 +2063,20 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
     def _answering(self, posts=0):
         """ONE REQUEST BEING ANSWERED, read or write (`posts`: 1 for a write). Any request means the browser is alive: the heartbeat refreshed, a
         pending /bye fuse cancelled, and the work in flight counted so the watchdog never exits mid-refresh or mid-fetch (a killed store/dataset
-        write must never be cut); writes are counted separately - a reload must never cut one. THE BROWSER HUNG UP MID-REQUEST (a superseded fetch
+        write must never be cut); writes are counted separately - a reload must never cut one. THE HEARTBEAT IS THIS COMPUTER'S PAGE'S: a device's ask is
+        work in flight and nothing more - it keeps no server up and lights or puts out no fuse. WHAT A DEVICE ASKS IS ANSWERED FROM WHAT IS HELD (asking):
+        nothing it reads goes on to ask the vendor, the filings service or the refresh for more. THE BROWSER HUNG UP MID-REQUEST (a superseded fetch
         aborted, F5, a closed tab): that ENDS the request, it is not a server error - nobody is left to reply to, so no 500 and no traceback; named
         at the browser's own connection (_ClientIO). Any other failure is the server's own, said (_failed)."""
+        own = self.asker == asker.OWN
         with _hb_lock:
-            _hb["active"] += 1; _hb["posts"] += posts; _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
+            _hb["active"] += 1; _hb["posts"] += posts
+            if own:
+                _hb["last"] = time.time(); _hb["seen"] = True; _hb["bye"] = None
         try:
             self._replied = False
-            yield
+            with asking.within(own):
+                yield
         except _ClientGone as gone:
             self._why_close = "the browser went away mid-request: %s" % gone
             self.close_connection = True
@@ -2097,6 +2107,9 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
     def _ping(self):   # THE PAGE'S HEARTBEAT (see watchdog), and how another process of the machine knows this one
         with self._answering():
             self.send_response(204)
+            if self.asker != asker.OWN:                # a device's page learns that the server answers: which folder and which process are this computer's own facts
+                self.end_headers()
+                return
             self.send_header("X-Orchard", str(HERE))   # identity: WHICH checkout is serving here — a second launch adopts a healthy Orchard-for-this-repo instead of killing it (_adopt_running)
             self.send_header("X-Orchard-Pid", str(os.getpid()))   # the interpreter itself (a venv's python.exe may be a launcher above it): the pool knows a member making a run by it (_Pool.take)
             self.end_headers()
@@ -2621,7 +2634,8 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         try:
             import candles_archive as _arc
             import brokers
-            body = json.dumps(dict(refresh.reach() if _VERIFY else refresh.served(), brokers=brokers.offered(), alerts=_alerts(), events_at=_events_at(), feed_behind=XT.words(_arc.FEED_BEHIND), feed_delay_ms=_arc.FEED_DELAY // 1_000_000, settle_ms=_arc.SETTLED_AFTER // 1_000_000)).encode()   # what each broker thing needs, given or the reason (brokers.offered: the page greys what is not given, learning a change with this poll), the alert bar, the moment the events feed last learned something (_events_at: the page reads /events again when it moved), how far the feed trails the market (the one fact: in words for the reader, in milliseconds for the page's clock) and how long past a part's end its candles keep arriving ride the status poll; the refresh's process derives and writes the status with its work; a verify instance does no data work, so it serves where its data reaches (refresh.reach), derived here
+            here = dict(brokers=brokers.offered(), alerts=_alerts()) if self.asker == asker.OWN else {}   # what the broker needs and the owner's alerts (a book halted) are this computer's, as the books are
+            body = json.dumps(dict(refresh.reach() if _VERIFY else refresh.served(), **here, events_at=_events_at(), feed_behind=XT.words(_arc.FEED_BEHIND), feed_delay_ms=_arc.FEED_DELAY // 1_000_000, settle_ms=_arc.SETTLED_AFTER // 1_000_000)).encode()   # what each broker thing needs, given or the reason (brokers.offered: the page greys what is not given, learning a change with this poll), the alert bar, the moment the events feed last learned something (_events_at: the page reads /events again when it moved), how far the feed trails the market (the one fact: in words for the reader, in milliseconds for the page's clock) and how long past a part's end its candles keep arriving ride the status poll; the refresh's process derives and writes the status with its work; a verify instance does no data work, so it serves where its data reaches (refresh.reach), derived here
         except Exception as e:
             body = json.dumps({"state": "unknown", **_said.refused({"where": "status", "msg": _said_of(e)})}).encode()
         self._reply(body, code=200)
@@ -2697,7 +2711,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             parts, pool = _candles.parts_of_eth(eth)
             return t1 is None or t1 >= _XT.latest_traded(cal, _candles.series_clock(tk), parts)   # THE ASK REACHED THE LATEST TRADED MOMENT BY THE SERIES' CLOCK (candles.series_clock: the wall clock, or the end of an ended security's life): whatever candle it holds last is the newest there is (the feed trails the clock; at a size shorter than its lag the newest candle ends before now, so the candle's own end cannot say)
         try:
-            with _candles.unread_noted() as unread:   # THE SESSION UNDER WAY NOT READ, NOTED BY THE READ (candles.unread_noted): said in the reply beside the candles
+            with _candles.unread_noted(in_part=own is None and group is None) as unread:   # A NAME'S OWN CANDLES ARE KEPT NOWHERE: a device is served those held, the rest said; a lens's and a group's are kept, so they stop where some are not held (asking). THE SESSION UNDER WAY NOT READ, NOTED BY THE READ (candles.unread_noted): said in the reply beside the candles
                 if own is not None:
                     import comove as _cmv
                     if not tk:
@@ -2714,11 +2728,12 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
                 if not tk:
                     raise RuntimeError("no ticker")
                 rows = _candles.candles(tk, res, t0, t1, eth, progress=prog)
+                lacks = unread.said()                             # of the candles this chart draws, before the series' first is looked for
                 opens = None
                 if (q.get("opens") or [""])[0] == "1":                # THE MOMENT EACH CANDLE'S OPEN WAS SET (2026-11-07): the matcher's own (matcher.open_moments), for a reader that holds a fill against it
                     import matcher as _mt, timeline as _tl, exchange_time as _xt
                     opens = [None if m_ is None else m_ // 1_000_000 for m_ in _mt.open_moments(tk, [(r_["t"] * 1_000_000, r_["tEnd"] * 1_000_000) for r_ in rows], _tl.Truncated(_tl.StoreSource(), _xt.Calendar.xnys(), _xt.now_ns()), _xt.Calendar.xnys())]   # the records as known now, as the engine reads them
-                self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "opens": opens, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth)), "unread": unread.said()}).encode(), code=200)
+                self._reply(json.dumps({"ticker": tk, "res": res, "n": len(rows), "candles": rows, "opens": opens, "newest": newest(rows), "v": _data_version(), "settled": _world_holds(res), "first": _candles.first_moment(tk, res, *_candles.parts_of_eth(eth)), "unread": lacks}).encode(), code=200)
         except ValueError as e:                        # a request that cannot mean anything (an intraday own-moves lens, an unknown lens, a name not in the dataset) — the caller's error, said plainly
             self._reply(json.dumps({"error": str(e)}).encode(), code=400)
         except Exception as e:
@@ -3477,7 +3492,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             return
         with _refresh_lock:
             try:
-                (None if _VERIFY else refresh.main())                            # non-blocking: starts the data worker if none runs, writes the derived status
+                (None if _VERIFY or not asking.allowed() else refresh.main())    # a device's page is served what is held, and starts nothing; this computer's is non-blocking: starts the data worker if none runs, writes the derived status
             except Exception as e:
                 refresh.note_error("page-load refresh", e)   # recorded in the status (the chip says FAILED + why), never swallowed
         body = _stamped_page()                                     # the page, stamped with its version
@@ -4332,6 +4347,112 @@ def _read_by_books_selftest(chk):
                 srv.server_close()
 
 
+def _device_reads_selftest(chk):
+    """WHAT A DEVICE READS IS WHAT IS HELD, on real servers of this process over a name held short of what is read (candles.rig_short): every read a device
+    may ask, walked as a device and then as this computer, with every way out of the machine and every place the world is built from watched - the archive's
+    and the feed's asks, the filings service's, a connection to anywhere but this machine, the refresh, what is wanted of it, the store's files. The
+    same watch on this computer's walk sees each of them move, so a count of none is a reading and not a blind eye."""
+    import http.client
+    import candles as _c
+    import candle_store as _cs
+    import edgar_fin
+    import paths as _pt
+    import scratch
+    import sec
+    import world as _wd
+    from urllib.parse import quote
+    servers, out, watch = [], [], {"on": False}
+
+    def heard(event, args):
+        if watch["on"] and event == "socket.connect" and not str(args[1][0] if isinstance(args[1], tuple) else args[1]).startswith(("127.", "::1", "localhost")):
+            out.append("a connection to another machine")
+    sys.addaudithook(heard)
+
+    def serve(listener):
+        srv = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+        srv.listener = listener
+        srv.daemon_threads = True
+        Thread(target=srv.serve_forever, daemon=True).start()
+        servers.append(srv)
+        return srv.server_address[1]
+
+    def ask(port, path, **headers):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+        try:
+            c.request("GET", path, headers=headers)
+            r = c.getresponse()
+            return r.status, r.headers, r.read()
+        finally:
+            c.close()
+
+    def files(*folders):
+        return {str(p): (p.stat().st_size, p.stat().st_mtime_ns) for f in folders for p in Path(f).rglob("*") if p.is_file()}
+    sec_dir = Path(scratch.folder(prefix="orchard-filings-"))
+    real = (sec.get, _pt.QUARTERS, _pt.EARN, refresh.main, globals()["_VERIFY"], dict(_wd.WANTS), dict(_cs.WANTED_FILES), dict(_hb), edgar_fin.cik_for, refresh.served, globals()["_data_version"], globals()["_world_holds"])
+    _pt.QUARTERS, _pt.EARN = sec_dir / "quarters", sec_dir / "earn"
+    _pt.QUARTERS.mkdir()
+    _pt.EARN.mkdir()
+
+    def filings(*_a, **_k):
+        out.append("the filings service")
+        raise OSError("the rig's filings service")
+    sec.get, edgar_fin.cik_for = filings, lambda t: 1
+    refresh.main = lambda *a, **k: out.append("the refresh")
+    refresh.served = lambda: {"state": "the rig's"}
+    globals().update(_data_version=lambda: "the rig's", _world_holds=lambda res: None)   # the rig has the name's candles and no cube
+    globals()["_VERIFY"] = False
+    walks = {}
+    try:
+        device, own = serve(asker.Listener(asker.SIGNED_IN, False)), serve(asker.PLAIN)
+        with _c.rig_short() as (nm, asks, days):
+            a, b = days[0] // 1_000_000, XT.now_ns() // 1_000_000
+            series = "ticker=%s&res=%s&t0=%d&t1=%d" % (nm, _c.FINEST, a, b)
+            more = {"/candles": series, "/indicators": series + "&ind=" + quote("earn,macro,rsi:5"), "/index.html": "v=1", "/saved": "", "/gains": "series=" + quote(series), "/strip": "rows=" + quote("a:0,1,2")}
+            held_day = "ticker=%s&res=%s&t0=%d&t1=%d&ind=earn" % (nm, _c.FINEST, a, days[1] // 1_000_000)    # one day, its candles held whole: what its chart lacks is the filings alone
+            paths_ = [r_ + "?" + more.get(r_, series) for r_, v_ in list(MET_FIRST.items()) + list(READS.items()) if asker.SIGNED_IN in v_.askers and r_ not in ("/life", "/")]
+            for who, port in (("a device", device), ("this computer", own)):
+                del asks[:], out[:]
+                _wd.WANTS.clear()
+                _cs.WANTED_FILES.clear()
+                _hb.update(last=0.0, seen=False, bye=7.0)
+                recent, opens = len(_RECENT), files(_pt.STATE)
+                held = files(_pt.ARCHIVE, _pt.DERIVED / "store", sec_dir)   # the archive's index beside them is read from it and kept by what it read: any reader's own derivation
+                watch["on"] = True
+                got = {p_.split("?")[0]: ask(port, p_, **{"X-Page-Open": "1"}) for p_ in paths_}
+                got["the day held"] = ask(port, "/indicators?" + held_day)
+                watch["on"] = False
+                walks[who] = {"asks": sorted(set(asks + out)), "wants": (dict(_wd.WANTS), dict(_cs.WANTED_FILES)), "store": files(_pt.ARCHIVE, _pt.DERIVED / "store", sec_dir) != held, "heart": (_hb["last"] > 0, _hb["seen"], _hb["bye"]),
+                              "ahead": (len(_RECENT) - recent, str(_opens_file()) in files(_pt.STATE) and files(_pt.STATE).get(str(_opens_file())) != opens.get(str(_opens_file()))), "got": got}
+    finally:
+        watch["on"] = False
+        sec.get, _pt.QUARTERS, _pt.EARN, refresh.main, globals()["_VERIFY"] = real[:5]
+        edgar_fin.cik_for, refresh.served, globals()["_data_version"], globals()["_world_holds"] = real[8:]
+        _wd.WANTS.clear()
+        _wd.WANTS.update(real[5])
+        _cs.WANTED_FILES.clear()
+        _cs.WANTED_FILES.update(real[6])
+        _hb.clear()
+        _hb.update(real[7])
+        for srv in servers:
+            srv.shutdown()
+            srv.server_close()
+    dev, mine = walks["a device"], walks["this computer"]
+    said = lambda w, r_: w["got"][r_][2].decode("utf-8", "replace")
+    chk("A DEVICE'S READS ASK NOTHING OUTSIDE AND WRITE NOTHING THE WORLD IS BUILT FROM: every read it may ask (%d) walked over a name held short - no ask of the archive, the feed or the filings service, no connection to another machine, "
+        "no refresh started, nothing wanted of it, no file of the store written" % len(paths_), dev["asks"] == [] and dev["wants"] == ({}, {}) and not dev["store"], {k: dev[k] for k in ("asks", "wants", "store")})
+    chk("...and the same walk as this computer asks each of them and writes the store: the watch sees what it is there to see", set(mine["asks"]) >= {"the archive", "the feed", "the filings service", "the refresh"} and mine["store"], (mine["asks"], mine["store"]))
+    chk("A DEVICE IS SERVED WHAT IS HELD, AND TOLD WHAT IS NOT: its chart draws the candles held and says the rest; the filings never read are refused in words at their pane, and at the chart whose earnings need them",
+        dev["got"]["/candles"][0] == 200 and len(json.loads(said(dev, "/candles"))["candles"]) > 0 and len(json.loads(said(dev, "/candles"))["unread"]) == 2 and json.loads(said(mine, "/candles"))["unread"] == []
+        and all(dev["got"][r_][0] == 400 and json.loads(said(dev, r_))["error"].endswith(asking.NOT_YET) for r_ in ("/fin", "/fundamentals"))
+        and dev["got"]["/indicators"][0] == 400 and json.loads(said(dev, "/indicators"))["error"].endswith(asking.NOT_YET)
+        and dev["got"]["the day held"][0] == 200 and json.loads(said(dev, "the day held"))["meta"]["earn"]["error"].endswith(asking.NOT_YET) and len(json.loads(said(dev, "the day held"))["events"]["earn"]["earn"]) == 1,
+        {r_: (dev["got"][r_][0], said(dev, r_)[-400:]) for r_ in ("/candles", "/fin", "/fundamentals", "/indicators", "the day held")})
+    chk("THE HEARTBEAT AND THE EXIT FUSE ARE THIS COMPUTER'S PAGE'S: a device's walk moves neither; this computer's keeps the server up and puts the fuse out", dev["heart"] == (False, False, 7.0) and mine["heart"] == (True, True, None), (dev["heart"], mine["heart"]))
+    chk("NOTHING IS MADE AHEAD FOR A DEVICE: its asks are not among those a new release answers before it takes the port, nor its page's open among those the machine makes", dev["ahead"] == (0, False) and mine["ahead"][0] > 0, (dev["ahead"], mine["ahead"]))
+    here = lambda w: (w["got"]["/ping"][0], w["got"]["/ping"][1].get("X-Orchard"), w["got"]["/ping"][1].get("X-Orchard-Pid"), sorted({"alerts", "brokers"} & set(json.loads(said(w, "/datastatus")))))
+    chk("WHICH FOLDER, WHICH PROCESS, THE OWNER'S ALERTS AND THE BROKER'S SETTINGS ARE TOLD TO THIS COMPUTER ALONE", here(dev) == (204, None, None, []) and here(mine)[1:] == (str(HERE), str(os.getpid()), ["alerts", "brokers"]), (here(dev), here(mine)))
+
+
 def _hops_selftest(chk):
     """WHO ASKS, CARRIED ON EVERY HOP, on real servers of this process: a listener for each asker walks every route of the tables against its
     statement; a listener that reads no hop's words is sent every forged one; a hop with no word, a hop that asks for more, a compute child, a
@@ -4818,6 +4939,7 @@ def _selftest():
     _one_door_selftest(chk)
     _writes_selftest(chk)
     _hops_selftest(chk)
+    _device_reads_selftest(chk)
     _read_by_books_selftest(chk)
     _owned_ask_rig(chk)
     _drops_rig(chk)
@@ -5847,7 +5969,7 @@ def _selftest():
     class _Waited:
         """An ask as a request handler holds it, its work a wait with no checkpoint (the worker's wait on its child): _get and _ask_said run as they run."""
         def __init__(self, path):
-            self.path, self.command, self.headers, self._replied = path, "GET", {}, False
+            self.path, self.command, self.headers, self.asker, self._replied = path, "GET", {}, asker.OWN, False
             self._ask0, self._ask_queued, self._ask_waits, self._ask_cancelled, self._ask_stopped, self._ask_cancelled_at = (time.perf_counter(), time.thread_time()), 0.0, {}, False, None, None
             self._ask_at, self._ask_split = time.time(), None
             self._answered_by = None                                       # as parse_request leaves it: no page of another version routed

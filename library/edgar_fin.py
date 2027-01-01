@@ -16,6 +16,7 @@ later restatements rewriting history.
 SEC etiquette: identifying User-Agent, <10 req/s.
 """
 
+import asking
 import sec                                     # THE SEC CLIENT (library/sec.py, 2026-10-03)
 import fileio
 import json
@@ -58,7 +59,8 @@ def ensure_quarters(tk, now=None, flush=True):
     both come through here: {q: [...], fetched} from QUARTERS/{tk}.json, (re)fetched when the record is missing, when
     a newer quarter must exist (the EARN store's newest announcement postdates the newest stored quarter by more than
     a reporting lag), daily while EDGAR has no facts for the name (a 6-K filer without XBRL, a brand-new listing),
-    and once on a schema upgrade. Atomic, per-writer temp name. Returns (record, fetched_now)."""
+    and once on a schema upgrade. Atomic, per-writer temp name. Returns (record, fetched_now). A READ THAT MAY NOT ASK (asking) is given the
+    record held, however old, and stops in words where none is."""
     import datetime as dt
     import time as _t
     import factstore as fs
@@ -84,6 +86,10 @@ def ensure_quarters(tk, now=None, flush=True):
         if due and fs.checked_older_than(QUARTERS, tk, 86400):
             stale = True
     if not stale:
+        return cur, False
+    if not asking.allowed():
+        if cur is None:
+            raise asking.NotRead("%s's quarterly filings" % tk)
         return cur, False
     try:
         rec = quarters(tk)

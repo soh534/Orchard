@@ -29,6 +29,7 @@ from pathlib import Path
 
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import answered
+import asking
 import numpy as np
 
 import dataset_query as dq
@@ -1628,11 +1629,16 @@ class unread_noted:
     """WHAT A READ COULD NOT READ OF THE SESSION UNDER WAY, NOTED BY THE READ THAT MET IT (2026-12-15, a chart of ANT three days stale with
     no word): inside the block, a read whose session under way met the feed's failed ask (Record.unread) notes it - of the record that showed
     the day, with how far what it shows reaches; of every record tried when none could show it (cover; the market's reply's table: _past_held).
+    A READ THAT MAY NOT ASK FOR WHAT IS NOT HELD (asking) notes what it did not ask for, beside the failures: the session under way it read no
+    further, and - `in_part`, for a read whose answer is kept nowhere - the sessions the archive lacks, its candles the ones held.
     `said()`: the facts and their words (unread_said), for the reply of the ask that read them. Outside a block a read notes nothing and reads
     as it always did."""
 
+    def __init__(self, in_part=False):
+        self.in_part = in_part
+
     def __enter__(self):
-        self.notes, self._lock = {}, threading.Lock()
+        self.notes, self.unasked, self._lock = {}, {}, threading.Lock()
         self._tok = _UNREAD.set(self)
         return self
 
@@ -1643,8 +1649,12 @@ class unread_noted:
         with self._lock:
             self.notes.setdefault((un["name"], un["size"], un["session"], un["asked"]), dict(un, shown=shown))
 
+    def not_asked(self, name, size, session, shown):
+        with self._lock:
+            self.unasked[(name, size, session)] = shown
+
     def said(self):
-        return unread_said(list(self.notes.values()))
+        return unread_said(list(self.notes.values())) + unasked_said(self.unasked)
 
 
 def _note_unread(uns, shown):
@@ -1674,13 +1684,48 @@ def unread_said(notes):
     return out
 
 
+def unasked_said(unasked):
+    """WHAT A READ THAT MAY NOT ASK FOR MORE DID NOT SHOW, IN WORDS (asking): `unasked` {(name, size, the sessions in words): the moment they are shown
+    through, None: not at all} -> [{session, shown, names, said}], one sentence for the names alike; shown epoch ms, as unread_said's."""
+    groups = {}
+    for (name, size, session), shown in sorted(unasked.items(), key=lambda x: (x[0][2], x[0][0])):
+        groups.setdefault((session, size, shown), []).append(name)
+    out = []
+    for (session, size, shown), names in groups.items():
+        who = names[0] + ("'s" if len(names) == 1 else " and %d more names'" % (len(names) - 1))
+        how = "are not shown" if shown is None else "are shown only through %s" % XT.wall(shown)[11:]
+        out.append({"session": session, "shown": None if shown is None else shown // 1_000_000, "names": names,
+                    "said": "%s %s candles of %s %s: %s" % (who, XT.words(size), session, how, asking.NOT_YET)})
+    return out
+
+
+def _not_asked(size, scope, session, shown=None):
+    """What this read does not ask for is noted by the read under way, if one notes (unread_noted). -> whether one did."""
+    on = _UNREAD.get()
+    if on is None:
+        return False
+    on.not_asked(scope, size, session, shown)
+    return True
+
+
 def _held(size, scope, a, b, progress=None):
     """THE ON-DEMAND ASK (2026-10-08): the sessions a..b of `scope` the archive does not hold settled, asked of Polygon now and kept as
     sent (ingest.sync_candles - one ask per month, several at once); a name in the kept set is already there and asks nothing. Only what is
-    MISSING: asking again (the periodic check) is the data worker's, never a reader's wait."""
+    MISSING: asking again (the periodic check) is the data worker's, never a reader's wait. A READ THAT MAY NOT ASK (asking) is served what is
+    held only where it says what it lacks and its answer is kept nowhere (unread_noted, in_part); any other stops here, in words: a making from
+    candles that are not all there would be kept as if they were, and read as whole by whoever asks next."""
     if XT.frozen():
         return                                              # THE FROZEN WORLD: nothing is asked of the archive
     import ingest
+    if not asking.allowed():
+        if ingest.candle_work(size, [(scope, a, b)], kinds=("missing",)):
+            import candle_store as cs
+            z, which = next(x for x in cs.sizes() if cs.archive_size(x) == size), a if a == b else "%s to %s" % (a, b)
+            on = _UNREAD.get()
+            if on is None or not on.in_part:
+                raise asking.NotRead("%s's %s candles of %s" % (scope, XT.words(z), which))
+            _not_asked(z, scope, which)
+        return
     with _ASKING_GUARD:
         lk = _ASKING.setdefault((size, scope), threading.Lock())
     with __import__('derivations').named(lk, "a cold name's ask"):
@@ -1715,6 +1760,9 @@ def _live(size, scope, takes):
         failed = [un["asked"]] if un is not None and un["session"] == ny else []
         return any(takes <= reach for reach, _asked in said) or any(XT.now_ns() - asked <= FEED_LEN for asked in failed + [a for _r, a in said])
     if answered_():
+        return ny
+    if not asking.allowed():                                # A READ THAT MAY NOT ASK is served the session as far as it was read, and says how far where it notes
+        _not_asked(size, scope, ny, max((reach for d, reach, _asked in cs.tails_of(size, scope) if d == ny), default=None))
         return ny
     with _ASKING_GUARD:
         lk = _ASKING.setdefault(("live", size, scope), threading.Lock())
@@ -1836,8 +1884,8 @@ def live_ahead(sids, size, t1, parts, workers=16):
     largest whose size nests in it) has its tail asked, several at once - a set's matrix over a stretch reaching now asks this first, so
     500 names cost seconds rather than a feed ask apiece in turn. The stretch's end `t1` and the `parts` it reads say what it takes (taken_through):
     a name is asked by the one rule of every read (_live). Names kept as whole-market replies ask nothing: the market's one reply is the refresh's."""
-    if XT.frozen():
-        return                                              # THE FROZEN WORLD: nothing is asked of the feed
+    if XT.frozen() or not asking.allowed():
+        return                                              # THE FROZEN WORLD, and a read that may not ask: nothing is asked of the feed - each name's own read says what it lacks
     takes = taken_through(t1, parts)
     from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
     import candle_store as cs
@@ -2723,6 +2771,98 @@ def _taken_selftest(chk):
     chk("...and no read asked for a moment the records themselves said was seen, or asked twice", not any(agree), [a for a in agree if a])
 
 
+@contextlib.contextmanager
+def rig_short():
+    """A NAME THE MACHINE HOLDS SHORT OF WHAT A READ WANTS, on a hand archive and store at Friday 11:00 of one week: its finest candles of Wednesday held, of
+    Thursday never asked, of the session under way read at 10:00 and no further - the archive and the feed stand-ins that answer, each ask of them in `asks`.
+    The whole market's candles of both days are held, and the name announced earnings on Wednesday.
+    -> (the name, asks, [Wednesday, Thursday, Friday] as their days' moments)."""
+    import scratch
+    import paths as _p
+    import candle_store as cs
+    import ingest
+    cal, MS, nm = _cal(), 1_000_000, "ZZHELD"
+    td = Path(scratch.folder(prefix="orchard-short-"))
+    wed, thu, fri = days = ["2024-03-06", "2024-03-07", "2024-03-08"]
+    clock, asks, real_lt, real_sc = {"now": XT.et(fri, "10:00")}, [], ingest.live_tail, ingest.sync_candles
+
+    def reply(day, scope):
+        """The vendor's reply for `day` asked now: a candle of every minute of its first hours ended by now less the feed's delay."""
+        op, now = XT.et(day, "09:30"), clock["now"]
+        bars = [{"t": t // MS, "o": 1.0, "h": 1.5, "l": 0.5, "c": 1.0, "v": 10.0, "vw": 1.0, "n": 1} for t in range(op, min(op + 200 * FEED_LEN, now - arc.FEED_DELAY - FEED_LEN + 1), FEED_LEN)]
+        return {"size": cs.archive_size(FINEST), "scope": scope, "url": "rig", "asked": {"from": day, "to": day}, "asked_at": now / XT.NS, "got_at": now / XT.NS, "pages": [json.dumps({"results": bars}).encode()]}
+
+    def feed(asz, scope):
+        asks.append("the feed")
+        return reply(fri, scope)
+
+    def archive(size, stretches, **_k):
+        asks.append("the archive")
+        for scope, a, b in stretches:
+            for d in [d for d in days if a <= d <= b]:
+                arc.add(reply(d, scope))
+    real = (_p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen)
+    try:
+        _p.ARCHIVE, _p.DERIVED = ingest.ARCHIVE, ingest.DERIVED = td / "archive", td / "derived"   # the ingest's own names of them too: read at its import
+        XT.frozen = lambda: False
+        XT.now = lambda: XT.moment(clock["now"])
+        ingest.live_tail = lambda size, scope, cal_=None, fetch=None: real_lt(size, scope, cal_, feed)
+        ingest.sync_candles = archive
+        rec = {"t": nm, "label": nm, "holder": True, "labels": [[nm, wed, fri]], "life": [1, None], "first": 0, "last": 1, "splits": [], "earn": [XT.et(wed, "09:30")]}
+        dq._load = lambda: {"mtime": 0.0, "dates": [wed, thu], "by_t": {nm: rec}, "recs": [rec]}
+        arc.add(reply(wed, nm))
+        for d in (wed, thu):
+            day = [{"T": nm, "t": XT.parts_ns(cal, d)[2] // MS, "o": 1.0, "h": 1.5, "l": 0.5, "c": 1.0, "v": 2000.0, "vw": 1.0, "n": 200}]
+            arc.add(dict(reply(d, pf.MARKET), size=cs.archive_size(dq.SIZE), pages=[json.dumps({"results": day}).encode()]))
+        cs.refresh_market(dq.SIZE)
+        ingest.live_tail(FINEST, nm, cal)
+        del asks[:]
+        clock["now"] = XT.et(fri, "11:00")
+        yield nm, asks, [int(XT.parts_ns(cal, d)[0]) for d in days]
+    finally:
+        _p.ARCHIVE, _p.DERIVED, dq._load, XT.now, XT.frozen = real
+        ingest.ARCHIVE, ingest.DERIVED = real[:2]
+        ingest.live_tail, ingest.sync_candles = real_lt, real_sc
+
+
+def _not_asked_selftest(chk):
+    """A READ THAT MAY NOT ASK FOR WHAT IS NOT HELD (asking), on a name held short (rig_short): what it is served, what it says, where it stops - and the
+    same reads free to ask, which ask: the rig sees an ask where there is one."""
+    import candle_store as cs
+    with rig_short() as (nm, asks, days):
+        day_of = lambda got: sorted({XT.days_of(_cal(), got["start"]).tolist()[i] for i in range(len(got["start"]))})
+        with asking.within(False):
+            with unread_noted(in_part=True) as un:
+                part = rows(nm, FINEST, days[0], XT.now_ns(), SESSION)
+            said = [u["said"] for u in un.said()]
+            stopped = {}
+            for what, read in (("a read that says nothing", contextlib.nullcontext), ("a read that says only what is under way", unread_noted)):
+                try:
+                    with read():
+                        rows(nm, FINEST, days[0], XT.now_ns(), SESSION)
+                    stopped[what] = None
+                except asking.NotRead as ex:
+                    stopped[what] = str(ex)
+            with unread_noted() as un2:
+                under = rows(nm, FINEST, days[2], XT.now_ns(), SESSION)
+            live_ahead([nm], FINEST, XT.now_ns(), SESSION)
+            wanted = dict(cs.WANTED_FILES)
+            cs.want_file("a size", "a name")
+            wanted = cs.WANTED_FILES == wanted
+        none = list(asks)
+        whole = rows(nm, FINEST, days[0], XT.now_ns(), SESSION)
+        free = list(asks)
+    ks = [int(XT.days_of(_cal(), np.array([d], dtype=np.int64))[0]) for d in days]
+    to = XT.wall(int(under["end"].max()))[11:] if len(under["end"]) else None
+    chk("A READ THAT MAY NOT ASK ASKS NOTHING: no session of the archive, no session under way of the feed, for one name or ahead for many, no file of the refresh - and the same read free to ask asks both", none == [] and wanted
+        and sorted(set(free)) == ["the archive", "the feed"], (none, wanted, free))
+    chk("...IT IS SERVED WHAT IS HELD: Wednesday and Friday to where it was read, Thursday absent; the read free to ask has all three and Friday further", day_of(part) == [ks[0], ks[2]] and day_of(whole) == ks
+        and int(whole["end"].max()) > int(part["end"].max()), (day_of(part), day_of(whole)))
+    chk("...AND SAYS WHAT IT LACKS, each in one sentence: the day never read, the session under way and how far it is shown", said == [
+        "%s's %s candles of 2024-03-07 are not shown: %s" % (nm, XT.words(FINEST), asking.NOT_YET), "%s's %s candles of 2024-03-08 are shown only through %s: %s" % (nm, XT.words(FINEST), to, asking.NOT_YET)], said)
+    chk("...A READ THAT CANNOT SAY IT STOPS, in the same words: a making from candles that are not all there would be kept as if they were", set(stopped.values()) == {"%s's %s candles of 2024-03-07: %s" % (nm, XT.words(FINEST), asking.NOT_YET)}, stopped)
+
+
 def _feed_said_selftest(chk):
     """THE FEED'S REPLY CUT BY THE ONE RULE, AND ITS FAILURE SAID (2026-12-15), on a hand store over the real calendar's week of 2024-03-04 (a
     Monday), the feed a stand-in: (a) the reply for Monday begins Sunday 21:00, as the vendor's has since 2026-12-06 - Monday's session under
@@ -2960,6 +3100,7 @@ def _selftest():
     _answerers_selftest(chk)                                # THE ANSWERERS WRITE WHAT THEY ANSWER, over a scratch store and world
     _evening_selftest(chk)                                  # THE HOLDER ASKED LAST IS THE ONE READ, through an evening and the day's turn
     _taken_selftest(chk)                                    # THE FEED IS ASKED FOR THE MOMENTS A READ TAKES THAT NO ANSWER HAS SEEN
+    _not_asked_selftest(chk)                                # A READ THAT MAY NOT ASK FOR WHAT IS NOT HELD
     _feed_said_selftest(chk)                                # THE FEED'S REPLY CUT BY THE ONE RULE, AND ITS FAILURE SAID
     import candle_store as _cs
     cal_s = _cal()

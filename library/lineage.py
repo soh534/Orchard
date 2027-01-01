@@ -42,6 +42,7 @@ from memo import Memo
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np
 
+import asking
 import candles as _c
 import dataset_query as dq
 import exchange_time as XT
@@ -305,8 +306,9 @@ class Ahead:
 
 
 def _spec(g, birth):
-    """The structure of the tree born at `birth`, as a helper's line (comove.make_trees): what _struct builds."""
-    return {"set": g["set"], "floor": dq.FLOOR, "res": g["res"], "win": g["window"], "b": int(birth)}
+    """The structure of the tree born at `birth`, as a helper's line (comove.make_trees): what _struct builds; and whether its walker may ask for
+    what is not held (asking): a helper is another process, and the fact goes with the work."""
+    return {"set": g["set"], "floor": dq.FLOOR, "res": g["res"], "win": g["window"], "b": int(birth), "asks": asking.allowed()}
 
 
 def _held(g, key, read, seen):

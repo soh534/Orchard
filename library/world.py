@@ -53,6 +53,7 @@ from pathlib import Path
 
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import answered
+import asking
 import numpy as np
 
 import said as refusal                                   # a failure said as the reply's words (said.refused); not `_said`, which is the facts' own function below
@@ -2070,7 +2071,7 @@ def cube_serves(C, names, starts, ends, b):
 
 def want(size):
     """A CUBE ASKED FOR (2026-11-04: three measure scripts reading live's data had marked two cubes nobody read, 47 GB in progress and some 140 GB queued, by a file any process could write): a universe's read at a size with no cube, noted in this process's memory with who asked. The serving program answers /wants from it, the refresh asks that of the live server alone (its own queue), so a suite or a script wants nothing, whatever it reads: no mark exists to write. Lost at a restart and born again at the next ask; a lay once begun continues from its json, which is the fact that it was wanted."""
-    if str(size) not in WANTS:
+    if asking.allowed() and str(size) not in WANTS:            # a read that may not ask for more wants no cube laid: it reads name by name, as this one does
         import derivations as D
         WANTS[str(size)] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "pid": os.getpid(), "job": D.current(), "argv": " ".join(sys.argv[:3])}
 
