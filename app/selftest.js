@@ -11,7 +11,7 @@
 (async () => {
   // A SECURITY IS ITS PERMANENT ID (2026-10-08): the suite keys securities by id as the page does - the tickers it names become ids once,
   // here, by the server (the page's own HELD, and the rest asked the same way)
-  const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE", "XLE", "QQQ", "SBUX", "GLW", "SNDK", "STX", "NXPI", "MU"].join(",")).then(r => r.json())).held);
+  const ID = Object.assign({}, HELD, (await fetch("/members?held=" + ["AAPL", "MSFT", "NVDA", "VOO", "GLD", "ADBE", "AMAT", "GEV", "TLT", "IBIT", "USO", "FXE", "XLE", "QQQ", "SBUX", "GLW", "SNDK", "STX", "MU"].join(",")).then(r => r.json())).held);
   const drawn = () => { paint(); return _drawnWin; };
   let _clSaved = null;                                 // ONE GROUPING, CLUSTERS: a step sets its two settings, the window and the cadence; the grouping's restore puts them back
   const clusters = (win, cad) => { if (!_clSaved) { _clSaved = { win: $("cmWindow").value, cad: $("cmCad").value }; } $("mapGroup").value = "tree"; $("mapGroup").dispatchEvent(new Event("input")); flush(); $("cmWindow").value = win; $("cmWindow").dispatchEvent(new Event("input")); $("cmCad").value = cad; $("cmCad").dispatchEvent(new Event("input")); flush(); };
@@ -293,6 +293,135 @@
     }
     const unshow = await showPanes(o.panels || []);
     return () => { unshow(); Object.assign(_dockOpen, was.dock); panelOpen = was.panel; selectedTicker = was.tk; setView(was.view, true); paint(); };   /* the one write path: a window restored by hand kept the slot count of the window before it */
+  };
+  // A STEP'S LIFELONG CLUSTER IS CHOSEN BY WHAT THE STEP NEEDS: who a lifelong cluster holds and which member it is named by change at every
+  // re-forming, so no step names one. A step states its need where it asks (lifelong, onLifelong) and is given one of those the clustering holds
+  // at the moment; when none meets it, the error says each part of the need and how many were left by it.
+  const LIFELONG = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };   // the clustering the steps on a cluster's chart stand on
+  const _linAt = new Map(), _linMem = new Map(), _ownCandles = new Map();   // served facts of births and ended candles, each asked once a run
+  const once = (kept, k, ask) => { if (!kept.has(k)) { kept.set(k, ask().catch(e => { kept.delete(k); throw e; })); } return kept.get(k); };
+  const lineagesAt = (g, at) => once(_linAt, canon(g) + "|" + at, async () => {   // THE LIFELONG CLUSTERS IN FORCE AT A MOMENT, as /lineages serves them: { b: the birth in force, lineages: largest first } - asked again while the clustering's history is being made
+    for (let k = 0; k < 180; k++) {
+      const L = await (await fetch("/lineages?set=" + g.set + "&b=" + at + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json();
+      if (L.error) { throw new Error("/lineages at " + nyLabel(at) + ": " + L.error); }
+      if (!L.computing) { return L; }
+      await new Promise(r => setTimeout(r, 5000));
+    }
+    throw new Error("/lineages at " + nyLabel(at) + ": the clustering's history is still being made");
+  });
+  const lineageMembers = (g, L, x) => once(_linMem, canon(g) + "|" + L.b + "|" + x.id, async () => {   // ONE'S MEMBERS AT A BIRTH: the group reply of its recipe there
+    const rec = Object.assign({}, g, { id: x.id, as_of: L.b });
+    const e = await (await fetch("/candles?group=" + encodeURIComponent("⌀" + tickerOf(x.name)) + "&recipe=" + b64url(JSON.stringify(rec)) + "&res=" + g.res + "&t0=" + L.b + "&t1=" + L.b)).json();
+    if (!Array.isArray(e.members)) { throw new Error("the group reply of " + x.name + " at " + nyLabel(L.b) + " names no members: " + (e.error || JSON.stringify(e).slice(0, 120))); }
+    return e.members;
+  });
+  const periodsFrom = async (g, from) => {          // the re-formings in force from the moment `from` to the newest, newest first
+    const out = [await lineagesAt(g, _calT.post[dates.length - 1])];
+    while (out[out.length - 1].b > from) {
+      const L = await lineagesAt(g, out[out.length - 1].b - 1);
+      if (L.b == null) { break; }
+      out.push(L);
+    }
+    return out;
+  };
+  const inPeriod = (pers, id, at) => {              // THE PERIOD OF ONE IN FORCE AT A MOMENT: the last birth at or before it; before its first birth, its first period (the picture its line carries)
+    const own = pers.filter(L => L.lineages.some(x => x.id === id));
+    return own.find(L => L.b <= at) || own[own.length - 1] || null;
+  };
+  const ownCandles = (id, res) => once(_ownCandles, id + "|" + res, async () => { const e = await (await fetch("/candles?ticker=" + encodeURIComponent(id) + "&res=" + res + "&eth=0")).json(); if (!Array.isArray(e.candles)) { throw new Error(tickerOf(id) + ": no candles: " + e.error); } return e.candles; });
+  // need: { over: the period button whose view the step reads, members: the fewest names it may hold at any re-forming of that view, most: the
+  // most, whole: it was born before the view, moved: how many names are in force at some candles of the view and not at others, left: how many of
+  // those are out at the newest candle, apart: of those that meet the rest the one whose members moved furthest apart over the view is first
+  // (else the one of fewest names) } -> { g, L, pers, lin, all (every one that meets it, in that order; without `apart` the first alone), said }
+  const lifelong = async need => {
+    const g = LIFELONG, bk = parseBack(periodBtn(need.over).dataset.back), newest = dates.length - 1;
+    const from = (await (await fetch("/window?end=live&whole=1&n=" + bk.n + "&res=" + bk.res + "&eth=0&ticker=" + encodeURIComponent(ID.AAPL))).json()).a;
+    if (!(from > 0)) { throw new Error("the server lays no window of " + need.over); }
+    const pers = await periodsFrom(g, from), L = pers[0];
+    const inView = [...new Set(dates.map((_d, k) => k).filter(k => _calT.pre[k] >= from).map(k => pers.find(q => q.b <= _calT.pre[k])))].filter(Boolean);   // the periods whose members a candle of the view holds: a birth takes effect from the candle that begins at or after it
+    const sizes = x => pers.map(q => q.lineages.find(y => y.id === x.id)).filter(Boolean).map(y => y.n);
+    const setsOf = async x => Promise.all(inView.map(q => ({ q, y: q.lineages.find(z => z.id === x.id) })).filter(z => z.y).map(z => lineageMembers(g, z.q, z.y)));
+    const movedOf = async x => { const S = await setsOf(x), every = [...new Set(S.flat())]; return { moved: every.filter(id => S.some(m => !m.includes(id))), left: every.filter(id => S.length && !S[0].includes(id)) }; };
+    const parts = [["it is of the clustering", () => true]];
+    if (need.members) { parts.push([need.members + " names or more at every re-forming", x => Math.min(...sizes(x)) >= need.members]); }
+    if (need.most) { parts.push([need.most + " names at most", x => Math.max(...sizes(x)) <= need.most]); }
+    if (need.whole) { parts.push(["born before the view", x => x.since <= from]); }
+    if (need.moved) { parts.push([need.moved + " names or more in force at some of its candles and not at others", async x => (await movedOf(x)).moved.length >= need.moved]); }
+    if (need.left) { parts.push([need.left + " or more that left it by the newest candle", async x => (await movedOf(x)).left.length >= need.left]); }
+    const passed = parts.map(() => 0);
+    let all = [];
+    for (const x of L.lineages.slice().sort((p, q) => p.n - q.n || p.since - q.since || (p.id < q.id ? -1 : 1))) {
+      let k = 0;
+      while (k < parts.length && await parts[k][1](x)) { passed[k]++; k++; }
+      if (k === parts.length) { all.push(x); if (!need.apart) { break; } }
+    }
+    const words = "over the last " + need.over + ": " + parts.slice(1).map(q => q[0]).join(", ");
+    if (!all.length) { throw new Error("no lifelong cluster meets this step's need " + words + " - the clustering re-formed at " + nyLabel(L.b) + " holds " + parts.map((q, k) => (k ? "of them with " + q[0] + " " : "") + passed[k]).join(", ")); }
+    if (need.apart) {                               // HOW FAR ITS MEMBERS MOVED APART: at each candle of the view the mean distance of its members' changes of close from their mean, over the members in force, averaged over the view
+      const far = new Map();
+      for (const x of all) {
+        const C = new Map();
+        for (const id of new Set((await setsOf(x)).flat())) { C.set(id, new Map((await ownCandles(id, g.res)).map(c => [c.t, c.c]))); }
+        let sum = 0, n = 0;
+        for (let k = 1; k <= newest; k++) {
+          if (_calT.pre[k] < from) { continue; }
+          const q = inPeriod(pers, x.id, _calT.pre[k]), m = await lineageMembers(g, q, q.lineages.find(y => y.id === x.id));
+          const d = m.map(id => Math.log(C.get(id).get(_calT.pre[k]) / C.get(id).get(_calT.pre[k - 1]))).filter(v => Number.isFinite(v)), mean = d.reduce((a, v) => a + v, 0) / d.length;
+          if (d.length > 1) { sum += d.reduce((a, v) => a + Math.abs(v - mean), 0) / d.length; n++; }
+        }
+        far.set(x.id, n ? sum / n : 0);
+      }
+      all = all.sort((p, q) => far.get(q.id) - far.get(p.id));
+    }
+    const lin = all[0];
+    return { g, L, pers, lin, all, said: "on the lifelong cluster " + tickerOf(lin.name) + " of " + lin.n + " names, chosen " + words + (need.apart ? ", the one whose members moved furthest apart of " + all.length : "") };
+  };
+  const chartLifelong = async (C, x) => { _dockOpen.chart = true; chartGroupAvg(tickerOf(x.name), Object.assign({}, C.g, { id: x.id, as_of: C.L.b })); await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000); };
+  const onLifelong = async need => { const C = await lifelong(need); await chartLifelong(C, C.lin); return C; };   // chosen and charted
+  // THE PLACES OF A LIFELONG CLUSTER'S MEMBERS BY HAND: at a candle's close the cluster holds the members of its last re-forming by that close
+  // (each re-forming's own reply), and every one of them with a value of the line is placed: from the top 1 + those whose value is larger, from
+  // the bottom 1 + those whose value is smaller. The values are the served line's. A NAME THAT JOINS AT THE NEWEST CLOSE is among them and has no
+  // line on the chart (it is in force from the next candle, which is not there yet): its value is worked out from the members' own closes - the
+  // return over `ret` candles of the SMA `sma` of its close over the others' average, the average the sum of the mean log changes of the members
+  // in force over each candle but itself - and the same working for every member the chart does draw must give the served value (`apart`: those
+  // it does not). cs: the candles [{ t, tEnd }], V: { id: the served values over them }, lo..hi: the stretch judged.
+  const placesByHand = async (C, cs, V, line, lo, hi) => {
+    const { g, lin } = C, held = [], unlisted = [], apart = [], pers = await periodsFrom(g, cs[lo].t);
+    const members = q => lineageMembers(g, q, q.lineages.find(y => y.id === lin.id));
+    for (let i = lo; i <= hi; i++) {
+      const ids = await members(inPeriod(pers, lin.id, cs[i].tEnd)), at = new Map(), out = ids.filter(id => !V[id]);
+      for (const id of ids) { if (V[id] && V[id][i] != null) { at.set(id, V[id][i]); } }
+      held[i] = at;
+      if (!out.length || !at.size) { continue; }      // no name without a line; or a slot where nothing has a value
+      unlisted.push(nyLabel(cs[i].tEnd) + " " + out.map(tickerOf).join(" "));
+      const own = await ownCandles(ids[0], g.res), reach = Math.max(0, own.findIndex(c => c.t >= cs[i].t) - 2 * (line.sma + line.ret)), back = await periodsFrom(g, own[reach].t);
+      const grid = own.slice(reach).filter(c => c.t <= cs[i].t), force = [];
+      for (const c of grid) { force.push(await members(inPeriod(back, lin.id, c.t))); }
+      const M = new Map();
+      for (const id of new Set(ids.concat(force.flat()))) { M.set(id, new Map((await ownCandles(id, g.res)).map(c => [c.t, c.c]))); }
+      const byHand = id => {                         // the line of one name at the last candle of the grid
+        let avg = 0; const x = [], before = new Map();
+        grid.forEach((c, k) => {
+          const d = force[k].filter(q => q !== id && M.get(q).has(c.t) && before.has(q)).map(q => Math.log(M.get(q).get(c.t) / before.get(q)));
+          avg += d.length ? d.reduce((a, v) => a + v, 0) / d.length : 0;
+          for (const [q, m] of M) { if (m.has(c.t)) { before.set(q, m.get(c.t)); } }
+          if (M.get(id).has(c.t)) { x.push(M.get(id).get(c.t) / Math.exp(avg)); }
+        });
+        const mean = end => x.slice(end - line.sma, end).reduce((a, v) => a + v, 0) / line.sma;
+        return x.length >= line.sma + line.ret && M.get(id).has(cs[i].t) ? mean(x.length) / mean(x.length - line.ret) - 1 : null;
+      };
+      for (const id of ids) {
+        const v = byHand(id);
+        if (out.includes(id)) { if (v != null) { at.set(id, v); } } else if (v == null || !at.has(id) || Math.abs(v - at.get(id)) > 1e-9 * Math.max(1, Math.abs(v))) { apart.push(tickerOf(id) + " at " + nyLabel(cs[i].tEnd) + ": " + v + " by hand, " + at.get(id) + " served"); }
+      }
+    }
+    const place = (i, id, before) => { const at = held[i]; return at && at.has(id) ? 1 + [...at.values()].filter(v => before(v, at.get(id))).length : null; };
+    return { held, apart, top: (i, id) => place(i, id, (v, mine) => v > mine), bottom: (i, id) => place(i, id, (v, mine) => v < mine),
+      said: "the members held at each close by its re-formings, without a line yet " + (unlisted.length ? unlisted.join("; ") + " (valued from their closes, the same working apart from the served lines on " + JSON.stringify(apart) + ")" : "none") };
+  };
+  const entrySaid = (x, cs, P) => {                 // an entry "<id>@<candle><L | S>" in words: the name, the day it fills, its side and the place it had at the close before
+    const k = x.lastIndexOf("@"), id = x.slice(0, k), i = parseInt(x.slice(k + 1), 10), t = i > 0 ? P.top(i - 1, id) : null;
+    return tickerOf(id) + " " + (x.endsWith("L") ? "long" : "short") + " at the open of " + cs[i].date + (t == null ? ", without a place in the cluster at the close before" : ", its place at the close before " + t + " of " + P.held[i - 1].size);
   };
   const liveEdgeDate = () => (_shownBv && _shownBv.n && _shownBv.t === _shownStock) ? _shownBv.candles[_shownBv.n - 1].date : dates[dates.length - 1];   // the newest candle's trading day, as the header prints it
   const rankOn = () => $("measureAs").value === "rank", setRank = on => { $("measureAs").value = on ? "rank" : "area"; $("measureAs").dispatchEvent(new Event("input", { bubbles: true })); flush(); };   // the measure AS RANK (was the even checkbox, 2026-09-05)
@@ -2731,8 +2860,7 @@
     let ok = false, note = "";
     try {
       const W = await slotsLoad("1W", ethSrv(), null), b = W.ends[W.ends.length - 2], g = { kind: "lineage", set: "sp500", window: "all", res: "1D", cadence: "1W" };
-      let L = null;
-      for (let k = 0; k < 180; k++) { L = await (await fetch("/lineages?set=sp500&b=" + b + "&win=all&res=1D&cad=1W")).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); }
+      const L = await lineagesAt(g, b);
       const pick = (L.lineages || []).slice(0, 6), enc = o => encodeURIComponent(b64url(JSON.stringify(o)));
       const line = "sum:21(flow)", rk = "rank~l(" + line + ")";
       const got = [];
@@ -2759,8 +2887,7 @@
       const b = _calT.post[dates.length - 1];
       const g = { kind: "lineage", set: "sp500", window: "all", res: "1D", cadence: "1W" };
       const enc = o => btoa(unescape(encodeURIComponent(canon(o)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-      let L = null;
-      for (let k = 0; k < 180; k++) { L = await (await fetch("/lineages?set=sp500&b=" + b + "&win=all&res=1D&cad=1W")).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); }   // the lineages alive at the clustering's last birth - the table is read into a cold server first (computing while it loads)
+      const L = await lineagesAt(g, b);   // the lineages alive at the clustering's last birth - the table is read into a cold server first (computing while it loads)
       const lin = (L.lineages || []).slice().sort((x, y) => (x.n || 0) - (y.n || 0)).find(x => (x.n || 0) >= 3) || (L.lineages || [])[0];
       if (!lin) { throw new Error("no lineage served: " + JSON.stringify(L).slice(0, 200)); }
       const rec = Object.assign({}, g, { as_of: b, id: lin.id }), q = "group=" + encodeURIComponent("\u2300" + lin.id) + "&recipe=" + enc(rec) + "&res=1D&avg=members";
@@ -6717,8 +6844,8 @@
     finally { activeInds.splice(n0); _dockOpen.chart = dockWas; $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indSres").value = sresWas; $("indOn").value = onWas; $("indPeriod").value = perWas; flush(); }
     log(ok, "words, one owner: on a group's chart each member's geometric average of the others with SMA 20 on it reads 'for each member: SMA 20 of the geometric average of the others'; net flow's words beside the add row name the money flow by its words; every part and machine said by its words, never its key", note);
   });
-  // THE REST OF THE MENU RULE (the acceptance cases): on the NXPI cluster's chart, cases 1, 2, 4 and 5.
-  await step("the rest of the menu rule on the NXPI cluster's chart, with each member ÷ the others at 1 day and its SMA 12, every entry chosen by its words: 1 a rule row's source list holds the candle's facts and the chart's lines once each, no saved line nobody added; 2 the type each member's offers each member ÷ the others · 1 day in 'on' greyed with its reason in words and adds nothing; 4 each member's close and SMA 20 on it read as the server words the whole line; 5 the type menu's indicators, presets and saved strategies in three groups, a greyed reason with no key", async () => {
+  // THE REST OF THE MENU RULE (the acceptance cases): on a lifelong cluster's chart, cases 1, 2, 4 and 5.
+  await step("the rest of the menu rule on a lifelong cluster's chart, with each member ÷ the others at 1 day and its SMA 12, every entry chosen by its words: 1 a rule row's source list holds the candle's facts and the chart's lines once each, no saved line nobody added; 2 the type each member's offers each member ÷ the others · 1 day in 'on' greyed with its reason in words and adds nothing; 4 each member's close and SMA 20 on it read as the server words the whole line; 5 the type menu's indicators, presets and saved strategies in three groups, a greyed reason with no key", async () => {
     let ok = false, note = "";
     const n0 = activeInds.length, chartWas = _dockOpen.chart, typeWas = $("indType").value, sresWas = $("indSres").value, onWas = $("indOn").value, perWas = $("indPeriod").value, edWas = _ruleEdId;
     try {
@@ -6751,14 +6878,7 @@
       return { ok: order.length >= 2 && groups.filter(g => order.includes(g)).join() === order.join() && order.every(g => groups.includes(g)) && !keyed.length, groups, keyed };
     };
 
-      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
-      let L = null;
-      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); }
-      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
-      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + (L.lineages || []).length); }
-      _dockOpen.chart = true;
-      chartGroupAvg("NXPI", Object.assign({}, g, { id: lin.id, as_of: L.b }));
-      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const C = await onLifelong({ over: "1Y", members: 2 });
       typeBy("each member ÷ the others"); sizeBy("1 day"); const P = addIt();
       if (!P) { throw new Error("each member ÷ the others at 1 day was not added: " + $("indDecides").textContent); }
       typeBy("SMA"); onBy(indLabel(P)); $("indPeriod").value = "12"; const S12 = addIt();
@@ -6778,7 +6898,7 @@
       const c4 = indLabel(S20) === said.said && !/ of for each member/.test(indLabel(S20));
       const c5 = typeMenu();
       ok = c1.ok && c1on && c2 && c4 && c5.ok;
-      note = "case 1: " + (c1.ok && c1on) + " (" + c1.texts.length + " lines: " + c1.texts.join(" | ") + (c1.twice.length ? "; twice: " + c1.twice.join(", ") : "") + (c1.saved.length ? "; nobody added: " + c1.saved.join(", ") : "") + ")"
+      note = C.said + " · case 1: " + (c1.ok && c1on) + " (" + c1.texts.length + " lines: " + c1.texts.join(" | ") + (c1.twice.length ? "; twice: " + c1.twice.join(", ") : "") + (c1.saved.length ? "; nobody added: " + c1.saved.join(", ") : "") + ")"
         + " · case 2: " + c2 + " ('" + (oP ? oP.textContent : "(none)") + "', greyed " + !!(oP && oP.disabled) + ", adds nothing and says it " + none + ")"
         + " · case 4: " + c4 + " ('" + indLabel(S20) + "' against the server's '" + said.said + "')"
         + " · case 5: " + c5.ok + " (groups " + c5.groups.join(" / ") + (c5.keyed.length ? "; a key in: " + c5.keyed.slice(0, 3).join(" | ") : "") + ")";
@@ -6787,7 +6907,7 @@
       activeInds.splice(n0); _dockOpen.chart = chartWas; _ruleEdId = edWas; flush();
       $("indType").value = typeWas; $("indType").dispatchEvent(new Event("change")); $("indSres").value = sresWas; $("indOn").value = onWas; $("indPeriod").value = perWas; flush();
     }
-    log(ok, "the rest of the menu rule on the NXPI cluster's chart, with each member ÷ the others at 1 day and its SMA 12, every entry chosen by its words: 1 a rule row's source list holds the candle's facts and the chart's lines once each, no saved line nobody added; 2 the type each member's offers each member ÷ the others · 1 day in 'on' greyed with its reason in words and adds nothing; 4 each member's close and SMA 20 on it read as the server words the whole line; 5 the type menu's indicators, presets and saved strategies in three groups, a greyed reason with no key", note);
+    log(ok, "the rest of the menu rule on a lifelong cluster's chart, with each member ÷ the others at 1 day and its SMA 12, every entry chosen by its words: 1 a rule row's source list holds the candle's facts and the chart's lines once each, no saved line nobody added; 2 the type each member's offers each member ÷ the others · 1 day in 'on' greyed with its reason in words and adds nothing; 4 each member's close and SMA 20 on it read as the server words the whole line; 5 the type menu's indicators, presets and saved strategies in three groups, a greyed reason with no key", note);
   });
   // THE REST OF THE MENU RULE on MU (cases 1, 3 and 5).
   await step("the rest of the menu rule on MU with SMA 20 and RSI 14, every entry chosen by its words: 1 a rule row's source list holds the candle's facts and the chart's lines once each, no saved line nobody added; 3 net flow, price vs VWAP and vol regime say their parts beside the add row as 'on' names them, no key; 5 the type menu's three groups, a greyed reason with no key", async () => {
@@ -7360,14 +7480,7 @@
     let ok = false, note = "";
     const n0 = activeInds.length, chartWas = _dockOpen.chart, avgWas = $("groupAvg").value, sresWas = $("indSres").value, typeWas = $("indType").value, perWas = $("indPeriod").value, onWas = $("indOn").value;
     try {
-      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
-      let L = null;
-      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); }
-      const lin = (L.lineages || []).find(x => x.name === ID.GLW);
-      if (!lin) { throw new Error("no lifelong cluster named by GLW in the clustering: " + JSON.stringify((L.lineages || []).length)); }
-      _dockOpen.chart = true;
-      chartGroupAvg("GLW", Object.assign({}, g, { id: lin.id, as_of: L.b }));
-      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const C = await onLifelong({ over: "6M", members: 2 });
       click(periodBtn("6M")); flush();
       const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
       pick("others"); $("indSres").value = ""; $("indAdd").click(); flush();
@@ -7386,7 +7499,7 @@
       const per = members.map(tk => { const M = by[tk], line = M.find(x => !x.dash), e = M.find(x => x.nm.includes("EMA 4")), s = M.find(x => x.nm.includes("SMA 12")); return { tk, ok: !!(line && e && s && line.base != null && e.base === line.base && s.base === line.base && e.color === line.color && s.color === line.color && e.dash && s.dash && e.dash !== s.dash) }; });
       const oneBase = per.length > 1 && per.every(x => x.ok);
       ok = Object.values(homes).every(Boolean) && noDollar && oneBase;
-      note = "where each is drawn " + JSON.stringify(homes) + " (the server's words: " + [P, E4, S12, R, SR].map(x => drawnOf(x)).join(", ") + ") · the words " + JSON.stringify(words) + " · the chips row " + JSON.stringify(shown.slice(0, 400)) + " · " + per.length + " members with both averages in the line's pane, each on its line's base in its colour, its own stroke: " + per.filter(x => x.ok).length;
+      note = C.said + " · where each is drawn " + JSON.stringify(homes) + " (the server's words: " + [P, E4, S12, R, SR].map(x => drawnOf(x)).join(", ") + ") · the words " + JSON.stringify(words) + " · the chips row " + JSON.stringify(shown.slice(0, 400)) + " · " + per.length + " members with both averages in the line's pane, each on its line's base in its colour, its own stroke: " + per.filter(x => x.ok).length;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       activeInds.splice(n0); _dockOpen.chart = chartWas; flush();
@@ -7403,9 +7516,8 @@
     const n0 = activeInds.length, chartWas = _dockOpen.chart, sresWas = $("indSres").value, typeWas = $("indType").value, perWas = $("indPeriod").value, onWas = $("indOn").value, ivWas = $("stockInterval").value;
     try {
       const day = [...$("stockInterval").options].map(o => o.value)[0];   // the box lists the sizes from the day down to the minute
-      const g = { kind: "lineage", set: "sp500macro", window: "all", res: day, cadence: "1M" };
-      let L = null;
-      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); }
+      const g = Object.assign({}, LIFELONG, { res: day });
+      const L = await lineagesAt(g, _calT.post[dates.length - 1]);
       const listed = x => String(x.name).split("@")[1] || "";   // A SECURITY IS ITS PERMANENT ID: its first ticker and its first day
       const lin = (L.lineages || []).filter(x => x.n > 1).sort((p, q) => listed(q).localeCompare(listed(p)))[0];   // the cluster named by the member listed last: it joined later than the others
       if (!lin) { throw new Error("no lifelong cluster of more than one in the clustering"); }
@@ -7458,9 +7570,8 @@
     log(ok, "the full count on a group's members: a lifelong cluster from its first candle at 1 day, each member ÷ the others, SMA 12 on it chosen under 'on' by its words - each member's SMA begins at that member's 12th value of the line, the mean of its last 12 values, none where the line has none; a member that joined later begins later by as much", note);
   });
 
-  // ONE TREATMENT FOR A NAME NOT IN THE CLUSTER, IN BOTH PANES: a lifelong cluster whose members change inside the view - GLW's of the
-  // S&P 500 + macro clustering over all history, re-formed each month: names leave it at a re-forming, others join - charted over the last
-  // six months, rebalanced when its members change, with each member ÷ the others on. The members' lines and the preset name the same
+  // ONE TREATMENT FOR A NAME NOT IN THE CLUSTER, IN BOTH PANES: a lifelong cluster whose members change inside the view
+  // (LIFELONG's clustering: names leave it at a re-forming, others join), rebalanced when its members change, with each member ÷ the others on. The members' lines and the preset name the same
   // names; each name is drawn at every candle it has one, solid where it is in force and dotted where not, over the same candles in both
   // panes (the group's one membership, served beside both); each dotted stretch says who held the name then; each word stands where its
   // line ends.
@@ -7468,13 +7579,7 @@
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, avgWas = $("groupAvg").value, sresWas = $("indSres").value;
     try {
-      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
-      let L = null;
-      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); }
-      const lin = (L.lineages || []).find(x => x.name === ID.GLW);
-      if (!lin) { throw new Error("no lifelong cluster named by GLW in the clustering: " + JSON.stringify((L.lineages || []).length)); }
-      _dockOpen.chart = true;
-      chartGroupAvg("GLW", Object.assign({}, g, { id: lin.id, as_of: L.b }));
+      const C = await onLifelong({ over: "6M", members: 2, whole: true, moved: 2, left: 1 });
       $("groupAvg").value = "members"; $("groupAvg").dispatchEvent(new Event("change")); flush();
       await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
       click(periodBtn("6M")); flush();
@@ -7512,17 +7617,17 @@
       const ord = edgeOrder(M, a, b), firstOut = ord.findIndex(x => !x.now), lastFirst = firstOut < 0 || ord.slice(firstOut).every(x => !x.now);
       const marksOk = outNow.length > 0 && lastFirst && JSON.stringify(markedIn(pricePane())) === JSON.stringify(outNow) && JSON.stringify(markedIn(presetPane())) === JSON.stringify(outNow);
       ok = sameNames && counted && changing.length >= 2 && sameOut && JSON.stringify(pd) === JSON.stringify(wantDotted) && JSON.stringify(od) === JSON.stringify(wantDotted) && labelled && endsOk && marksOk;
-      note = "names " + names.map(tickerOf).join(" ") + " in both " + sameNames + " · each counted at some slot of the stretch " + counted + " · out of force in view: " + changing.map(x => tickerOf(x.id) + " " + x.mOut.length).join(", ") + " · the same candles and words in both layers " + sameOut
+      note = C.said + " · names " + names.map(tickerOf).join(" ") + " in both " + sameNames + " · each counted at some slot of the stretch " + counted + " · out of force in view: " + changing.map(x => tickerOf(x.id) + " " + x.mOut.length).join(", ") + " · the same candles and words in both layers " + sameOut
         + " · dotted in the price pane " + JSON.stringify(pd) + ", in the preset's " + JSON.stringify(od) + " · labels " + JSON.stringify(ol.slice(0, 6)) + " the same in both " + labelled + " · end words at the lines' ends " + endsOk + " · out at the right edge " + JSON.stringify(outNow) + ": listed after the names in force, their end words marked in both panes " + marksOk;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally { activeInds.length = n0; $("indSres").value = sresWas; $("groupAvg").value = avgWas; $("groupAvg").dispatchEvent(new Event("change")); selectedTicker = tkWas; _dockOpen.chart = chartWas; flush(); }
     log(ok, "a name not in the cluster, one treatment in both panes: on a lifelong cluster whose members change in the view, the members' lines and each member ÷ the others name the same names, each drawn solid where in force and dotted where not over the same candles, each dotted stretch saying who held it then - the names with the same words over the same stretch in one label, no label over another - each word where its line ends", note);
   });
 
-  // A MEMBER'S PLACE AMONG ITS GROUP'S MEMBERS, BY ANY LINE (group_facts.place_among, one definition): on GLW's lifelong cluster of the S&P 500
-  // + macro clustering, re-formed each month, through the add row's own controls - each member ÷ the others, its SMA 20 by the input hole, the
+  // A MEMBER'S PLACE AMONG ITS GROUP'S MEMBERS, BY ANY LINE (group_facts.place_among, one definition): on a lifelong cluster whose members
+  // change inside the view, through the add row's own controls - each member ÷ the others, its SMA 20 by the input hole, the
   // return over 1 candle of that (its growth), each member's place by it and how many hold one: one line per member, every place at every
-  // candle 1 + the members placed there whose growth is larger, the count the members placed; ranked among every name listed regardless of
+  // candle 1 + the members held at its close whose growth is larger, the count those held with a value; ranked among every name listed regardless of
   // who the group holds (broken on purpose), not. On GLW's own chart the add row offers its place in its cluster, the grouping its one choice.
   await step("a member's place among its group by any line: on a lifelong cluster, each member's place by the growth of an SMA of its line against the others, built through the add row, draws one line per member - every place 1 + the members placed there whose growth is larger, the count those placed; ranked regardless of who the group holds, not; on a name's chart its place in its cluster", async () => {
     const NAME = "a member's place among its group by any line: on a lifelong cluster, each member's place by the growth of an SMA of its line against the others, built through the add row, draws one line per member - every place 1 + the members placed there whose growth is larger, the count those placed; ranked regardless of who the group holds, not; on a name's chart its place in its cluster";
@@ -7530,14 +7635,7 @@
     const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, sresWas = $("indSres").value, perWas = $("indPeriod").value, onWas = $("indOn").value, typeWas = $("indType").value;
     let back = null;
     try {
-      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
-      let L = null;
-      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
-      const lin = (L.lineages || []).find(x => x.name === ID.GLW);
-      if (!lin) { throw new Error("no lifelong cluster named by GLW in the clustering: " + JSON.stringify((L.lineages || []).length)); }
-      _dockOpen.chart = true;
-      chartGroupAvg("GLW", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
-      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const C = await onLifelong({ over: "1Y", members: 3, whole: true, moved: 1 });
       click(periodBtn("1Y")); flush();
       await until(() => !!_subjects && !!_machines.place && !!_machines.placed, 15000);
       const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
@@ -7563,23 +7661,25 @@
       const { W, sp, G, P, N } = got, a = W.a, b = W.b;
       const ids = G.map(x => x.id), byId = Ls => Object.fromEntries(Ls.map(x => [x.id, x]));
       const g_ = byId(G), p_ = byId(P), n_ = byId(N);
+      const H = await placesByHand(C, Array.from({ length: b + 1 }, (_, t) => { const [t0_, t1_] = slotMs(W.bv, t); return { t: t0_, tEnd: t1_ }; }), Object.fromEntries(G.map(x => [x.id, x.arr])), { sma: 20, ret: 1 }, a, b);
       let candles = 0, wrong = 0, countWrong = 0, brokenWrong = 0, most = 0;
       for (let t = a; t <= b; t++) {
-        const placedHere = ids.filter(id => p_[id] && p_[id].arr[t] != null);
-        if (!placedHere.length) { continue; }
+        const held = H.held[t];
+        wrong += ids.filter(id => !held.has(id) && p_[id] && p_[id].arr[t] != null).length;   // a place where the cluster does not hold the name at the close
+        if (!held.size) { continue; }
         candles++;
-        most = Math.max(most, placedHere.length);
-        for (const id of placedHere) {
-          const v = g_[id].arr[t], want = 1 + placedHere.filter(q => g_[q].arr[t] > v).length;
-          if (v == null || p_[id].arr[t] !== want) { wrong++; }
-          if (!n_[id] || n_[id].arr[t] !== placedHere.length) { countWrong++; }
+        most = Math.max(most, held.size);
+        for (const id of ids.filter(q => held.has(q))) {
+          const v = g_[id].arr[t];
+          if (!p_[id] || p_[id].arr[t] !== H.top(t, id)) { wrong++; }
+          if (!n_[id] || n_[id].arr[t] !== held.size) { countWrong++; }
           const every = ids.filter(q => g_[q].arr[t] != null), wantB = 1 + every.filter(q => g_[q].arr[t] > v).length;   // BROKEN ON PURPOSE: among every name listed, whoever the group holds
-          if (p_[id].arr[t] !== wantB) { brokenWrong++; }
+          if (H.top(t, id) !== wantB) { brokenWrong++; }
         }
       }
       const panes = panesOn(selectedTicker, [preset, sma, grow, place, placed]).filter(s2 => [...s2.querySelectorAll("text.lineEnd")].length >= Math.min(3, ids.length));
-      note = "members " + ids.map(tickerOf).join(" ") + " · asked " + JSON.stringify(sp) + " · on the group's chart no grouping to choose " + amongHidden + ", the place's input offers the growth " + takesGrow
-        + " · " + candles + " candles with places, up to " + most + " placed · each place 1 + the placed whose growth is larger: " + wrong + " wrong · the count those placed: " + countWrong + " wrong"
+      note = C.said + " · members " + ids.map(tickerOf).join(" ") + " · " + H.said + " · asked " + JSON.stringify(sp) + " · on the group's chart no grouping to choose " + amongHidden + ", the place's input offers the growth " + takesGrow
+        + " · " + candles + " candles with places, up to " + most + " placed · each place 1 + the members held at the close whose growth is larger: " + wrong + " wrong · the count those placed: " + countWrong + " wrong"
         + " · BROKEN ON PURPOSE (among every name listed, whoever the group holds): " + brokenWrong + " apart · " + panes.length + " panes";
       // ON GLW'S OWN CHART: its place in its cluster, the grouping its one choice (the map's first)
       back = await stage({ chart: ID.GLW });
@@ -7593,7 +7693,7 @@
       let mine = null;
       await until(() => { paint(); const W2 = drawn(); if (!W2 || !W2.bv.src) { return false; } const A2 = W2.bv.src._args, e2 = _indS.at(A2[0], A2[1], A2[2], A2[3], A2[4], A2[5], indSpec(own, W2.a, W2.b)); if (e2 && e2.err) { throw new Error(e2.err); } if (!e2 || e2.loading || !e2.cols) { return false; } mine = { spec: indSpec(own, W2.a, W2.b), arr: e2.cols[indSpec(own, W2.a, W2.b)] || [] }; return true; }, 300000);
       const ownVals = mine.arr.filter(v => v != null), ownOk = /^rank~g/.test(mine.spec) && ownVals.length > 100 && ownVals.every(v => Number.isInteger(v) && v >= 1);
-      ok = amongHidden && takesGrow && /^rank\(ret:1\(sma:20\(/.test(sp[1]) && /^placed\(ret:1\(sma:20\(/.test(sp[2]) && ids.length >= 3 && candles > 100 && wrong === 0 && countWrong === 0 && brokenWrong > 0 && most >= 3 && panes.length >= 2
+      ok = amongHidden && takesGrow && /^rank\(ret:1\(sma:20\(/.test(sp[1]) && /^placed\(ret:1\(sma:20\(/.test(sp[2]) && ids.length >= 3 && candles > 100 && wrong === 0 && countWrong === 0 && H.apart.length === 0 && brokenWrong > 0 && most >= 3 && panes.length >= 2
         && among.length === 4 && among.some(x => x[0] === "cluster" && !x[1]) && ownOk;   // the page writes the place of the preset's growth; the server reads it as each member's (rank(each(L)) is each(rank(L)))
       note += " · on GLW's chart its grouping " + JSON.stringify(among) + ", " + mine.spec.slice(0, 40) + "... valued at " + ownVals.length + " candles, each a whole place " + ownOk;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
@@ -7688,7 +7788,6 @@
     try {
       const g = { kind: "lineage", set: "sp500", window: "all", res: "1D", cadence: "1W" };
       _dockOpen.chart = true;
-      const lineageAt = async (res, at) => { let L = null; for (let k = 0; k < 120; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + at + "&win=" + g.window + "&res=" + res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 5000)); } if (L.error) { throw new Error("/lineages at " + nyLabel(at) + ": " + L.error); } return L; };
       // THE RULE, by hand from served facts: the change at the recipe's moment is unshown exactly when the members' birth (the served since) is after the start of the last candle the chart drew; where it is served the right edge says it, where it is not NO edge note is drawn
       const probe = async (R, name) => {
         chartGroupAvg(name, R);
@@ -7707,28 +7806,15 @@
         return { ML, sg, u, byHand, edge, head, ruleOk, edgeOk, namesOk, side: u ? "a change no candle has shown" : "no change unshown", say: "at " + R.res + " (rule " + ruleOk + ", edge " + edgeOk + ", names " + namesOk + "): since " + nyLabel(sg.since) + " vs the last candle's start " + nyLabel(lastStart) + " by hand " + (byHand ? "unshown" : "shown") + ", served " + (u ? "unshown, edge " + JSON.stringify(edge) : "none, no edge note") };
       };
       const nowAt = _calT.post[dates.length - 1];
-      const L = await lineageAt(g.res, nowAt);
+      const L = await lineagesAt(g, nowAt);
       if (!(L.lineages || []).length) { throw new Error("the clustering serves no lifelong cluster at " + nyLabel(nowAt)); }
-      // WHAT THE SERVER SERVES AT A CANDLE, read once each: the lineages in force when it began, and each one's members at that birth (the group reply of its recipe)
-      const linAt = new Map(), memAt = new Map();
-      const lineagesFrom = async at => { if (!linAt.has(at)) { linAt.set(at, await lineageAt(g.res, at)); } return linAt.get(at); };
-      const membersOf = async (Lp, x) => {
-        const key = Lp.b + "|" + x.id;
-        if (!memAt.has(key)) {
-          const rec = Object.assign({}, g, { id: x.id, as_of: Lp.b });
-          const e = await (await fetch("/candles?group=" + encodeURIComponent("⌀" + tickerOf(x.name)) + "&recipe=" + b64url(JSON.stringify(rec)) + "&res=" + g.res + "&t0=" + Lp.b + "&t1=" + Lp.b)).json();
-          if (!Array.isArray(e.members)) { throw new Error("the group reply of " + x.name + " at " + nyLabel(Lp.b) + " names no members: " + (e.error || JSON.stringify(e).slice(0, 120))); }
-          memAt.set(key, e.members);
-        }
-        return memAt.get(key);
-      };
       // THE NESTED NAMES A CHART SAYS: each dotted stretch's words (text.outLabel) for each name it carries, with the lifelong clusters that held that name when the stretch's first candle began - those with two or more holders (every label's candle read: the clusterings are cached by their birth)
       const nestedSaid = async (W, M) => {
         const byTk = new Map(M.map(x => [tickerOf(x.id), x.id])), out = [];
         for (const el of $("priceChart").querySelectorAll("text.outLabel")) {
           const at = slotMs(W.bv, +el.getAttribute("data-a"))[0];
-          const Lp = await lineagesFrom(at);
-          const mems = await Promise.all(Lp.lineages.map(x => membersOf(Lp, x)));
+          const Lp = await lineagesAt(g, at);   // the lineages in force when the candle began, and each one's members at that birth
+          const mems = await Promise.all(Lp.lineages.map(x => lineageMembers(g, Lp, x)));
           for (const tk of el.getAttribute("data-names").split("|")) {
             const id = byTk.get(tk);
             if (id == null) { throw new Error("a dotted stretch names " + tk + ", no line of the members' layer"); }
@@ -7768,7 +7854,7 @@
         for (let k = ML.W.b; n == null && k >= ML.W.a; k--) {
           const at = slotMs(ML.W.bv, k)[0];
           if (at < c.at) { break; }
-          const Lk = await lineagesFrom(at), hit = Lk.lineages.find(x => x.id === H.id);
+          const Lk = await lineagesAt(g, at), hit = Lk.lineages.find(x => x.id === H.id);
           if (hit) { n = hit.n; }
         }
         if (n == null) { throw new Error("the innermost " + H.name + " is served at no candle from " + nyLabel(c.at)); }
@@ -7791,8 +7877,8 @@
       for (const res of sizes.indexOf(g.res) < 0 ? [] : sizes.slice(sizes.indexOf(g.res) + 1, sizes.indexOf(g.res) + 3)) {
         if (new Set(seen).size === 2) { break; }
         try {
-          const L2 = await lineageAt(res, nowAt), lin2 = (L2.lineages || []).find(x => x.name === lin.name) || (L2.lineages || [])[0];
-          if (!lin2 || L2.computing) { otherNote += " [" + res + ": no lineage served]"; continue; }
+          const L2 = await lineagesAt(Object.assign({}, g, { res }), nowAt), lin2 = (L2.lineages || []).find(x => x.name === lin.name) || (L2.lineages || [])[0];
+          if (!lin2) { otherNote += " [" + res + ": no lineage served]"; continue; }
           const Q = await probe(Object.assign({}, g, { res, id: lin2.id, as_of: L2.b }), tickerOf(lin2.name));
           seen.push(Q.side); otherOk = otherOk && Q.ruleOk && Q.edgeOk && Q.namesOk; otherNote += " [" + res + ": " + Q.say + "]";
         } catch (e) { otherNote += " [" + res + ": " + (e && e.message || e) + "]"; }
@@ -7939,8 +8025,7 @@
     log(ok, NAME, note);
   });
 
-  // BOTH ENDS OF ONE LINE OF PLACES, BY EACH MEMBER ÷ THE OTHERS: on GLW's lifelong cluster of the S&P 500 + macro clustering, re-formed
-  // each month, through the add row - each member ÷ the others, its return over 21 candles (a rank reads what has no scale: the line itself
+  // BOTH ENDS OF ONE LINE OF PLACES, BY EACH MEMBER ÷ THE OTHERS: on a lifelong cluster, through the add row - each member ÷ the others, its return over 21 candles (a rank reads what has no scale: the line itself
   // holds each member's share price) and each member's rank by that: at every candle every rank is 1 + the members
   // ranked there whose line is larger (equals share the better rank), and from the bottom 1 + those whose line is smaller; at the last
   // candle one member stands first from the top and another first from the bottom. On a name's chart, through the add row and the editor,
@@ -7951,23 +8036,16 @@
   // own ranks (the bottom's: the rank from the top of the return of the others' average over the member's line - the order turned, every tie kept).
   // A RULE OF THE MEMBER ON A CLUSTER'S CHART: "buy / sell rules", its TRADES row this chart as on every chart, whose row's subject is the member:
   // the lines drawn for each member are read for the member, as is or as its rank inside the cluster on view; the rule runs for each member the
-  // chart shows, its boxes on that member's line. A RANK READS WHAT HAS NO SCALE: on NXPI's cluster the SMA 12 of each member ÷ the others still
+  // chart shows, its boxes on that member's line. A RANK READS WHAT HAS NO SCALE: on a lifelong cluster the SMA 12 of each member ÷ the others still
   // holds each member's share price, so its rank is greyed in the owner's words; the return over 21 candles of that SMA has a rank, and the rule
   // within the top 1 by it holds, at each candle, the member whose line gained most over its last 21 candles - each rank 1 + the members ranked
   // there whose served return is larger. Its entries and exits are the same moments with the chart at two candle sizes. The bottom's four words.
-  await step("a rule of the member on a cluster's chart: on NXPI's cluster the subject 'the member' reads each member's lines; its rank by the SMA 12 of each member ÷ the others is greyed in words naming the share price, its rank by the return over 21 of that SMA within the top 1 buys at the next open and outside it sells, every entry and exit the hand rank's, more than one member boxed, the same moments at two candle sizes; the bottom's four words", async () => {
-    const NAME = "a rule of the member on a cluster's chart: on NXPI's cluster the subject 'the member' reads each member's lines; its rank by the SMA 12 of each member ÷ the others is greyed in words naming the share price, its rank by the return over 21 of that SMA within the top 1 buys at the next open and outside it sells, every entry and exit the hand rank's, more than one member boxed, the same moments at two candle sizes; the bottom's four words";
+  await step("a rule of the member on a cluster's chart: on a lifelong cluster the subject 'the member' reads each member's lines; its rank by the SMA 12 of each member ÷ the others is greyed in words naming the share price, its rank by the return over 21 of that SMA within the top 1 buys at the next open and outside it sells, every entry and exit the hand rank's, more than one member boxed, the same moments at two candle sizes; the bottom's four words", async () => {
+    const NAME = "a rule of the member on a cluster's chart: on a lifelong cluster the subject 'the member' reads each member's lines; its rank by the SMA 12 of each member ÷ the others is greyed in words naming the share price, its rank by the return over 21 of that SMA within the top 1 buys at the next open and outside it sells, every entry and exit the hand rank's, more than one member boxed, the same moments at two candle sizes; the bottom's four words";
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value;
     try {
-      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
-      let L = null;
-      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
-      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
-      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + JSON.stringify((L.lineages || []).length)); }
-      _dockOpen.chart = true;
-      chartGroupAvg("NXPI", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
-      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const C = await onLifelong({ over: "1Y", members: 3, most: 8, whole: true, apart: true });
       const words = o => o.textContent.replace(/\s+/g, " ").trim();
       const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => words(o2) === w || words(o2).startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(words).slice(0, 40).join(" | ")); } return o; };
       const choose = (sel, w) => { const o = byWords(sel, w); $(sel).value = o.value; $(sel).dispatchEvent(new Event("change")); flush(); return o; };
@@ -8046,13 +8124,10 @@
         runs.push(g_);
       }
       const D = runs[0], ids = D.V.map(x => x.id), V = Object.fromEntries(D.V.map(x => [x.id, x.arr])), Q = Object.fromEntries(D.Q.map(x => [x.id, x.arr])), n = D.cs.length;
-      // THE HAND: at each candle, among the members ranked there, each member's rank is 1 + those whose served return over 21 is larger
-      const hand = Object.fromEntries(ids.map(id => [id, new Array(n).fill(null)]));
-      let handWrong = 0, ranked = 0;
-      for (let i = 0; i < n; i++) {
-        const here = ids.filter(id => Q[id] && Q[id][i] != null && V[id][i] != null);
-        for (const id of here) { hand[id][i] = 1 + here.filter(q => V[q][i] > V[id][i]).length; ranked++; if (hand[id][i] !== Q[id][i]) { handWrong++; } }
-      }
+      // THE HAND: at each candle, among the members held at its close, each member's rank is 1 + those whose return over 21 is larger
+      const P = await placesByHand(C, D.cs, V, { sma: 12, ret: 21 }, 0, n - 1), hand = Object.fromEntries(ids.map(id => [id, D.cs.map((_c, i) => P.top(i, id))]));
+      let handWrong = P.apart.length, ranked = 0;
+      for (const id of ids) { for (let i = 0; i < n; i++) { ranked += hand[id][i] != null ? 1 : 0; handWrong += hand[id][i] !== ((Q[id] || [])[i] ?? null) ? 1 : 0; } }
       const wantOf = H => { const ins = [], outs = []; let on = H[0] != null && H[0] <= 1; for (let i = 1; i < H.length - 1; i++) { if (H[i] == null) { continue; } const at1 = H[i] <= 1; if (!on && at1) { ins.push(i + 1); on = true; } else if (on && !at1) { outs.push(i + 1); on = false; } } return { ins, outs }; };   // a candle where the member has no rank (not in the group then) says neither row: unknown is not outside
       const trades = X => ({ ins: X.map(x => x.a).filter(k => k >= 2), outs: X.filter(x => x.why !== "open" && x.b >= 2).map(x => x.b) });
       const seam = [], per = [];
@@ -8071,7 +8146,7 @@
       const greyedOk = smaRead.greyed && /share price/.test(smaRead.words + " " + smaRead.why) && /^its rank inside this lifelong cluster/.test(smaRead.words) && !retRead.greyed && retRead.words === "its rank inside this lifelong cluster";
       ok = tradesRow && memberWord === "the member" && greyedOk && bottomWords.every(x => !!x) && bottomWords[0] === "enters the bottom" && bottomWords[1] === "leaves the bottom"
         && ids.length >= 3 && ranked > 100 && handWrong === 0 && seam.length === 0 && untagged === 0 && entries >= 3 && members >= 2 && /the member's/.test(said) && sameMoments;
-      note = "the editor: no TRADES row, no money " + tradesRow + " · the lines " + JSON.stringify(lineWords) + " · subject " + JSON.stringify(memberWord) + " · the SMA 12 read as " + JSON.stringify(smaRead) + " · the return read as " + JSON.stringify(retRead) + " · the bottom's words " + JSON.stringify(bottomWords)
+      note = C.said + ", " + P.said + " · the editor: no TRADES row, no money " + tradesRow + " · the lines " + JSON.stringify(lineWords) + " · subject " + JSON.stringify(memberWord) + " · the SMA 12 read as " + JSON.stringify(smaRead) + " · the return read as " + JSON.stringify(retRead) + " · the bottom's words " + JSON.stringify(bottomWords)
         + " · the rule: " + said + " · its row reads " + src + " · " + ids.length + " members (" + ids.map(tickerOf).join(" ") + "), " + ranked + " ranks, the hand apart on " + handWrong + " · " + entries + " entries in view over " + members + " members (" + per.join(", ") + ") · every member's entries and exits the hand's, apart on " + JSON.stringify(seam) + " · boxes of no member " + untagged
         + " · at " + runs.map(g_ => g_.res).join(" and ") + " inside the sessions " + lo + " .. " + hi + ": " + said_.map(x => x.length).join(" vs ") + " fills, " + JSON.stringify(notAtOpen) + " not at a session's open, the same " + sameMoments + (sameMoments ? "" : " " + said_.map(x => JSON.stringify(x.slice(0, 6))).join(" vs ")) + " · notes " + JSON.stringify(D.meta.notes || []);
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
@@ -8083,21 +8158,14 @@
     log(ok, NAME, note);
   });
 
-  // A SAVED RULE OF THE MEMBER ON A NAME'S CHART: the server's set serves "the member" for every chart (subjects._subject_menu), taken on a group's and greyed in words on a name's, so a view that restores such a rule on a name's chart finds the row's subject to say. Built on NXPI's lifelong cluster through the controls (a row of the member: the SMA 12 of each member ÷ the others, above 1 / below 1, both sides), then the chart is a single name with the rule's chip still on it.
+  // A SAVED RULE OF THE MEMBER ON A NAME'S CHART: the server's set serves "the member" for every chart (subjects._subject_menu), taken on a group's and greyed in words on a name's, so a view that restores such a rule on a name's chart finds the row's subject to say. Built on a lifelong cluster through the controls (a row of the member: the SMA 12 of each member ÷ the others, above 1 / below 1, both sides), then the chart is a single name with the rule's chip still on it.
   await step("a saved rule of the member restored on a name's chart: the page draws and throws nothing, the editor opens, the row's subject reads 'the member' greyed with the server's words, and the rule's chip says the server's refusal", async () => {
     const NAME = "a saved rule of the member restored on a name's chart: the page draws and throws nothing, the editor opens, the row's subject reads 'the member' greyed with the server's words, and the rule's chip says the server's refusal";
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value;
     let back = null;
     try {
-      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
-      let L = null;
-      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
-      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
-      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + JSON.stringify((L.lineages || []).length)); }
-      _dockOpen.chart = true;
-      chartGroupAvg("NXPI", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
-      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const C = await onLifelong({ over: "1Y", members: 2 });
       const words = o => o.textContent.replace(/\s+/g, " ").trim();
       const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => words(o2) === w || words(o2).startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(words).slice(0, 40).join(" | ")); } return o; };
       const choose = (sel, w) => { const o = byWords(sel, w); $(sel).value = o.value; $(sel).dispatchEvent(new Event("change")); flush(); return o; };
@@ -8138,7 +8206,7 @@
       const the = ((_subjects.kinds.name.subjects.find(it => it.key === "member") || {}).why) || "";
       const thrown = errs.slice(errs0);
       ok = !!ed.textContent && !!sec && sec.value === "member" && !!mem && rowWords.startsWith("the member") && rowGrey === true && the === "this chart has no members" && (rowWhy + " " + rowWords).includes(the) && said && thrown.length === 0;
-      note = "the editor opened " + !!ed.textContent + " · the row's subject " + JSON.stringify(sec && sec.value) + " reads " + JSON.stringify(rowWords) + " greyed " + rowGrey + " with " + JSON.stringify(rowWhy) + " · the server's words " + JSON.stringify(the) + " · the chip says it " + said + " (" + JSON.stringify(legend().slice(-500)) + ") · uncaught " + JSON.stringify(thrown);
+      note = C.said + " · the editor opened " + !!ed.textContent + " · the row's subject " + JSON.stringify(sec && sec.value) + " reads " + JSON.stringify(rowWords) + " greyed " + rowGrey + " with " + JSON.stringify(rowWhy) + " · the server's words " + JSON.stringify(the) + " · the chip says it " + said + " (" + JSON.stringify(legend().slice(-500)) + ") · uncaught " + JSON.stringify(thrown);
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       if (back) { back(); }
@@ -8149,21 +8217,14 @@
     log(ok, NAME, note);
   });
 
-  // A SAVED STRATEGY OF THE MEMBER LOADED (addSaved): a rule is of the member when a row reads a line drawn for each member - the server's word on that line (ruleVocab), asked when the chip is added. The page derives each row's subject from that word, so loading before the word has landed must derive again when it does: the strategy built through the controls on NXPI's lifelong cluster is saved as a recipe, taken off the chart, the page's vocabulary forgotten, and loaded again.
+  // A SAVED STRATEGY OF THE MEMBER LOADED (addSaved): a rule is of the member when a row reads a line drawn for each member - the server's word on that line (ruleVocab), asked when the chip is added. The page derives each row's subject from that word, so loading before the word has landed must derive again when it does: the strategy built through the controls on a lifelong cluster is saved as a recipe, taken off the chart, the page's vocabulary forgotten, and loaded again.
   await step("a saved strategy of the member loaded onto a cluster's chart before the server has said what its lines are: its rows come back under 'the member' once it has, the editor says so, nothing thrown", async () => {
     const NAME = "a saved strategy of the member loaded onto a cluster's chart before the server has said what its lines are: its rows come back under 'the member' once it has, the editor says so, nothing thrown";
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value;
     let back = null;
     try {
-      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
-      let L = null;
-      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
-      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
-      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + JSON.stringify((L.lineages || []).length)); }
-      _dockOpen.chart = true;
-      chartGroupAvg("NXPI", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
-      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const C = await onLifelong({ over: "1Y", members: 2 });
       const words = o => o.textContent.replace(/\s+/g, " ").trim();
       const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => words(o2) === w || words(o2).startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(words).slice(0, 40).join(" | ")); } return o; };
       const choose = (sel, w) => { const o = byWords(sel, w); $(sel).value = o.value; $(sel).dispatchEvent(new Event("change")); flush(); return o; };
@@ -8208,7 +8269,7 @@
       const sec0 = el("buy.0.while.0", "sec"), shown = sec0 ? words([...sec0.options].find(o => o.value === sec0.value) || sec0) : null;
       const thrown = errs.slice(errs0);
       ok = rows.every(c => c.member === true) && ruleOfMember(d.rule) && !!sec0 && sec0.value === "member" && /^the member/.test(shown || "") && thrown.length === 0;
-      note = "loaded at once as a rule of the member " + atOnce + " · afterwards " + ruleOfMember(d.rule) + " · its rows' subjects " + JSON.stringify(rows.map(c => c.member)) + " · the editor's subject " + JSON.stringify(sec0 && sec0.value) + " reads " + JSON.stringify(shown) + " · uncaught " + JSON.stringify(thrown);
+      note = C.said + " · loaded at once as a rule of the member " + atOnce + " · afterwards " + ruleOfMember(d.rule) + " · its rows' subjects " + JSON.stringify(rows.map(c => c.member)) + " · the editor's subject " + JSON.stringify(sec0 && sec0.value) + " reads " + JSON.stringify(shown) + " · uncaught " + JSON.stringify(thrown);
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       delete _savedStrats["__walk"];
@@ -8221,25 +8282,18 @@
 
 
 
-  // A LINE MOVES ONE SIGNED POSITION: a sell line that enters sells short, a buy line that leaves buys back. On NXPI's lifelong cluster the
+  // A LINE MOVES ONE SIGNED POSITION: a sell line that enters sells short, a buy line that leaves buys back. On a lifelong cluster the
   // member's rank by the return over 21 of the SMA 12 of each member ÷ the others, four lines chosen by their words: 'buys' within the top 1,
   // 'sells all that remains' outside it, 'sells short' within the bottom 1, 'buys back all that is short' outside it - each member's
   // position at every candle is the hand's from the served return (flat: the top buys, the bottom sells short; long: outside the top leaves;
   // short: outside the bottom leaves; one side at a time, so a member going from the top to the bottom takes two opens), long and short boxes
   // on more than one member each, every short box said as a short and its % the mirror of its member's own opens, the same moments at 4 hours.
-  await step("a rule sells short: on NXPI's cluster the member ranked first is held long and the member ranked last is held short", async () => {
-    const NAME = "a rule sells short: on NXPI's cluster the member ranked first is held long and the member ranked last is held short";
+  await step("a rule sells short: on a lifelong cluster the member ranked first is held long and the member ranked last is held short", async () => {
+    const NAME = "a rule sells short: on a lifelong cluster the member ranked first is held long and the member ranked last is held short";
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value, ivWas = $("stockInterval").value;
     try {
-      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
-      let L = null;
-      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
-      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
-      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + JSON.stringify((L.lineages || []).length)); }
-      _dockOpen.chart = true;
-      chartGroupAvg("NXPI", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
-      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const C = await onLifelong({ over: "1Y", members: 3, most: 8, whole: true, apart: true });
       const words = o => o.textContent.replace(/\s+/g, " ").trim();
       const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => words(o2) === w || words(o2).startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(words).slice(0, 40).join(" | ")); } return o; };
       const choose = (sel, w) => { const o = byWords(sel, w); $(sel).value = o.value; $(sel).dispatchEvent(new Event("change")); flush(); return o; };
@@ -8314,13 +8368,10 @@
         runs.push(g_);
       }
       const D = runs[0], ids = D.V.map(x => x.id), V = Object.fromEntries(D.V.map(x => [x.id, x.arr])), Q = Object.fromEntries(D.Q.map(x => [x.id, x.arr])), n = D.cs.length;
-      // THE HAND'S RANKS from the served return: from the top 1 + those larger, from the bottom 1 + those smaller, among the members ranked there
-      const top = ids.map(() => new Array(n).fill(null)), bot = ids.map(() => new Array(n).fill(null));
-      let handWrong = 0, ranked = 0;
-      for (let i = 0; i < n; i++) {
-        const here = ids.filter(id => Q[id] && Q[id][i] != null && V[id][i] != null);
-        ids.forEach((id, j) => { if (!here.includes(id)) { return; } top[j][i] = 1 + here.filter(q => V[q][i] > V[id][i]).length; bot[j][i] = 1 + here.filter(q => V[q][i] < V[id][i]).length; ranked++; if (top[j][i] !== Q[id][i]) { handWrong++; } });
-      }
+      // THE HAND'S RANKS from the served return: from the top 1 + those larger, from the bottom 1 + those smaller, among the members held at the close
+      const P = await placesByHand(C, D.cs, V, { sma: 12, ret: 21 }, 0, n - 1), top = ids.map(id => D.cs.map((_c, i) => P.top(i, id))), bot = ids.map(id => D.cs.map((_c, i) => P.bottom(i, id)));
+      let handWrong = P.apart.length, ranked = 0;
+      ids.forEach((id, j) => { for (let i = 0; i < n; i++) { ranked += top[j][i] != null ? 1 : 0; handWrong += top[j][i] !== ((Q[id] || [])[i] ?? null) ? 1 : 0; } });
       // WHAT EACH MEMBER HOLDS AT A CANDLE, read off its boxes: 1 long, -1 short, 0 flat; two at once is a fault
       const both = [];
       const heldAt = (id, k) => { const on = D.R.filter(x => x.member === id && x.a <= k && (x.why === "open" ? k <= x.b : k < x.b)); if (on.length > 1) { both.push(tickerOf(id) + "@" + k); } return on.length ? (on[0].side === "short" ? -1 : 1) : 0; };
@@ -8366,7 +8417,7 @@
       const menusOk = JSON.stringify(actMenus.buy) === JSON.stringify(["buys", "buys back all that is short", "buys back a share of what is short"]) && JSON.stringify(actMenus.sell) === JSON.stringify(["sells all that remains", "sells a share of what is held", "sells short"]);
       ok = menusOk && saysShort && ids.length >= 3 && ranked > 100 && handWrong === 0 && seam.length === 0 && both.length === 0 && wrongSide === 0 && prop.long > 0 && prop.short > 0
         && nLongM >= 2 && nShortM >= 2 && closedShorts.length >= 1 && pctWrong.length === 0 && D.R.every(x => ids.includes(x.member) && (x.side === "long" || x.side === "short")) && hatched >= 1 && sameMoments;
-      note = "the menus " + JSON.stringify(actMenus) + " · the rule: " + said + " · " + ids.length + " members (" + ids.map(tickerOf).join(" ") + "), " + ranked + " ranks, the hand apart on " + handWrong
+      note = C.said + ", " + P.said + " · the menus " + JSON.stringify(actMenus) + " · the rule: " + said + " · " + ids.length + " members (" + ids.map(tickerOf).join(" ") + "), " + ranked + " ranks, the hand apart on " + handWrong
         + " · positions the hand's, apart on " + seam.length + " " + JSON.stringify(seam.slice(0, 4)) + " · long and short at once " + JSON.stringify(both.slice(0, 4)) + " · held on the wrong side " + wrongSide + " · candles held long by the first " + prop.long + ", short by the last " + prop.short + ", the second open of a side change " + prop.twoOpens
         + " · " + longs.length + " long boxes over " + nLongM + " members, " + shorts.length + " short over " + nShortM + " · short boxes' % the mirror of the opens, apart on " + JSON.stringify(pctWrong.slice(0, 4)) + " of " + closedShorts.length + " · hatched boxes on the chart " + hatched
         + " · at " + runs.map(g_ => g_.res).join(" and ") + " inside " + lo + " .. " + hi + ": " + said_.map(x => x.length).join(" vs ") + " fills, " + JSON.stringify(notAtOpen) + " not at a session's open, the same " + sameMoments + (sameMoments ? "" : " " + said_.map(x => JSON.stringify(x.slice(0, 6))).join(" vs "));
@@ -8380,19 +8431,12 @@
     log(ok, NAME, note);
   });
 
-  await step("one condition opens both sides: on NXPI's cluster a row on the cluster reads the highest return among its members", async () => {
-    const NAME = "one condition opens both sides: on NXPI's cluster a row on the cluster reads the highest return among its members";
+  await step("one condition opens both sides: on a lifelong cluster a row on the cluster reads the highest return among its members", async () => {
+    const NAME = "one condition opens both sides: on a lifelong cluster a row on the cluster reads the highest return among its members";
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value, ivWas = $("stockInterval").value;
     try {
-      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
-      let L = null;
-      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
-      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
-      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + JSON.stringify((L.lineages || []).length)); }
-      _dockOpen.chart = true;
-      chartGroupAvg("NXPI", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
-      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const C = await onLifelong({ over: "1Y", members: 3, most: 8, whole: true, apart: true });
       const words = o => o.textContent.replace(/\s+/g, " ").trim();
       const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => words(o2) === w || words(o2).startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(words).slice(0, 40).join(" | ")); } return o; };
       const choose = (sel, w) => { const o = byWords(sel, w); $(sel).value = o.value; $(sel).dispatchEvent(new Event("change")); flush(); return o; };
@@ -8476,9 +8520,8 @@
       const ids = D.V.map(x => x.id), V = Object.fromEntries(D.V.map(x => [x.id, x.arr])), Q = Object.fromEntries(D.Q.map(x => [x.id, x.arr])), Hs = Object.fromEntries(D.H.map(x => [x.id, x.arr])), n = D.cs.length;
       // THE HAND'S HIGHEST at each candle: the largest of the members' served returns (unknown where none has one)
       const hand = new Array(n).fill(null);
-      // the members the group holds at the close are those the rank counts (the same membership rule, the door's): the ones with a rank there
-      const Vf = Object.fromEntries(D.Q.map(x => [x.id, x.arr]));
-      for (let i = 0; i < n; i++) { const v = ids.filter(id => Vf[id][i] != null).map(id => V[id][i]).filter(x => x != null); if (v.length) { hand[i] = Math.max(...v); } }
+      const P = await placesByHand(C, D.cs, V, { sma: 12, ret: 21 }, 0, n - 1);   // the members held at each close, with their returns
+      for (let i = 0; i < n; i++) { if (P.held[i].size) { hand[i] = Math.max(...P.held[i].values()); } }
       let servedWrong = 0, servedBoth = 0;
       for (let i = 0; i < n; i++) { for (const id of D.H.map(x => x.id)) { const h = Hs[id][i]; if ((h == null) !== (hand[i] == null) || (h != null && Math.abs(h - hand[i]) > 1e-9 * Math.max(1, Math.abs(h)))) { servedWrong++; } else if (h != null) { servedBoth++; } } }
       // X: the median of the highest over the view - exceeded at some closes and not at others
@@ -8491,12 +8534,9 @@
       const spec = rs.buy[0].while[0].src;
       const above = hand.map(x => x != null && x > X), nAbove = above.filter(Boolean).length, nBelow = hand.filter((x, i) => x != null && !above[i]).length;
       // THE HAND'S RANKS from the served return, from either end, among the members ranked there; and each member's place from the served rank
-      const top = ids.map(() => new Array(n).fill(null)), bot = ids.map(() => new Array(n).fill(null));
-      let handWrong = 0;
-      for (let i = 0; i < n; i++) {
-        const here = ids.filter(id => Q[id] && Q[id][i] != null && V[id][i] != null);
-        ids.forEach((id, j) => { if (!here.includes(id)) { return; } top[j][i] = 1 + here.filter(q => V[q][i] > V[id][i]).length; bot[j][i] = 1 + here.filter(q => V[q][i] < V[id][i]).length; if (top[j][i] !== Q[id][i]) { handWrong++; } });
-      }
+      const top = ids.map(id => D.cs.map((_c, i) => P.top(i, id))), bot = ids.map(id => D.cs.map((_c, i) => P.bottom(i, id)));
+      let handWrong = P.apart.length;
+      ids.forEach((id, j) => { for (let i = 0; i < n; i++) { handWrong += top[j][i] !== ((Q[id] || [])[i] ?? null) ? 1 : 0; } });
       const both = [];
       const heldAt = (id, k) => { const on = D.R.filter(x => x.member === id && x.a <= k && (x.why === "open" ? k <= x.b : k < x.b)); if (on.length > 1) { both.push(tickerOf(id) + "@" + k); } return on.length ? (on[0].side === "short" ? -1 : 1) : 0; };
       // THE HAND'S POSITIONS: flat - the highest above X at the close and the member ranked first (and not last) buys, last (and not first) sells short; long leaves outside the top 1, short outside the bottom 1
@@ -8527,7 +8567,7 @@
       const greyOk = !!greyed && greyed.every(x => x.greyed && /share price/.test(x.why));
       ok = ids.length >= 3 && servedWrong === 0 && servedBoth > 100 && nAbove >= 10 && nBelow >= 10 && handWrong === 0 && seam.length === 0 && missed.length === 0 && both.length === 0
         && entries.length >= 4 && entryOff.length === 0 && pairs >= 2 && fills.long > 0 && fills.short > 0 && greyOk && /^this /.test(groupWord || "") && !!chipsOffered && chipsOffered.every(Boolean) && /^highest\(/.test(spec);
-      note = "the rule: " + said + " · the row's line " + spec + " · the subject '" + groupWord + "', the chips offered under it " + JSON.stringify(chipsOffered) + " · the SMA 12's readings greyed " + JSON.stringify(greyed)
+      note = C.said + ", " + P.said + " · the rule: " + said + " · the row's line " + spec + " · the subject '" + groupWord + "', the chips offered under it " + JSON.stringify(chipsOffered) + " · the SMA 12's readings greyed " + JSON.stringify(greyed)
         + " · " + ids.length + " members (" + ids.map(tickerOf).join(" ") + "), the served highest the hand's (apart on " + servedWrong + " of " + (servedWrong + servedBoth) + " cells) · X = " + X + " (the median of the highest; above it at " + nAbove + " closes, not at " + nBelow + "), the hand's ranks apart on " + handWrong
         + " · positions the hand's, apart on " + seam.length + " " + JSON.stringify(seam.slice(0, 4)) + ", an entry the hand has and the rule missed " + JSON.stringify(missed.slice(0, 4)) + " · long and short at once " + JSON.stringify(both.slice(0, 4))
         + " · " + entries.length + " entries (" + fills.long + " long, " + fills.short + " short), not after a close above X " + JSON.stringify(entryOff.slice(0, 4)) + " · opens with a long and a short entry together " + pairs;
@@ -8541,7 +8581,7 @@
     log(ok, NAME, note);
   });
 
-  // A SAVED ROW THAT READS A LINE ACROSS THE MEMBERS COMES BACK AS THE GROUP'S ROW: the pair rule of the step above is built on NXPI's cluster
+  // A SAVED ROW THAT READS A LINE ACROSS THE MEMBERS COMES BACK AS THE GROUP'S ROW: the pair rule of the step above is built on a lifelong cluster
   // through the editor and saved through the editor's own save; the chips and the page's memory of the server's words are cleared, ANOTHER
   // cluster is charted and the saved strategy added before the server has said what its lines are. Once it has, the two spike rows stand under
   // "this cluster" read as the highest among its members, the rule the page asks for is the saved one character for character, and its boxes
@@ -8551,14 +8591,7 @@
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value, ivWas = $("stockInterval").value;
     try {
-      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
-      let L = null;
-      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
-      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
-      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + JSON.stringify((L.lineages || []).length)); }
-      _dockOpen.chart = true;
-      const chartOn = async l => { chartGroupAvg(tickerOf(l.name), Object.assign({}, g, { id: l.id, as_of: L.b }), "suite"); await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000); };
-      await chartOn(lin);
+      const C = await onLifelong({ over: "1Y", members: 3, most: 8, whole: true, apart: true });
       const words = o => o.textContent.replace(/\s+/g, " ").trim();
       const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => words(o2) === w || words(o2).startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(words).slice(0, 40).join(" | ")); } return o; };
       const choose = (sel, w) => { const o = byWords(sel, w); $(sel).value = o.value; $(sel).dispatchEvent(new Event("change")); flush(); return o; };
@@ -8615,7 +8648,7 @@
       activeInds.splice(n0); _ruleEdId = null; flush();
       for (const k of Object.keys(_vocab)) { delete _vocab[k]; }
       _vocabAsked.clear();
-      const others_ = (L.lineages || []).filter(x => x.id !== lin.id && (x.members == null || x.members.length >= 3));
+      const others_ = C.all.slice(1);                     // the others that meet the need, in its order
       const tried = [];
       let d = null, D = null, why = "", took = null;
       const read = wantRes => {                             // the reply at the chart's own size: the rule's boxes, and the key it was asked by
@@ -8632,7 +8665,7 @@
       const seen = D_ => { const Ls = D_.R.filter(x => x.side === "long"), Ss = D_.R.filter(x => x.side === "short"), at = new Set(Ls.map(x => x.a)); return { longs: Ls.length, shorts: Ss.length, pairs: Ss.filter(x => at.has(x.a)).length }; };   // pairs: a short that opens at the candle a long opens at (one condition, both sides)
       const rule64 = sp => { const m = /^rule:(.*)$/.exec(String(sp)); return m ? canon(JSON.parse(atob(m[1].replace(/-/g, "+").replace(/_/g, "/")))) : null; };   // a rule's key is its text in base 64: the same rule whatever order its parts were written in
       for (const cand of others_.slice(0, 8)) {
-        await chartOn(cand);
+        await chartLifelong(C, cand);
         choose("stockInterval", SIZES[0]); flush();
         d = addSaved(SAVE);
         const atOnce = d.rule.buy[0].while[0].member === true;   // before the server's word: whatever it is, it is not the final word
@@ -8666,7 +8699,7 @@
       const specSame = !!rule64(storedSpec) && runs.every(x => rule64(x.spR) === rule64(storedSpec)), edited = savedEdited(d);
       const boxesOk = runs.every(x => x.longs >= 1 && x.shorts >= 1 && x.pairs >= 1);
       ok = spikesOk && memberRows.every(Boolean) && specSame && !edited && boxesOk;
-      note = "saved on NXPI's cluster, loaded on " + tickerOf(took.cand.name) + "'s (tried " + tried.join(", ") + ") · the row's reading at once (before the server's word) member " + took.atOnce + " · the spike rows " + JSON.stringify(spikes)
+      note = C.said + " · saved there, loaded on " + tickerOf(took.cand.name) + "'s (tried " + tried.join(", ") + ") · the row's reading at once (before the server's word) member " + took.atOnce + " · the spike rows " + JSON.stringify(spikes)
         + " · the rows beside them the member's " + JSON.stringify(memberRows) + " · the rule asked is the saved one " + specSame + " (" + JSON.stringify(runs.map(x => rule64(x.spR) === rule64(storedSpec))) + "), edited " + edited + (specSame ? "" : " · saved " + String(storedSpec).slice(0, 700) + " · asked " + String(runs[0].spR).slice(0, 700))
         + " · boxes " + runs.map(x => x.res + ": " + x.longs + " long / " + x.shorts + " short, " + x.pairs + " shorts open where a long opens").join(" · ");
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
@@ -8690,18 +8723,11 @@
     log(ok, NAME, note);
   });
 
-  const onNxpiPair = async (NAME, check) => {      // THE PAIR ON NXPI'S CLUSTER, built through the editor and run at the two chart sizes: its served boxes, the legs and the position's value by hand from them; `check` asserts on what is read
+  const onPair = async (NAME, check) => {      // THE PAIR ON A LIFELONG CLUSTER, built through the editor and run at the two chart sizes: its served boxes, the legs and the position's value by hand from them; `check` asserts on what is read
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value, ivWas = $("stockInterval").value;
     try {
-      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
-      let L = null;
-      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
-      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
-      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + JSON.stringify((L.lineages || []).length)); }
-      _dockOpen.chart = true;
-      chartGroupAvg("NXPI", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
-      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const C = await onLifelong({ over: "1Y", members: 3, most: 8, whole: true, apart: true });
       const words = o => o.textContent.replace(/\s+/g, " ").trim();
       const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => words(o2) === w || words(o2).startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(words).slice(0, 40).join(" | ")); } return o; };
       const choose = (sel, w) => { const o = byWords(sel, w); $(sel).value = o.value; $(sel).dispatchEvent(new Event("change")); flush(); return o; };
@@ -8787,12 +8813,8 @@
         if (!runs.length) { await until(() => { paint(); return [...document.querySelectorAll("#priceChart rect.tbox")].length > 0; }, 30000); hatched = [...document.querySelectorAll("#priceChart rect.tbox")].filter(x => /hatch/.test(x.getAttribute("fill") || "")).length; }   // ON THE CHART: a short box drawn as a short is drawn, hatched
         runs.push(g_);
       }
-      const D = runs[0], ids = D.V.map(x => x.id), V = Object.fromEntries(D.V.map(x => [x.id, x.arr])), Q = Object.fromEntries(D.Q.map(x => [x.id, x.arr])), n = D.cs.length;
-      const top = ids.map(() => new Array(n).fill(null)), bot = ids.map(() => new Array(n).fill(null));
-      for (let i = 0; i < n; i++) {
-        const here = ids.filter(id => Q[id] && Q[id][i] != null && V[id][i] != null);
-        ids.forEach((id, j) => { if (!here.includes(id)) { return; } top[j][i] = 1 + here.filter(q => V[q][i] > V[id][i]).length; bot[j][i] = 1 + here.filter(q => V[q][i] < V[id][i]).length; });
-      }
+      const D = runs[0], ids = D.V.map(x => x.id), V = Object.fromEntries(D.V.map(x => [x.id, x.arr])), n = D.cs.length;
+      const P = await placesByHand(C, D.cs, V, { sma: 12, ret: 21 }, 0, n - 1), top = ids.map(id => D.cs.map((_c, i) => P.top(i, id))), bot = ids.map(id => D.cs.map((_c, i) => P.bottom(i, id)));
       // THE LEGS from the served boxes (a = the candle whose open filled it, b = the candle whose open it left at; a box still open has no b) and each member's own candles
       const cand = {};
       for (const id of ids) { const cj = await (await fetch("/candles?ticker=" + encodeURIComponent(id) + "&res=" + SIZES[0])).json(); cand[id] = Object.fromEntries((cj.candles || []).map(c => [c.date, c])); }
@@ -8815,7 +8837,8 @@
         if (Vv < 0.9 * hi && k + 1 < n) { gbs.push(k + 1); Vv = Vv; }
       }
       const contAt = k => legs.filter(l => l.a <= k && k <= l.b).some(l => l.a < k && l.b > k);   // a leg held through the open of k (the position goes on); else what is held at k began there: a new position, 100 at its fill
-      ({ ok, note } = await check({ r, ed, said, saysShort, hatched, runs, D, ids, top, bot, n, legs, from, hand, gbs, o_, c_, eq, contAt, choose, SIZES, read, addIt }));
+      ({ ok, note } = await check({ P, r, ed, said, saysShort, hatched, runs, D, ids, top, bot, n, legs, from, hand, gbs, o_, c_, eq, contAt, choose, SIZES, read, addIt }));
+      note = C.said + ", " + P.said + " · " + note;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
       activeInds.splice(n0); _ruleEdId = edWas; flush();
@@ -8825,10 +8848,10 @@
     }
     log(ok, NAME, note);
   };
-  await step("the pair gives back as one: on NXPI's cluster the member ranked first is held long and the last short, and both leave at the open after the position's value stands 10 % below its highest since entry", async () => {
-    const NAME = "the pair gives back as one: on NXPI's cluster the member ranked first is held long and the last short, and both leave at the open after the position's value stands 10 % below its highest since entry";
-    await onNxpiPair(NAME, async X => {
-      const { r, ed, said, saysShort, hatched, runs, D, ids, top, bot, n, legs, from, hand, gbs, o_, c_, eq, contAt } = X;
+  await step("the pair gives back as one: on a lifelong cluster the member ranked first is held long and the last short, and both leave at the open after the position's value stands 10 % below its highest since entry", async () => {
+    const NAME = "the pair gives back as one: on a lifelong cluster the member ranked first is held long and the last short, and both leave at the open after the position's value stands 10 % below its highest since entry";
+    await onPair(NAME, async X => {
+      const { P, r, ed, said, saysShort, hatched, runs, D, ids, top, bot, n, legs, from, hand, gbs, o_, c_, eq, contAt } = X;
       let ok = false, note = "";
       // 1. THE VALUE: the hand's at every close where something is held, none where nothing is - read through the stretches, each over its base
       let valApart = 0, valCounted = 0;
@@ -8842,7 +8865,7 @@
       const heldAt = (id, i) => legs.some(l => l.id === id && l.a <= i && i < l.b);
       const entries = new Set(legs.filter(l => l.a >= from + 2).map(l => l.id + "@" + l.a + (l.s === 1 ? "L" : "S"))), wantIn = new Set();
       ids.forEach((id, j) => { for (let i = Math.max(from + 1, 0); i + 1 < n; i++) { const t = top[j][i], b = bot[j][i]; if (t == null || heldAt(id, i) || i + 1 < from + 2) { continue; } if (t <= 1 && !(b <= 1)) { wantIn.add(id + "@" + (i + 1) + "L"); } else if (b <= 1 && !(t <= 1)) { wantIn.add(id + "@" + (i + 1) + "S"); } } });
-      const entryApart = [...entries].filter(x => !wantIn.has(x)).concat([...wantIn].filter(x => !entries.has(x))).map(x => x.replace(/^[^@]*/, m => tickerOf(m)));
+      const entryApart = [...entries].filter(x => !wantIn.has(x)).concat([...wantIn].filter(x => !entries.has(x))).map(x => entrySaid(x, D.cs, P));
       // 4. THE OLD PANE is gone: no line "the position's value" under the chart
       paint();
       const paneWord = ![...document.querySelectorAll("svg text")].some(x => /the position's value \u00b7 /.test(x.textContent));   // the one continuous line is gone
@@ -8860,9 +8883,9 @@
   });
 
   // WHAT IS HELD TOGETHER IS A STRETCH: the same rule, the same run - the stretches, their small charts and their bands, by hand from the served boxes and the members' own candles
-  await step("what is held together is a stretch: on NXPI's cluster each stretch has its own chart from 100 and its own band", async () => {
-    const NAME = "what is held together is a stretch: on NXPI's cluster each stretch has its own chart from 100 and its own band";
-    await onNxpiPair(NAME, async X => {
+  await step("what is held together is a stretch: on a lifelong cluster each stretch has its own chart from 100 and its own band", async () => {
+    const NAME = "what is held together is a stretch: on a lifelong cluster each stretch has its own chart from 100 and its own band";
+    await onPair(NAME, async X => {
       const { r, runs, D, legs, from, hand, n, o_, c_, eq, contAt, choose, SIZES, read } = X;
       let ok = false, note = "";
       const mergeWas = _stripMerge;
@@ -8984,14 +9007,15 @@
           });
           if (!stPane.querySelector("text.st100")) { paneBad.push("no 100 at the right axis"); }
         }
-        // 3c. A RESULT THAT DOES NOT FIT, MADE: one stretch (the open one, else the widest frame) is brought, by views to the same last day, to a frame whose room lies between the drawn lengths of two of its result's wordings - for each wording, just too narrow for it and wide enough for the next (or for nothing) - the view's trading days chosen from the frame's measured width; in every view, every frame's texts are the longest wordings that fit and lie inside it. The view is put back.
-        const fitCase = { views: [], bad: [], cases: [] };
+        // 3c. A RESULT THAT DOES NOT FIT, MADE: for each wording of the results in view, the stretch whose frame is nearest to it (how long any one stretch lasted is the market's) is brought, by views to the same last day, to a frame whose room lies between the drawn lengths of two of its result's wordings - for each wording, just too narrow for it and wide enough for the next (or for nothing) - the view's trading days chosen from the frame's measured width; in every view, every frame's texts are the longest wordings that fit and lie inside it. The view is put back.
+        const fitCase = { views: [], bad: [], cases: [], made: 0 };
         {
           const viewWas = { ...view }, k1 = dates.length - 1, start0 = W.bv.starts[W.a];
           let k0 = Math.max(0, _calT.pre.findIndex(m => m >= start0));
           const widthOf = g => +g.querySelector("rect.stframe").getAttribute("width");
-          const target = () => { const gs3 = [...document.querySelectorAll("g.stretch")]; return gs3.find(g => g.dataset.open === "1") || gs3.sort((p, q) => widthOf(q) - widthOf(p))[0] || null; };
           const lens = g => { const rs = g.querySelector("text.stresult"), was = rs.textContent, L = resWords(g).map(x => { rs.textContent = x; return rs.getComputedTextLength(); }); rs.textContent = was; return L; };   // each wording's drawn length, longest first
+          const roomFor = (g, after) => { const L = lens(g), j = L.length - 1 - after; return j < 0 ? null : { g, j, hi: L[j], lo: j + 1 < L.length ? L[j + 1] : 0, fw: widthOf(g) }; };   // the room just too narrow for the wording with `after` shorter ones past it, wide enough for the next (or for nothing)
+          const target = after => { const far = x => Math.abs(Math.log((x.fw + 2) / ((x.lo + x.hi) / 2 + 8))); return [...document.querySelectorAll("g.stretch")].map(g => roomFor(g, after)).filter(Boolean).sort((p, q) => far(p) - far(q))[0] || null; };
           const judge = () => {
             const gs3 = [...document.querySelectorAll("g.stretch")], at = (k1 - k0 + 1) + " days";
             fitCase.views.push(at + ": " + gs3.length + " frames");
@@ -9008,20 +9032,22 @@
           };
           try {
             judge();
-            const g0 = target(), m = g0 ? resWords(g0).length : 0;
-            for (let j = 0; j < m; j++) {           // the room just too narrow for wording j, wide enough for wording j + 1 (nothing past the last)
-              let got = null, tries = 0;
+            const m = Math.max(0, ...[...document.querySelectorAll("g.stretch")].map(g => resWords(g).length));
+            for (let after = m - 1; after >= 0; after--) {   // each wording, the longest first: the one with a shorter one past it, then the last
+              let got = null, wide = null, tries = 0;
               while (!got && tries < 6) {
                 tries += 1;
-                const g = target(); if (!g) { break; }
-                const L = lens(g), hi = L[j], lo = j + 1 < L.length ? L[j + 1] : 0, fw = widthOf(g), room = fw - 6;
-                if (room >= lo && room < hi) { judge(); const rs = g.querySelector("text.stresult").textContent, want = j + 1 < L.length ? resWords(g)[j + 1] : ""; got = (k1 - k0 + 1) + " days: '" + resWords(g)[j] + "' (" + hi.toFixed(1) + " px) in a room of " + room.toFixed(1) + " px shown '" + rs + "'" + (rs === want ? "" : " NOT '" + want + "'"); if (rs !== want) { fitCase.bad.push(got); } break; }
+                const T = target(after); if (!T) { break; }
+                const { g, j, hi, lo, fw } = T, room = fw - 6;
+                if (room >= lo && room < hi) { judge(); const rs = g.querySelector("text.stresult").textContent, want = after ? resWords(g)[j + 1] : ""; got = (k1 - k0 + 1) + " days: '" + resWords(g)[j] + "' (" + hi.toFixed(1) + " px) in a room of " + room.toFixed(1) + " px shown '" + rs + "'" + (rs === want ? "" : " NOT '" + want + "'"); if (rs !== want) { fitCase.bad.push(got); } break; }
+                if (k0 === 0 && room >= hi) { wide = "the wording '" + resWords(g)[j] + "' (" + hi.toFixed(1) + " px) fits at every view: all " + (k1 + 1) + " days leave its stretch a room of " + room.toFixed(1) + " px"; break; }   // a stretch that lasted so long has no view too narrow for it: nothing to judge, said
                 const span = k1 - k0 + 1, next = Math.max(1, Math.min(k1 + 1, Math.round(span * (fw + 2) / ((lo + hi) / 2 + 6 + 2))));   // a frame's width and its 2 px of margin shrink as the view's days grow: the days that put its room midway between the two lengths
                 if (next === span) { break; }
                 if (!(await goTo(k1 - next + 1))) { fitCase.bad.push("the view of " + next + " days was not drawn with its stretches"); break; }
               }
-              fitCase.cases.push(got || "wording " + j + " never just too narrow (" + tries + " views)");
-              if (!got) { fitCase.bad.push("no view made the frame just too narrow for wording " + j); }
+              if (got) { fitCase.made += 1; }
+              fitCase.cases.push(got || wide || "the wording with " + after + " shorter never just too narrow (" + tries + " views)");
+              if (!got && !wide) { fitCase.bad.push("no view made a frame just too narrow for the wording with " + after + " shorter"); }
             }
             if (!m) { fitCase.bad.push("no stretch to bring"); }
           } finally {
@@ -9030,7 +9056,7 @@
             if (!back) { fitCase.bad.push("the view was not drawn again as it was"); }
           }
         }
-        const fitOk = fitCase.cases.length > 0 && !fitCase.bad.length;
+        const fitOk = fitCase.made > 0 && !fitCase.bad.length;
         const paneWord = [...document.querySelectorAll("svg text.stword")].some(x => x.textContent === "what is held together, each stretch on its own from 100");
         const oldLine = ![...document.querySelectorAll("svg text")].some(x => /the position's value · /.test(x.textContent)) && ![...document.querySelectorAll("svg path.stline")].some(p2 => (p2.getAttribute("d").match(/M/g) || []).length > 1);
         // 4. THE STRIP: the rule's row has one band for each stretch (streaks off) with its result above, its total the product, no "held by" text
@@ -9134,9 +9160,9 @@
   });
 
   // THE COLOUR OF A STRETCH'S SMALL CHART IS CUT BY ITS OWN FRAME: two rules on one cluster's chart make two stretch panes; in every stretch of both, a point between its line and its 100, near its left end and near its right end, is covered by that stretch's own colour
-  await step("the colour of a stretch's small chart is cut by its own frame: with two rules on NXPI's cluster every stretch of both panes is coloured over its whole width", async () => {
-    const NAME = "the colour of a stretch's small chart is cut by its own frame: with two rules on NXPI's cluster every stretch of both panes is coloured over its whole width";
-    await onNxpiPair(NAME, async X => {
+  await step("the colour of a stretch's small chart is cut by its own frame: with two rules on a lifelong cluster every stretch of both panes is coloured over its whole width", async () => {
+    const NAME = "the colour of a stretch's small chart is cut by its own frame: with two rules on a lifelong cluster every stretch of both panes is coloured over its whole width";
+    await onPair(NAME, async X => {
       const { r, choose, SIZES, addIt } = X;
       let ok = false, note = "";
       choose("stockInterval", SIZES[0]);
@@ -9184,21 +9210,14 @@
   });
 
 
-  // A PAIR OPENS TOGETHER AND ENDS TOGETHER (the owner's pair): on NXPI's cluster the member ranked first is bought and the one ranked last sold
+  // A PAIR OPENS TOGETHER AND ENDS TOGETHER (the owner's pair): on a lifelong cluster the member ranked first is bought and the one ranked last sold
   // short at the one open, only while this cluster's position holds no name; nothing is added while the pair is held; both leave by the pair's value.
-  await step("a pair opens together and ends together: on NXPI's cluster one long and one short at a time", async () => {
-    const NAME = "a pair opens together and ends together: on NXPI's cluster one long and one short at a time";
+  await step("a pair opens together and ends together: on a lifelong cluster one long and one short at a time", async () => {
+    const NAME = "a pair opens together and ends together: on a lifelong cluster one long and one short at a time";
     let ok = false, note = "";
     const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value, ivWas = $("stockInterval").value;
     try {
-      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
-      let L = null;
-      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
-      const lin = (L.lineages || []).find(x => x.name === ID.NXPI);
-      if (!lin) { throw new Error("no lifelong cluster named by NXPI in the clustering: " + JSON.stringify((L.lineages || []).length)); }
-      _dockOpen.chart = true;
-      chartGroupAvg("NXPI", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
-      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const C = await onLifelong({ over: "1Y", members: 3, most: 8, whole: true, apart: true });
       const words = o => o.textContent.replace(/\s+/g, " ").trim();
       const byWords = (sel, w) => { const o = [...$(sel).options].find(o2 => words(o2) === w || words(o2).startsWith(w + " - ")); if (!o) { throw new Error("no entry '" + w + "' in " + sel + ": " + [...$(sel).options].map(words).slice(0, 40).join(" | ")); } return o; };
       const choose = (sel, w) => { const o = byWords(sel, w); $(sel).value = o.value; $(sel).dispatchEvent(new Event("change")); flush(); return o; };
@@ -9278,12 +9297,8 @@
       await until(() => { paint(); try { D = read(); } catch (e) { D = { err: e && e.message || String(e) }; } return !!D; }, 180000);
       if (!D) { throw new Error("no reply read in 180 s: " + why); }
       if (D.err) { throw new Error(D.err); }
-      const ids = D.V.map(x => x.id), V = Object.fromEntries(D.V.map(x => [x.id, x.arr])), Q = Object.fromEntries(D.Q.map(x => [x.id, x.arr])), n = D.cs.length;
-      const top = ids.map(() => new Array(n).fill(null)), bot = ids.map(() => new Array(n).fill(null));
-      for (let i = 0; i < n; i++) {
-        const here = ids.filter(id => Q[id] && Q[id][i] != null && V[id][i] != null);
-        ids.forEach((id, j) => { if (!here.includes(id)) { return; } top[j][i] = 1 + here.filter(q => V[q][i] > V[id][i]).length; bot[j][i] = 1 + here.filter(q => V[q][i] < V[id][i]).length; });
-      }
+      const ids = D.V.map(x => x.id), V = Object.fromEntries(D.V.map(x => [x.id, x.arr])), n = D.cs.length;
+      const P = await placesByHand(C, D.cs, V, { sma: 12, ret: 21 }, 0, n - 1), top = ids.map(id => D.cs.map((_c, i) => P.top(i, id))), bot = ids.map(id => D.cs.map((_c, i) => P.bottom(i, id)));
       // THE LEGS from the served boxes (a = the candle whose open filled it, b = the candle whose open it left at) and each member's own candles
       const cand = {};
       for (const id of ids) { const cj = await (await fetch("/candles?ticker=" + encodeURIComponent(id) + "&res=" + SIZE)).json(); cand[id] = Object.fromEntries((cj.candles || []).map(c => [c.date, c])); }
@@ -9315,9 +9330,9 @@
         if (!flatAt(i) || i + 1 < from + 2) { continue; }
         ids.forEach((id, j) => { const t = top[j][i], b = bot[j][i]; if (t == null) { return; } if (t <= 1 && !(b <= 1)) { wantIn.add(id + "@" + (i + 1) + "L"); } else if (b <= 1 && !(t <= 1)) { wantIn.add(id + "@" + (i + 1) + "S"); } });
       }
-      const entryApart = [...entries].filter(x => !wantIn.has(x)).concat([...wantIn].filter(x => !entries.has(x))).map(x => x.replace(/^[^@]*/, m => tickerOf(m)));
+      const entryApart = [...entries].filter(x => !wantIn.has(x)).concat([...wantIn].filter(x => !entries.has(x))).map(x => entrySaid(x, D.cs, P));
       ok = /names held/.test(said) && /sells short/.test(said) && /buys back all that is short/.test(said) && pairs.length > 2 && badCount.length === 0 && lonely.length === 0 && wrongLeave.length === 0 && entryApart.length === 0 && entries.size >= 4;
-      note = "the rule: " + said + " · " + ids.length + " members, " + pairs.length + " pairs in the view · candles with other than one long and one short or none " + JSON.stringify(badCount.slice(0, 4)) + " · pairs not filled and left at one open each " + JSON.stringify(lonely.slice(0, 4))
+      note = C.said + ", " + P.said + " · the rule: " + said + " · " + ids.length + " members, " + pairs.length + " pairs in the view · candles with other than one long and one short or none " + JSON.stringify(badCount.slice(0, 4)) + " · pairs not filled and left at one open each " + JSON.stringify(lonely.slice(0, 4))
         + " · pairs leaving off the hand's give-back " + JSON.stringify(wrongLeave.slice(0, 4)) + " · entries apart from the hand " + JSON.stringify(entryApart.slice(0, 6)) + " of " + entries.size;
     } catch (e) { note = "THREW: " + (e && e.message || e) + " · " + note; }
     finally {
@@ -9471,14 +9486,7 @@
     const n0 = activeInds.length, tkWas = selectedTicker, chartWas = _dockOpen.chart, typeWas = $("indType").value, edWas = _ruleEdId, perWas = $("indPeriod").value, onWas = $("indOn").value, sresWas = $("indSres").value;
     let back = null;
     try {
-      const g = { kind: "lineage", set: "sp500macro", window: "all", res: "1D", cadence: "1M" };
-      let L = null;
-      for (let k = 0; k < 60; k++) { L = await (await fetch("/lineages?set=" + g.set + "&b=" + _calT.post[dates.length - 1] + "&win=" + g.window + "&res=" + g.res + "&cad=" + g.cadence)).json(); if (!L.computing) { break; } await new Promise(r => setTimeout(r, 2000)); }
-      const lin = (L.lineages || []).find(x => x.name === ID.GLW);
-      if (!lin) { throw new Error("no lifelong cluster named by GLW in the clustering: " + JSON.stringify((L.lineages || []).length)); }
-      _dockOpen.chart = true;
-      chartGroupAvg("GLW", Object.assign({}, g, { id: lin.id, as_of: L.b }), "suite");
-      await until(() => { flush(); return !!servedGroup(selectedTicker); }, 60000);
+      const C = await onLifelong({ over: "1Y", members: 3, whole: true });
       click(periodBtn("1Y")); flush();
       await until(() => !!_subjects && !!_machines.place, 15000);
       const pick = k => { $("indType").value = k; $("indType").dispatchEvent(new Event("change")); flush(); };
@@ -9496,19 +9504,19 @@
       };
       await until(() => { paint(); got = read(); return !!got; }, 300000);
       const { W, sp, G, P } = got, ids = G.map(x => x.id), g_ = Object.fromEntries(G.map(x => [x.id, x])), p_ = Object.fromEntries(P.map(x => [x.id, x]));
+      const H = await placesByHand(C, Array.from({ length: W.b + 1 }, (_, t) => { const [t0_, t1_] = slotMs(W.bv, t); return { t: t0_, tEnd: t1_ }; }), Object.fromEntries(G.map(x => [x.id, x.arr])), { sma: 1, ret: 21 }, W.a, W.b);
       let candles = 0, wrong = 0, ties = [0, 0], ends = null;
       for (let t = W.a; t <= W.b; t++) {
-        const here = ids.filter(id => p_[id] && p_[id].arr[t] != null);
+        const here = [...H.held[t].keys()];
+        wrong += ids.filter(id => ((p_[id] || { arr: [] }).arr[t] ?? null) !== H.top(t, id)).length;
         if (here.length < 2) { continue; }
         candles++;
-        const v = id => g_[id].arr[t], top = id => 1 + here.filter(q => v(q) > v(id)).length, bot = id => 1 + here.filter(q => v(q) < v(id)).length;
-        wrong += here.filter(id => v(id) == null || p_[id].arr[t] !== top(id)).length;
-        const t1 = here.filter(id => top(id) === 1), b1 = here.filter(id => bot(id) === 1);
+        const t1 = here.filter(id => H.top(t, id) === 1), b1 = here.filter(id => H.bottom(t, id) === 1);
         ties[0] += t1.length > 1 ? 1 : 0; ties[1] += b1.length > 1 ? 1 : 0;
         ends = { t, top: t1, bottom: b1 };
       }
-      const groupOk = ids.length >= 3 && candles > 100 && wrong === 0 && !!ends && ends.top.length >= 1 && ends.bottom.length >= 1 && !ends.top.some(id => ends.bottom.includes(id));
-      note = "on the cluster's chart " + JSON.stringify(sp) + " · members " + ids.map(tickerOf).join(" ") + " · " + candles + " candles with ranks, each 1 + those larger: " + wrong + " wrong · ties for first at the top on " + ties[0] + ", at the bottom on " + ties[1] + " candles"
+      const groupOk = ids.length >= 3 && candles > 100 && wrong === 0 && H.apart.length === 0 && !!ends && ends.top.length >= 1 && ends.bottom.length >= 1 && !ends.top.some(id => ends.bottom.includes(id));
+      note = C.said + ", " + H.said + " · on its chart " + JSON.stringify(sp) + " · members " + ids.map(tickerOf).join(" ") + " · " + candles + " candles with ranks, each 1 + those larger: " + wrong + " wrong · ties for first at the top on " + ties[0] + ", at the bottom on " + ties[1] + " candles"
         + " · at the last candle first from the top " + (ends ? ends.top.map(tickerOf).join(" ") : "-") + ", from the bottom " + (ends ? ends.bottom.map(tickerOf).join(" ") : "-") + " " + groupOk;
       // ON A NAME'S CHART: [its rank inside its cluster] [is within the bottom] [1] beside [is within the top] [1], through the add row and the editor
       back = await stage({ chart: ID.GLW });
