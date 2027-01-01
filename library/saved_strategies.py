@@ -38,7 +38,7 @@ def _path(path):
 NAME_MOST = 80                                  # A SAVED STRATEGY'S NAME: at most this many characters - said at the editor's name box (served beside the store's listing)
 
 
-def _name(name):
+def named(name):
     n = (name or "").strip()
     if not n or len(n) > NAME_MOST:
         raise ValueError("a saved strategy is named: 1 to %d characters (got %r)" % (NAME_MOST, name))
@@ -119,7 +119,7 @@ def unwritten(path=None):
 
 def save(name, recipe, path=None, *, machine):
     """Saved into the file of whose ask it is (`machine`: the server's reading of the ask) - the user's file is never written on the machine's ask."""
-    n = _name(name)
+    n = named(name)
     recipe = written(recipe) if isinstance(recipe, dict) else recipe
     rule = recipe.get("rule") if isinstance(recipe, dict) else None
     if not isinstance(rule, dict) or not isinstance(rule.get("buy"), list) or not isinstance(rule.get("sell"), list):
@@ -145,7 +145,7 @@ def save(name, recipe, path=None, *, machine):
 
 def delete(name, path=None, *, machine):
     """The machine deletes only its own; the user deletes either (it is the user's list). A strategy something kept names is not deleted, whoever asks."""
-    n = _name(name)
+    n = named(name)
     with fileio.folder_lock(_path(path)):
         user_p, by_user, machine_p, by_machine = _halves(path)
         if n not in by_user and n not in by_machine:

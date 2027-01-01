@@ -55,7 +55,7 @@ def _path(path):
     return paths.MIXES if path is None else path
 
 
-def _name(name):
+def named(name):
     n = (name or "").strip()
     if not n or len(n) > 80:
         raise ValueError("a saved mix is named: 1 to 80 characters (got %r)" % name)
@@ -117,7 +117,7 @@ def _sleeves_saved(m):
 
 
 def save(name, m, path=None):
-    n = _name(name)
+    n = named(name)
     check(m)
     with fileio.folder_lock(_path(path)):                     # ONE WRITER AT A TIME (2026-11-10): every server on the machine's data saves to the one list
         _sleeves_saved(m)
@@ -128,7 +128,7 @@ def save(name, m, path=None):
 
 
 def delete(name, path=None):
-    n = _name(name)
+    n = named(name)
     with fileio.folder_lock(_path(path)):
         got = every(path)
         if n not in got:
@@ -142,7 +142,7 @@ def delete(name, path=None):
 def rename(old, new, m, path=None):
     """THE MIX MOVES TO ITS NEW NAME (2026-10-25: a save under a new name had kept the old one beside it): the edited content
     under the new name, the old name gone, one write; a new name already taken, or an old name not saved, refused by name."""
-    o, n = _name(old), _name(new)
+    o, n = named(old), named(new)
     check(m)
     with fileio.folder_lock(_path(path)):
         _sleeves_saved(m)

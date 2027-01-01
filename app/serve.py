@@ -2114,6 +2114,14 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
                 self.send_header("Content-Length", "0")    # a kept connection: every reply states its length
                 self.end_headers()
                 return
+            if self.asker != asker.OWN:
+                from urllib.parse import urlparse, parse_qs
+                import books as _B
+                try:
+                    _B.refuse_if_read(made.changes(parse_qs(urlparse(self.path).query)))
+                except ValueError as ex:
+                    self._reply(json.dumps({"error": str(ex)}).encode(), code=400)
+                    return
             made.make(self)
 
     def _landing(self):
@@ -3591,30 +3599,56 @@ READS = {
 ANSWERING = "the release answering"          # what a page says of itself, taken whatever the page's version
 PAGES_RELEASE = "the page's release"         # the page's own work, where it runs (every read goes there too)
 CURRENT = "the current version's alone"      # a write of the store or the machine: from another version's page, never made (the page reloads)
-Write = collections.namedtuple("Write", "make goes read askers")   # make: the Handler's method that makes the change; goes: where another version's page's write goes; read: whether the route's name is also a read (GET)
+Write = collections.namedtuple("Write", "make goes read askers changes")   # make: the Handler's method that makes the change; goes: where another version's page's write goes; read: whether the route's name is also a read (GET); changes: below
+
+
+# WHAT A BOOK TRADES BY IS CHANGED ON THIS COMPUTER ALONE. A write a device may ask states the saved things its words name - (kind, name), the
+# name as its store writes it, a rename's both - and a device's is refused at do_POST when a book reads one of them (books.refuse_if_read: the
+# books layer's own fact). A write that is this computer's alone states None: it is never asked.
+def _changes_saved(q):
+    import saved_strategies as _ss
+    return [("strategy", _ss.named((q.get("name") or [""])[0]))]
+
+
+def _changes_line(q):
+    return [("line", (q.get("key") or [""])[0])]
+
+
+def _changes_mix(q):
+    import mix as _mix
+    return [("mix", _mix.named((q.get(w) or [""])[0])) for w in ("name", "from") if w == "name" or w in q]
+
+
+def _changes_nothing_saved(q):
+    return []
+
+
 WRITES = {
-    "/landing": Write(Handler._landing, CURRENT, False, asker.THIS_COMPUTER),                 # the supervisor's: the port between two versions
-    "/ring/video": Write(Handler._write_ring_video, CURRENT, True, asker.THIS_COMPUTER),      # the machine's recorder's screen segment (read back by GET)
-    "/ring": Write(Handler._write_ring, ANSWERING, True, asker.THIS_COMPUTER),                # a frame the page recorded of itself (read back by GET)
-    "/bye": Write(Handler._write_bye, ANSWERING, False, asker.THIS_COMPUTER),                 # the page's goodbye: the exit fuse armed
-    "/cancel": Write(Handler._write_cancel, PAGES_RELEASE, False, asker.A_DEVICE_TOO),        # a job stopped (the task system's cancel)
-    "/admin/relaunch": Write(Handler._write_relaunch, CURRENT, False, asker.THIS_COMPUTER),   # the machine restarted
-    "/account/cmd": Write(Handler._write_account_cmd, CURRENT, False, asker.THIS_COMPUTER),   # a command for the account layer
-    "/books/new": Write(Handler._write_books_new, CURRENT, False, asker.THIS_COMPUTER),       # a book written
-    "/books/cmd": Write(Handler._write_books_cmd, CURRENT, False, asker.THIS_COMPUTER),       # a command for the trader
-    "/saved": Write(Handler._write_saved, CURRENT, True, asker.A_DEVICE_TOO),                 # a saved strategy saved or deleted (the list read by GET)
-    "/lines": Write(Handler._write_lines, CURRENT, True, asker.A_DEVICE_TOO),                 # a saved line saved or deleted (the lines read by GET)
-    "/mixes": Write(Handler._write_mixes, CURRENT, True, asker.A_DEVICE_TOO),                 # a saved mix saved, renamed or deleted (the mixes read by GET)
-    "/watchlist": Write(Handler._write_watchlist, CURRENT, True, asker.THIS_COMPUTER),        # a name watched or not (the watchlist read by GET)
+    "/landing": Write(Handler._landing, CURRENT, False, asker.THIS_COMPUTER, None),                 # the supervisor's: the port between two versions
+    "/ring/video": Write(Handler._write_ring_video, CURRENT, True, asker.THIS_COMPUTER, None),      # the machine's recorder's screen segment (read back by GET)
+    "/ring": Write(Handler._write_ring, ANSWERING, True, asker.THIS_COMPUTER, None),                # a frame the page recorded of itself (read back by GET)
+    "/bye": Write(Handler._write_bye, ANSWERING, False, asker.THIS_COMPUTER, None),                 # the page's goodbye: the exit fuse armed
+    "/cancel": Write(Handler._write_cancel, PAGES_RELEASE, False, asker.A_DEVICE_TOO, _changes_nothing_saved),        # a job stopped (the task system's cancel)
+    "/admin/relaunch": Write(Handler._write_relaunch, CURRENT, False, asker.THIS_COMPUTER, None),   # the machine restarted
+    "/account/cmd": Write(Handler._write_account_cmd, CURRENT, False, asker.THIS_COMPUTER, None),   # a command for the account layer
+    "/books/new": Write(Handler._write_books_new, CURRENT, False, asker.THIS_COMPUTER, None),       # a book written
+    "/books/cmd": Write(Handler._write_books_cmd, CURRENT, False, asker.THIS_COMPUTER, None),       # a command for the trader
+    "/saved": Write(Handler._write_saved, CURRENT, True, asker.A_DEVICE_TOO, _changes_saved),                 # a saved strategy saved or deleted (the list read by GET)
+    "/lines": Write(Handler._write_lines, CURRENT, True, asker.A_DEVICE_TOO, _changes_line),                 # a saved line saved or deleted (the lines read by GET)
+    "/mixes": Write(Handler._write_mixes, CURRENT, True, asker.A_DEVICE_TOO, _changes_mix),                 # a saved mix saved, renamed or deleted (the mixes read by GET)
+    "/watchlist": Write(Handler._write_watchlist, CURRENT, True, asker.THIS_COMPUTER, None),        # a name watched or not (the watchlist read by GET)
 }
 
 
 def _stated(*tables):
-    """Every route of the tables states who it answers: some of the askers there are, this computer always among them - else the file does not load."""
+    """Every route of the tables states who it answers: some of the askers there are, this computer always among them, and every
+    write a device may ask which saved things it changes - else the file does not load."""
     for table in tables:
         for route, r in table.items():
             if asker.OWN not in r.askers or not r.askers <= set(asker.ASKERS):
                 raise TypeError("the route %s does not state who it answers: %r" % (route, r.askers))
+            if isinstance(r, Write) and r.askers != asker.THIS_COMPUTER and not callable(r.changes):
+                raise TypeError("the write %s answers a device and does not state which saved things it changes: %r" % (route, r.changes))
 
 
 _stated(MET_FIRST, READS, WRITES)
@@ -4239,6 +4273,65 @@ def _writes_selftest(chk):
         (sorted(set(READS) & set(unread)), sorted({r_ for r_, w_ in real.items() if w_.read} - set(READS)), called))
 
 
+def _read_by_books_selftest(chk):
+    """A DEVICE CHANGES NOTHING A BOOK READS, on real servers over kept work of the rig's own (books.rig_read): every way to change a thing of a
+    book's - a save, a delete, a rename onto it, away from it and onto itself - asked by a device and then by this computer."""
+    import http.client
+    from urllib.parse import urlencode
+    import books as _B
+    import lines as _lines
+    import mix as _mix
+    import saved_strategies as _ss
+    servers = []
+
+    def serve(listener):
+        srv = _Server(("127.0.0.1", 0), partial(Handler, directory=str(HERE)))
+        srv.listener = listener
+        srv.daemon_threads = True
+        Thread(target=srv.serve_forever, daemon=True).start()
+        servers.append(srv)
+        return srv.server_address[1]
+
+    def ask(port, route, body=None, **words):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        try:
+            c.request("POST", route + "?" + urlencode(words, doseq=True), body=json.dumps(body))
+            r = c.getresponse()
+            return r.status, json.loads(r.read() or b"{}").get("error")
+        finally:
+            c.close()
+    with _B.rig_read() as (home, read):
+        try:
+            device, own = serve(asker.Listener(asker.SIGNED_IN, False)), serve(asker.PLAIN)
+            files = lambda: [(home / n).read_bytes() for n in ("strategies.json", "lines.json", "mixes.json")]
+            recipe, mix_, line = _ss.every()["loose"], _mix.every()["loose mix"], {"spec": "ret:{n}(close)", "words": "the rig's", "holes": [{"hole": "n", "words": "candles", "usual": 7}]}
+            route = {"strategy": ("/saved", "name", recipe), "line": ("/lines", "key", line), "mix": ("/mixes", "name", mix_)}
+            inside = [(x, do, r_, body, {w_: x[1]}) for x in read for r_, w_, body in [route[x[0]]] for do in ("save", "delete")]
+            inside += [(("strategy", "traded"), "save", "/saved", recipe, {"name": "  traded "}), (("strategy", "traded"), "save", "/saved", recipe, {"name": ["traded", "loose"]}), (("mix", "traded mix"), "save", "/mixes", mix_, {"name": " traded mix"})]
+            inside += [(("mix", a if a in ("traded mix", "not saved yet") else b), "rename", "/mixes", mix_, {"name": a, "from": b})
+                       for a, b in (("traded mix", "traded mix"), ("traded mix", "loose mix"), ("not saved yet", "loose mix"), ("moved", "traded mix"))]
+            before, wrong = files(), []
+            for x, do, r_, body, words in inside:
+                code, why = ask(device, r_, body, do=do, **words)
+                if code != 400 or "only on the computer" not in (why or "") or not all("the book %r" % b in why for b in read[x]) or files() != before:   # the door's own words: a store's refusal says others
+                    wrong.append((x, do, words, code, why, files() == before))
+            chk("A DEVICE CHANGES NOTHING A BOOK READS: a strategy, a mix and a line a book trades by, each saved, deleted, renamed onto, away and onto itself, a name written with spaces or twice, and a name a book names before anything is saved under it "
+                "(%d asks) - each refused in words that name the book, no store's file moved" % len(inside), not wrong, wrong[:6])
+            outside = [ask(device, r_, body, do=do, **words) for r_, body, do, words in (
+                ("/saved", recipe, "save", {"name": "the device's"}), ("/saved", recipe, "save", {"name": "the device's"}), ("/saved", None, "delete", {"name": "the device's"}), ("/saved", _ss.every()["traded"], "save", {"name": "a copy of the traded"}),
+                ("/lines", line, "save", {"key": "rigs"}), ("/lines", dict(line, words="free"), "save", {"key": "free"}), ("/lines", None, "delete", {"key": "rigs"}),
+                ("/mixes", mix_, "save", {"name": "the device's"}), ("/mixes", mix_, "rename", {"name": "moved", "from": "the device's"}), ("/mixes", mix_, "rename", {"name": "moved", "from": "moved"}), ("/mixes", None, "delete", {"name": "moved"}))]
+            chk("...AND EVERYTHING ELSE IS ITS TO CHANGE: a strategy, a line and a mix no book reads, made, replaced, renamed and deleted, and a copy of a traded one under another name", all(got == (200, None) for got in outside), outside)
+            said = [ask(own, "/saved", recipe, do="save", name="traded")[0], ask(own, "/lines", dict(line, words="deep"), do="save", key="deep")[0], ask(own, "/mixes", mix_, do="save", name="traded mix")[0],
+                    ask(own, "/mixes", mix_, do="rename", name="traded mix", **{"from": "traded mix"})[0], ask(own, "/mixes", mix_, do="rename", name="not saved yet", **{"from": "loose mix"})[0]]
+            kept = [_ss.every()["traded"]["spec"] == recipe["spec"], _lines.table()["deep"]["spec"] == line["spec"], _mix.every()["traded mix"] == mix_, "not saved yet" in _mix.every()]
+            chk("THIS COMPUTER CHANGES WHAT IT CHANGED BEFORE: the same saves and renames asked here are made", said == [200] * 5 and all(kept), (said, kept))
+        finally:
+            for srv in servers:
+                srv.shutdown()
+                srv.server_close()
+
+
 def _hops_selftest(chk):
     """WHO ASKS, CARRIED ON EVERY HOP, on real servers of this process: a listener for each asker walks every route of the tables against its
     statement; a listener that reads no hop's words is sent every forged one; a hop with no word, a hop that asks for more, a compute child, a
@@ -4246,6 +4339,7 @@ def _hops_selftest(chk):
     process but the one hop, a life's stream and the process's own start."""
     import ast
     import http.client
+    import books as _B
     global _POOL
     seen, servers = [], []
 
@@ -4282,14 +4376,15 @@ def _hops_selftest(chk):
                 t[r_] = v_._replace(make=rec)
         _POOL = None
         wrong = []
-        for who, port in told.items():
-            for (method, r_), askers in stated.items():
-                for words in ((), (sent, (asker.FOR, asker.OWN), (asker.MACHINE, "1"))):   # a request as it comes, and with every word of a hop forged
-                    del seen[:]
-                    code = ask(port, method, r_ + "?rig=1", *words)[0]
-                    want = (200, [(r_, who, sent[1] if words and who == asker.OWN else None, bool(words) and who == asker.OWN)]) if who in askers else (403, [])
-                    if (code, seen) != want:
-                        wrong.append((who, method, r_, bool(words), code, list(seen)))
+        with _B.rig_read():                                     # the kept work a device's write is judged by: the rig's own
+            for who, port in told.items():
+                for (method, r_), askers in stated.items():
+                    for words in ((), (sent, (asker.FOR, asker.OWN), (asker.MACHINE, "1"))):   # a request as it comes, and with every word of a hop forged
+                        del seen[:]
+                        code = ask(port, method, r_ + "?rig=1&name=hops-rig&key=hops-rig", *words)[0]
+                        want = (200, [(r_, who, sent[1] if words and who == asker.OWN else None, bool(words) and who == asker.OWN)]) if who in askers else (403, [])
+                        if (code, seen) != want:
+                            wrong.append((who, method, r_, bool(words), code, list(seen)))
         chk("EACH ROUTE ANSWERS WHO IT STATES: every route of the tables (%d) asked at a listener for each asker, as it comes and with every word of a hop forged - the method reached knows who asks, an asker not stated is refused 403 "
             "before it; a listener for a device deletes a hop's words" % len(stated), not wrong, wrong[:6])
         alone = {r_ for (m_, r_), a_ in stated.items() if a_ == asker.THIS_COMPUTER}
@@ -4399,13 +4494,14 @@ def _hops_selftest(chk):
             srv.server_close()
     unsaid = []
     for make in (lambda: Read(Handler._read_saved), lambda: Write(Handler._write_saved, CURRENT, True), lambda: _stated({"/x": Read(Handler._read_saved, frozenset())}),
+                 lambda: _stated({"/x": Write(Handler._write_saved, CURRENT, True, asker.A_DEVICE_TOO, None)}),
                  lambda: _stated({"/x": Read(Handler._read_saved, frozenset({asker.OWN, "admin"}))})):
         try:
             make()
             unsaid.append("made")
         except TypeError:
             unsaid.append("refused")
-    chk("A ROUTE WITHOUT THE STATEMENT IS NO ENTRY: a read or a write that names no askers, names none, or names one that is no asker is refused where the table is made", unsaid == ["refused"] * 4, unsaid)
+    chk("A ROUTE WITHOUT THE STATEMENT IS NO ENTRY: a read or a write that names no askers, names none, or names one that is no asker is refused where the table is made, and so is a write a device may ask that does not say which saved things it changes", unsaid == ["refused"] * 5, unsaid)
     tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
     opens = {}
     for f in [n for c in tree.body for n in (c.body if isinstance(c, ast.ClassDef) else [c]) if isinstance(n, ast.FunctionDef)]:
@@ -4722,6 +4818,7 @@ def _selftest():
     _one_door_selftest(chk)
     _writes_selftest(chk)
     _hops_selftest(chk)
+    _read_by_books_selftest(chk)
     _owned_ask_rig(chk)
     _drops_rig(chk)
     _events_rig(chk)

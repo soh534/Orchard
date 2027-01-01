@@ -257,32 +257,41 @@ def _spec_names(x):
 
 def kept_names(path=None):
     """WHO NAMES WHAT, THE ONE READER (the construction must not be able to hold a name that resolves to nothing): every name kept in every store that can
-    carry one, as (the holder in words, what it names): ("line", key) a saved line named inside a spec, ("strategy", name) a mix's sleeve or a book trading a saved strategy, ("mix", name) a book trading a saved mix.
+    carry one, as (the holder, what it names), each by its kind and its name: ("line", key), ("strategy", name), ("mix", name), ("book", name) - a saved line is
+    named inside a spec, a saved strategy by a mix's sleeve or a book, a saved mix by a book.
     The stores: the saved lines, the saved strategies, the saved mixes, the books."""
     import books as BK
     import mix as MX
     import saved_strategies as SS
     for k, r in table(path).items():
         for name in _NAMES.findall(r["spec"]):
-            yield "the saved line %r" % r["words"], ("line", name)
+            yield ("line", k), ("line", name)
     for name, recipe in SS.every().items():
         for key in _spec_names(recipe):
-            yield "the saved strategy %r" % name, ("line", key)
+            yield ("strategy", name), ("line", key)
     for name, m in MX.every().items():
         for sl in m.get("sleeves") or ():
-            yield "the mix %r" % name, ("strategy", sl.get("name"))
+            yield ("mix", name), ("strategy", sl.get("name"))
     for book, rule in BK.book_rules():
         for key in _spec_names(rule):
-            yield "the book %r" % book, ("line", key)
+            yield ("book", book), ("line", key)
         if str(rule).startswith(BK.MIX_RULE):
-            yield "the book %r" % book, ("mix", str(rule)[len(BK.MIX_RULE):])
+            yield ("book", book), ("mix", str(rule)[len(BK.MIX_RULE):])
         if str(rule).startswith(BK.SAVED_RULE):
-            yield "the book %r" % book, ("strategy", str(rule)[len(BK.SAVED_RULE):])
+            yield ("book", book), ("strategy", str(rule)[len(BK.SAVED_RULE):])
+
+
+KIND_WORDS = {"line": "the saved line %r", "strategy": "the saved strategy %r", "mix": "the mix %r", "book": "the book %r"}
+
+
+def in_words(kind, name, path=None):
+    """A kept thing by its own name: a saved line by its words (by its key where the store holds none)."""
+    return KIND_WORDS[kind] % (table(path).get(name, {}).get("words", name) if kind == "line" else name)
 
 
 def named_by(kind, name, path=None):
     """Who names this definition, each once, in words: [] when none does."""
-    return sorted({who for who, what in kept_names(path) if what == (kind, name)})
+    return sorted({in_words(*who, path) for who, what in kept_names(path) if what == (kind, name)})
 
 
 def refuse_if_named(kind, name, words, path=None, how="change those first"):

@@ -13,6 +13,7 @@ The DEFINITIONS live in git (books/<name>.json, validated here, unknown keys ref
 .local/state/books/<name>/ as an append-only ledger and its snapshot (library/ledger.py). Nothing here does I/O beyond reading a
 definition; the trader (app/trader.py) is the only caller with a clock and a broker. The records below are the vocabulary every
 layer speaks; they serialise as plain dicts (the ledger is JSON lines)."""
+import contextlib
 import json
 import os
 from dataclasses import dataclass, field, asdict
@@ -340,6 +341,33 @@ def book_rules(path=None):
         if fn.endswith(".json"):
             d = fileio.read_json(os.path.join(folder, fn))
             yield str(d.get("name") or fn[:-5]), d.get("rule")
+
+
+def readers(kind, name):
+    """THE BOOKS THAT READ A SAVED THING ("strategy", "mix" or "line", by its name), by their names: a book reads what its rule names, what that
+    names, and so on, each found by name whenever it is read - so this is who names what (lines.kept_names, the one reader of it) followed
+    from the thing to the books. A name nothing is saved under is read as well: what is saved there next is what the book trades. Every book
+    with a file is a reader, a paused or a removed one too: the trader checks each of them at every round (load)."""
+    import lines
+    held = {}
+    for who, what in lines.kept_names():
+        held.setdefault(what, set()).add(who)
+    seen, todo = {(kind, name)}, [(kind, name)]
+    while todo:
+        new = held.get(todo.pop(), set()) - seen
+        seen |= new
+        todo.extend(new)
+    return sorted(n for k, n in seen if k == "book")
+
+
+def refuse_if_read(things):
+    """A change to any of `things` ([(kind, name)]) that a book reads, refused in words naming the thing and the books."""
+    import lines
+    for kind, name in things:
+        by = readers(kind, name)
+        if by:
+            raise ValueError("%s is what %s trades by: it is changed only on the computer Orchard runs on - a copy of it under another name is yours to change"
+                             % (lines.in_words(kind, name), " and ".join(lines.in_words("book", b) for b in by)))
 
 
 def fill_books(old, new, named, saved=None):
@@ -674,6 +702,7 @@ def _selftest():
     for nm_, r_ in rig_saved().items():
         _ss.save(nm_, r_, machine=False)
     try:
+        _readers_rig(chk)
         ok = _rigs(chk) and ok
     finally:
         _ss.PATH = was_saved
@@ -696,6 +725,72 @@ def rig_saved():
     return {"turn": rec(rig_turn("swingswig:2~s/1D")), "turn weekly": rec(rig_turn("swingsclwig20:4~s/1W")), "turn closes weekly 2": rec(rig_turn("swingsclwig20:2~s/1W")),
             "turn at the close": rec(rig_turn("swingswig:2~s/1D", "at_close", "at_close")), "turn short": rec(short_), "turn on the chart's candles": rec(rig_turn("swingswig:2")),
             "turn on a universe": rec(dict(rig_turn("swingswig:2~s/1D"), universe={"list": ["ACME@2018-01-02"]}, slots=1))}
+
+
+@contextlib.contextmanager
+def rig_read():
+    """THE RIGS' KEPT WORK AROUND TWO BOOKS, in a folder of its own: this process's stores stand there while the block runs -> (the folder, {(kind, name):
+    the books that read it}). One book trades a strategy reading a line over another line, a line the program ships and a line named in a
+    basket's packed recipe; one trades a mix of a sleeve reading a line; one names a mix nothing is saved under; beside them a line, a strategy and a mix no book reads."""
+    import dataset_query as dq
+    import lines
+    import paths
+    import rules as RL
+    import saved_strategies as SS
+    import scratch
+    import selection as SEL
+    from pathlib import Path
+    home = Path(scratch.folder(prefix="orchard-read-"))
+    (home / "books").mkdir()
+    line = lambda spec, words: {"spec": spec, "words": words, "holes": [{"hole": "n", "words": "candles", "usual": 5}]}
+    basket = "~g" + SEL.packed({"g": "basket", "set": "sp500", "line": "$packed:3", "res": dq.SIZE, "per": 2})
+
+    def reading(*srcs):
+        rows = [{"src": s, "what": "above", "obj": {"num": 0}} for s in srcs]
+        rule = {"buy": [{"while": rows, "exec": "next_open"}], "sell": [{"while": rows[:1], "exec": "next_open"}]}
+        return {"rule": rule, "spec": RL.encode(rule)}
+    mix = lambda name: {"sleeves": [{"name": name, "allocation": 1}], "reset": "never", "borrowing": 0}
+    fileio.write_json(home / "lines.json", {"lines": {"deep": line("sum:{n}(flow)", "deep"), "over": line("$deep:{n}~/~close", "over"), "packed": line("ret:{n}(open)", "packed"),
+                                                      "slept": line("ret:{n}(high)", "slept"), "free": line("ret:{n}(low)", "free")}, "removed": []}, indent=1)
+    fileio.write_json(home / "strategies.json", {"traded": reading("$over:5", "$dollarvol:20", "rank" + basket + "(ret:21)"), "a sleeve": reading("$slept:5"), "loose": reading("$free:5")}, indent=1)
+    fileio.write_json(home / "mixes.json", {"traded mix": mix("a sleeve"), "loose mix": mix("loose")}, indent=1)
+    for name, rule in (("one", SAVED_RULE + "traded"), ("two", MIX_RULE + "traded mix"), ("three", MIX_RULE + "not saved yet")):
+        fileio.write_json(home / "books" / (name + ".json"), {"name": name, "rule": rule, "capital": 1000}, indent=1)
+    read = {("strategy", "traded"): ["one"], ("line", "over"): ["one"], ("line", "deep"): ["one"], ("line", "packed"): ["one"], ("line", "dollarvol"): ["one"],
+            ("mix", "traded mix"): ["two"], ("strategy", "a sleeve"): ["two"], ("line", "slept"): ["two"], ("mix", "not saved yet"): ["three"]}
+    was = lines.PATH, SS.PATH, paths.MIXES, paths.BOOKS
+    lines.PATH, SS.PATH, paths.MIXES, paths.BOOKS = home / "lines.json", home / "strategies.json", home / "mixes.json", home / "books"
+    try:
+        yield home, read
+    finally:
+        lines.PATH, SS.PATH, paths.MIXES, paths.BOOKS = was
+
+
+def _readers_rig(chk):
+    """WHAT A BOOK READS, found by who names what, against what the one resolver opens when the books' rules are read."""
+    import indicators as I
+    import lines
+    import mix as MX
+    import saved_strategies as SS
+    with rig_read() as (_home, read):
+        every = [("strategy", n) for n in SS.every()] + [("mix", n) for n in MX.every()] + [("line", k) for k in lines.table()] + [("mix", "not saved yet")]
+        got = {x: readers(*x) for x in every}
+        chk("A SAVED THING SAYS WHICH BOOKS READ IT: the strategy a book trades, its mix and the mix's sleeve, a line each of them reads, a line under that line, a shipped one, one packed in a basket's recipe, and a name a book names before anything is saved "
+            "under it; every other kept thing (%d) says none" % (len(got) - len(read)), {x: b for x, b in got.items() if b} == read and len(got) > len(read) + 2, {x: b for x, b in got.items() if b != read.get(x, [])})
+
+        class _Opened(dict):
+            def __getitem__(self, k):
+                opened.add(k)
+                return dict.__getitem__(self, k)
+        opened, was = set(), lines.table
+        table = _Opened(was())
+        lines.table = lambda *a, **k: table
+        try:
+            for name in ("traded", "a sleeve"):
+                I.resolve(SS.every()[name]["spec"])
+        finally:
+            lines.table = was
+        chk("...AND THE LINES ARE THE ONES THE RESOLVER OPENS as it reads the two traded rules, no more and no fewer", opened == {n for k, n in read if k == "line"}, sorted(opened))
 
 
 def _rigs(chk):
