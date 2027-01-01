@@ -365,6 +365,22 @@ const PAGE = (() => {
   if (!m || !m.content) { throw new Error("the page carries no version (its orchard-page meta): it was not served by serve.py"); }
   return m.content;
 })();
+// THE PAGE HOLDS WHAT ITS SERVER ANSWERS IT, AND NOTHING ELSE. Who each ask answers is the server's (serve.py's tables); the page it serves is told,
+// with its version, every ask that answers the one it is served to (orchard-answers: "GET /saved, POST /saved, ..."). A control names the asks it
+// makes (data-asks, as they are named there), and stands while every one of them is answered: one that is not is no part of the page - taken out as
+// the page is read, before any line of the page's own script runs or anything is drawn. Code that makes a control, or asks with none, reads the same
+// fact (answers).
+const answers = (() => {
+  const m = document.querySelector('meta[name="orchard-answers"]');
+  if (!m || !m.content) { throw new Error("the page does not say what answers it (its orchard-answers meta): it was not served by serve.py"); }
+  const told = new Set(m.content.split(", "));
+  const all = (...asks) => asks.every(a => told.has(a));
+  const stand = () => { for (const el of document.querySelectorAll("[data-asks]")) { if (!all(...el.dataset.asks.split(", "))) { el.remove(); } } };
+  const read = new MutationObserver(stand);
+  read.observe(document, { childList: true, subtree: true });
+  document.addEventListener("DOMContentLoaded", () => { stand(); read.disconnect(); }, { once: true });
+  return all;
+})();
 const { pageRelease, askServer, heldWords, heldSay, heldAgain, HELD_AGAIN, waiters, startAsk, bootEnded, startOver, AGAIN_MS } = (() => {   // pageRelease() -> the page's release as it stands: {page, current, out, leaving, life, opened, unanswered (the moment the server stopped answering, or null), held (the addresses of the reads waiting), waiting (the server's words for the reads it said were of the moment)} (the ring's frame, the rigs); askServer: the page's one way to ask its server (below); heldWords / heldSay(of): why the held reads a waiter waits on are held (below); waiters(names), pageStarted(): the waiters the page has and the end of its start (below)
   const net = window.fetch.bind(window), beacon = navigator.sendBeacon.bind(navigator);
   let out = 0, current = null, leaving = null, gone = false, life = null, opened = 0;   // asks sent and not answered; the version the last reply named current; why the page reloads at its first rest; the life now; lives opened
@@ -459,6 +475,7 @@ const { pageRelease, askServer, heldWords, heldSay, heldAgain, HELD_AGAIN, waite
         if (said && said.reload) { answered(); leaveAtRest("409 for " + url.split("?")[0] + ": " + (said.current && said.current !== PAGE ? "the current page is " + said.current : "its release has gone")); return new Promise(() => {}); }
       }
       answered();
+      if (r.status === 401) { reload(); return new Promise(() => {}); }   // THE SESSION HAS ENDED: nobody signed in here any more, and the server gives one who is not the sign-in alone - whichever ask met it, none is answered, and the page goes where the server sends it
       return r;
     }, e => {
       if ((signal && signal.aborted) || (e && e.name === "AbortError")) { answered(); throw e; }   // the page's own cancel: no unanswered ask
@@ -529,6 +546,7 @@ const { pageRelease, askServer, heldWords, heldSay, heldAgain, HELD_AGAIN, waite
       const next = lifeOpen();
       next.addEventListener("open", () => es.close(), { once: true });
     });
+    es.addEventListener("signed-out", reload);       // the same end, told to a page that asks nothing
     es.addEventListener("error", () => { if (es === life && es.readyState === EventSource.CLOSED) { leaveAtRest("its life was refused: the release that served it has gone"); } });   // a dropped connection is retried by the stream itself; a refusal closes it
     life = es;
     return es;

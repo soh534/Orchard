@@ -1588,15 +1588,21 @@ def page_id():
     return hit
 
 
-def _stamped_page():
+def _answers(who):
+    """What answers `who`, as the tables state it: every ask by its method and its route ("GET /saved", "POST /saved"). What the page served to that asker is told."""
+    return ["%s %s" % (method, route) for method, table in (("GET", {**MET_FIRST, **READS}), ("POST", WRITES)) for route, r in table.items() if who in r.askers]
+
+
+def _stamped_page(who):
     """index.html as a page loads it: its version in a meta tag (orchard-page) and on each of its own scripts' addresses, so the scripts come from
-    the release that served the page whatever lands between the two. The version is hashed from the very bytes served."""
+    the release that served the page whatever lands between the two. The version is hashed from the very bytes served. Beside it what answers `who`
+    asked for the page (orchard-answers): the page holds the controls whose asks are answered, and no other."""
     raw = (HERE / "index.html").read_bytes()
     pid = _page_hash(raw, _page_files())
     html = _OWN_SCRIPT.sub(lambda m: "%s%s?%s=%s%s" % (m.group(1), m.group(2), PAGE_QUERY, pid, m.group(3)), raw.decode("utf-8"))
     low = html.lower()
     at = low.find(">", low.find("<meta charset")) + 1 if "<meta charset" in low else 0
-    return (html[:at] + '<meta name="orchard-page" content="%s">' % pid + html[at:]).encode("utf-8")
+    return (html[:at] + '<meta name="orchard-page" content="%s"><meta name="orchard-answers" content="%s">' % (pid, ", ".join(_answers(who))) + html[at:]).encode("utf-8")
 
 
 def _releases():
@@ -1643,10 +1649,11 @@ _HELD_LOCK = Lock()
 
 
 class _Held:
-    """A life's stream on a page's own connection, written by its thread and by a server leaving the port (move)."""
+    """A life's stream on a page's own connection, written by its thread, by a server leaving the port (move) and by a listener that shuts (over).
+    `signed`: whether the one who opened it may still be here (Handler._still_signed)."""
 
-    def __init__(self, wfile):
-        self.wfile, self.lock, self.moved = wfile, Lock(), False
+    def __init__(self, wfile, signed):
+        self.wfile, self.signed, self.lock, self.moved = wfile, signed, Lock(), False
         with _HELD_LOCK:
             _HELD[id(self)] = self
         if _LEAVING.is_set():
@@ -1669,6 +1676,16 @@ class _Held:
                 self.wfile.flush()
             except OSError:
                 pass
+
+    def over(self):
+        """Whether the session this life was opened under has ended - and then the page is told so, its life's last word, and leaves."""
+        if self.signed():
+            return False
+        try:
+            self.write(b"event: signed-out\ndata: {}\n\n")
+        except OSError:
+            pass
+        return True
 
     def drop(self):
         with _HELD_LOCK:
@@ -2109,7 +2126,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
         counted here wherever its connection came (here, or the release answering relaying it). Once this release has left the port it exits when
         the last ends - with none, at once (_leave_port). The stream says it stands every LIFE_BEAT_S, so a page that went is found at the next write."""
         self._stream_head()
-        held = None if self.headers.get(asker.HOP) else _Held(self.wfile)
+        held = None if self.headers.get(asker.HOP) else _Held(self.wfile, self._still_signed)
         write = held.write if held is not None else (lambda b: (self.wfile.write(b), self.wfile.flush()))
         with _LIVES_LOCK:
             _LIVES_HERE[0] += 1
@@ -2117,7 +2134,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             write(b"retry: 1000\n\n")
             while True:
                 ready, _w, _x = select.select([self.connection], [], [], LIFE_BEAT_S)   # an EventSource sends nothing after its ask: its connection readable is its end (or a misuse, which ends it too)
-                if ready or not self._still_signed():
+                if ready or held is not None and held.over():
                     break
                 write(b": stands\n\n")
         finally:
@@ -2160,7 +2177,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
                 self.wfile.write(body)
                 return
             self._stream_head()
-            held = _Held(self.wfile)
+            held = _Held(self.wfile, self._still_signed)
             page_conn = self.connection
 
             def page_gone():                                       # the page's end ends the relay at once, and so the life where it is counted
@@ -2176,7 +2193,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
             try:
                 while True:
                     line = r.readline()
-                    if not line or not self._still_signed():
+                    if not line or held.over():
                         break
                     held.write(line)
             finally:
@@ -2267,12 +2284,12 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
 
     def _body_length(self):
         """HOW LONG THE BODY OF THIS POST IS, or None when it was refused. A device's is read only as long as it plainly says it is, and no longer than
-        what its asker may send (BODY_MOST): a length left out, said twice or said another way is refused, and the connection with it."""
+        one who has signed in (BODY_SIGNED) or has not (BODY_STRANGER) may send: a length left out, said twice or said another way is refused, and the connection with it."""
         if self.server.listener.hops:
             return int(self.headers.get("Content-Length") or 0)
         said = self.headers.get_all("Content-Length") or []
         plain = len(said) == 1 and said[0].isascii() and said[0].isdigit() and len(said[0]) < 12 and self.headers.get("Transfer-Encoding") is None
-        if plain and int(said[0]) <= BODY_MOST[self.asker]:
+        if plain and int(said[0]) <= (BODY_STRANGER if self.asker == asker.STRANGER else BODY_SIGNED):
             return int(said[0])
         self.close_connection = True
         self._reply(json.dumps({"error": "the request is too long" if plain else "the request does not say how long it is"}).encode(), code=413 if plain else 411)
@@ -3688,7 +3705,7 @@ class Handler(asker.Own, http.server.SimpleHTTPRequestHandler):    # asker.Own: 
                 (None if _VERIFY or not asking.allowed() else refresh.main())    # a device's page is served what is held, and starts nothing; this computer's is non-blocking: starts the data worker if none runs, writes the derived status
             except Exception as e:
                 refresh.note_error("page-load refresh", e)   # recorded in the status (the chip says FAILED + why), never swallowed
-        body = _stamped_page()                                     # the page, stamped with its version
+        body = _stamped_page(self.asker)                           # the page, stamped with its version and what answers the one asking
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -4565,6 +4582,40 @@ def _device_reads_selftest(chk):
     chk("the device's walk went to its end", r.returncode == 0 and told, (r.returncode, r.stderr[-1500:]))
 
 
+@contextlib.contextmanager
+def _short_world_selftest(out):
+    """A SERVER'S WORLD FOR A RIG (the process standing on a hand state): a name held short of what is read beside the benchmark (candles.rig_short), and the filings
+    service and the refresh, stand-ins that write each ask of them in `out`. -> (the name, the asks of the archive and the feed, its three days' moments, the filings' folder)."""
+    import candles as _c
+    import edgar_fin
+    import paths as _pt
+    import scratch
+    import sec
+    import urllib.error
+    import world as _wd
+    sec_dir = Path(scratch.folder(prefix="orchard-filings-"))
+    real = (sec.get, _pt.QUARTERS, _pt.EARN, refresh.main, globals()["_VERIFY"], edgar_fin.cik_for, refresh.served, globals()["_data_version"], globals()["_world_holds"])
+    _pt.QUARTERS, _pt.EARN = sec_dir / "quarters", sec_dir / "earn"
+    _pt.QUARTERS.mkdir()
+    _pt.EARN.mkdir()
+    _wd.location().mkdir(parents=True)                                # the folder of the world's cubes, as on a machine that has one
+
+    def filings(*_a, **_k):
+        out.append("the filings service")
+        raise urllib.error.HTTPError("the rig's", 404, "no such filing", None, None)       # an answer: it has none of this name
+    sec.get, edgar_fin.cik_for = filings, lambda t: 1
+    refresh.main = lambda *a, **k: out.append("the refresh")
+    refresh.served = lambda: {"state": "the rig's"}
+    globals().update(_data_version=lambda: "the rig's", _world_holds=lambda res: None)   # the rig has the name's candles and no cube
+    globals()["_VERIFY"] = False
+    try:
+        with _c.rig_short() as (nm, asks, days):
+            yield nm, asks, days, sec_dir
+    finally:
+        sec.get, _pt.QUARTERS, _pt.EARN, refresh.main, globals()["_VERIFY"] = real[:5]
+        edgar_fin.cik_for, refresh.served, globals()["_data_version"], globals()["_world_holds"] = real[5:]
+
+
 def _device_walk_selftest(chk):
     """WHAT A DEVICE READS IS WHAT IS HELD, on real servers of this process over a name held short of what is read (candles.rig_short): every read a device
     may ask, walked as a device and then as this computer, with every way out of the machine and every place the world is built from watched - the archive's
@@ -4573,13 +4624,9 @@ def _device_walk_selftest(chk):
     import http.client
     import candles as _c
     import candle_store as _cs
-    import edgar_fin
     import paths as _pt
-    import scratch
     import moment_rig
     import rules
-    import sec
-    import urllib.error
     import world as _wd
     from urllib.parse import quote
     servers, out, watch = [], [], {"on": False}
@@ -4608,25 +4655,11 @@ def _device_walk_selftest(chk):
 
     def files(*folders):
         return {str(p): (p.stat().st_size, p.stat().st_mtime_ns) for f in folders for p in Path(f).rglob("*") if p.is_file()}
-    sec_dir = Path(scratch.folder(prefix="orchard-filings-"))
-    real = (sec.get, _pt.QUARTERS, _pt.EARN, refresh.main, globals()["_VERIFY"], dict(_wd.WANTS), dict(_cs.WANTED_FILES), dict(_hb), edgar_fin.cik_for, refresh.served, globals()["_data_version"], globals()["_world_holds"])
-    _pt.QUARTERS, _pt.EARN = sec_dir / "quarters", sec_dir / "earn"
-    _pt.QUARTERS.mkdir()
-    _pt.EARN.mkdir()
-    _wd.location().mkdir(parents=True)                                # the folder of the world's cubes, as on a machine that has one
-
-    def filings(*_a, **_k):
-        out.append("the filings service")
-        raise urllib.error.HTTPError("the rig's", 404, "no such filing", None, None)       # an answer: it has none of this name
-    sec.get, edgar_fin.cik_for = filings, lambda t: 1
-    refresh.main = lambda *a, **k: out.append("the refresh")
-    refresh.served = lambda: {"state": "the rig's"}
-    globals().update(_data_version=lambda: "the rig's", _world_holds=lambda res: None)   # the rig has the name's candles and no cube
-    globals()["_VERIFY"] = False
+    real = dict(_wd.WANTS), dict(_cs.WANTED_FILES), dict(_hb)
     walks = {}
     try:
         device, own = serve(asker.Listener(asker.SIGNED_IN, False)), serve(asker.PLAIN)
-        with _c.rig_short() as (nm, asks, days):
+        with _short_world_selftest(out) as (nm, asks, days, sec_dir):
             a, b = days[0] // 1_000_000, XT.now_ns() // 1_000_000
             series = "ticker=%s&res=%s&t0=%d&t1=%d" % (nm, _c.FINEST, a, b)
             held_day = "ticker=%s&res=%s&t0=%d&t1=%d&ind=earn" % (nm, _c.FINEST, a, days[1] // 1_000_000)    # one day, its candles held whole: what its chart lacks is the filings alone
@@ -4654,14 +4687,12 @@ def _device_walk_selftest(chk):
                               "ahead": (len(_RECENT) - recent, str(_opens_file()) in files(_pt.STATE) and files(_pt.STATE).get(str(_opens_file())) != opens.get(str(_opens_file()))), "got": got, "asked": asked}
     finally:
         watch["on"] = False
-        sec.get, _pt.QUARTERS, _pt.EARN, refresh.main, globals()["_VERIFY"] = real[:5]
-        edgar_fin.cik_for, refresh.served, globals()["_data_version"], globals()["_world_holds"] = real[8:]
         _wd.WANTS.clear()
-        _wd.WANTS.update(real[5])
+        _wd.WANTS.update(real[0])
         _cs.WANTED_FILES.clear()
-        _cs.WANTED_FILES.update(real[6])
+        _cs.WANTED_FILES.update(real[1])
         _hb.clear()
-        _hb.update(real[7])
+        _hb.update(real[2])
         for srv in servers:
             srv.shutdown()
             srv.server_close()
@@ -6659,7 +6690,7 @@ def _cut(conn):
 
 HANDSHAKE_S, QUIET_S = 10.0, 300.0             # how long a connection's handshake may take; how long a signed-in device's connection that says nothing is kept
 UNKNOWN_S, UNKNOWN_MOST = 60.0, 64             # how long one who has not signed in is heard on a connection; how many such connections stand at a time
-BODY_MOST = {asker.STRANGER: 4096, asker.SIGNED_IN: 1 << 20}   # the longest body a device's POST has: a password; a saved strategy's recipe
+BODY_STRANGER, BODY_SIGNED = 4096, 1 << 20     # the longest body read through a listener another device reaches: a password, from one who has not signed in; a saved strategy's recipe, from any other asker
 SIGN_IN_TURN_S = 1.0                           # how soon the listener follows the password: open once one is set, shut once none is
 SIGN_IN_PAGE = """<!DOCTYPE html>
 <html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Orchard</title>
@@ -6804,6 +6835,10 @@ def _sign_in_turn():
             _FRONT.pop("sign-in", None)
             srv.shutdown()
             srv.socket.close()
+            with _HELD_LOCK:
+                held = list(_HELD.values())
+            for h in held:
+                h.over()                                   # each page whose session went with the password is told, and leaves, before its connection goes
             for conn in list(srv.conns):
                 _cut(conn)
             print("no other device can sign in now: the port is shut", flush=True)

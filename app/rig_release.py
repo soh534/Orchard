@@ -20,7 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "library")]
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
-STARTS = ("subprocess.Popen", "os.system", "os.startfile", "os.exec", "os.posix_spawn", "os.spawn", "webbrowser.open")
+STARTS = ("subprocess.Popen", "_winapi.CreateProcess", "os.system", "os.startfile", "os.exec", "os.posix_spawn", "os.spawn", "webbrowser.open")
 
 
 class Outside(RuntimeError):
@@ -55,11 +55,20 @@ def _own(line):
 def shut():
     """From here this process starts and ends nothing that is not its own."""
     import procs
+    import threading
+    here = threading.local()                          # due: this thread's Popen was let by, and the one CreateProcess it goes through is still to come
 
     def started(event, args):
-        if event in STARTS and not (event == "subprocess.Popen" and _own(args[1])):
-            _say("start %s" % (args[1] if event == "subprocess.Popen" else (event,) + args,))
-            raise Outside("a rig's release starts no process of the computer's")
+        if event not in STARTS:
+            return
+        if event == "subprocess.Popen" and _own(args[1]):
+            here.due = True
+            return
+        if event == "_winapi.CreateProcess" and getattr(here, "due", False):       # Popen says it first and then goes through this one. What starts a process with no Popen - a multiprocessing child - comes here alone; the event's own words are not the command line (Python hands it broken), so the one let by is the one Popen named
+            here.due = False
+            return
+        _say("start %s %s" % (event, args[1] if event == "subprocess.Popen" else sys._getframe(1).f_code.co_filename if event == "_winapi.CreateProcess" else args))
+        raise Outside("a rig's release starts no process of the computer's")
     sys.addaudithook(started)
 
     def mine_alone(real):
@@ -109,8 +118,8 @@ def _selftest():
     env = dict(os.environ, ORCHARD_LOCAL=str(td / "local"), ORCHARD_STATE=str(td / "state"), ORCHARD_COMPUTER=str(td / "computer"), ORCHARD_DATA=str(td / "data"), PYTHONIOENCODING="utf-8")
     other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
     try:
-        probe = ("import sys; sys.path.insert(0, %r)\nimport rig_release as R\nR.shut()\nimport serve, procs, subprocess\nout = []\n"
-                 "for act in (serve._relaunch, lambda: procs.end(procs.of(%d)), lambda: procs.kill_tree(procs.of(%d))):\n"
+        probe = ("import sys; sys.path.insert(0, %r)\nimport rig_release as R\nR.shut()\nimport serve, procs, subprocess, multiprocessing\nout = []\n"
+                 "for act in (serve._relaunch, lambda: procs.end(procs.of(%d)), lambda: procs.kill_tree(procs.of(%d)), multiprocessing.get_context('spawn').Process(target=print).start):\n"
                  "    try:\n        act(); out.append('went')\n    except Exception as ex:\n        out.append(type(ex).__name__)\n"
                  "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', 'serve.py', '--compute', '0']); procs.kill_tree(procs.of(p.pid)); p.wait(20)\n"
                  "R.stand_in(serve); import asker\nprint(out, sorted(r for r, w in serve.WRITES.items() if w.askers == asker.THIS_COMPUTER and w.make.__module__ != 'rig_release'))" % (str(HERE), other.pid, other.pid))
@@ -118,6 +127,7 @@ def _selftest():
         time.sleep(1.0)
         said = reached(td / "state")
         check("THE REAL RELAUNCH, CALLED IN A RIG'S RELEASE, STARTS NOTHING: it is refused where the process would start, and written down", any(s.startswith("start ") and "launch.bat" in s for s in said) and not (td / "app" / "launched.txt").exists() and "['Outside'" in p.stdout, (p.stdout, p.stderr[-400:], said))
+        check("...and a child that Python starts with no Popen at all is refused and written down the same", any(s.startswith("start _winapi.CreateProcess ") and "multiprocessing" in s for s in said) and "'Outside'] " in p.stdout, (p.stdout, said))
         check("...a process not its own is not ended, and one of its own is", other.poll() is None and sum(s.startswith("end ") for s in said) == 2 and p.returncode == 0, (other.poll(), said, p.stderr[-400:]))
         check("...and every write that is this computer's alone has its stand-in", p.stdout.strip().endswith("[]"), p.stdout)
     finally:

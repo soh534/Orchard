@@ -8,9 +8,13 @@ reached of that is held to be nothing.
 What one computer cannot show with a real socket - a caller from outside a private network - is shown on the listener with its own judgment of an
 address turned (and the judgment itself by library/sign_in.py --selftest).
 
+Then the page such a device holds, beside this computer's (page_rig).
+
 Run: python sign_in_rig.py"""
 import http.client
+import json
 import os
+import re
 import secrets
 import socket
 import ssl
@@ -20,17 +24,49 @@ import threading
 import time
 from functools import partial
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "library"))
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
-import paths                                          # noqa: E402
-paths.stand_rig("orchard-sign-in-rig-")
-import asker                                          # noqa: E402
-import rig_release                                    # noqa: E402
+import procs                                          # noqa: E402
 import scratch                                        # noqa: E402
 import settings                                       # noqa: E402
+
+WALKED = "orchard-page-asker-"                        # the folder a rig makes for the release its page's half walks: its name begins so
+
+
+def places(home):
+    """WHERE THE RELEASE THE RIG WALKS STANDS, every location of it in the one folder the rig made -> {the location's name: its path}."""
+    return {"ORCHARD_LOCAL": str(home / "checkout" / ".local"), "ORCHARD_STATE": str(home / "state"), "ORCHARD_DATA": str(home / "data"), "ORCHARD_COMPUTER": str(home / "computer")}
+
+
+def placeless():
+    """This process's environment with no setting and no location in it: what a release of the rig's starts from."""
+    return {k: v for k, v in settings.without(os.environ).items() if not k.startswith("ORCHARD_") or k == "ORCHARD_PRIORITY"}
+
+
+def stand(args):
+    """THIS PROCESS STANDS IN THE FOLDER A RIG MADE FOR IT, before anything that reads a location is loaded: `args` the folder and the port its sign-in listens
+    on, and every location and setting its environment named dropped for the folder's own. A folder is a rig's when it lies directly in the scratch of a process
+    that runs, named as a rig names it - so no checkout's own state is one. Anything else ends the process here, in words."""
+    home = Path(args[0]).resolve() if len(args) == 2 and args[1].isdigit() else None
+    rig = procs.heard(home.parent.name) if home and home.parent.parent == scratch.HOME and home.name.startswith(WALKED) and home.is_dir() else None
+    if rig is None or procs.gone(rig):
+        sys.exit("the release of this rig stands only in the folder a running rig made for it, never on a state its environment names: run python sign_in_rig.py, which makes one and starts it")
+    kept = placeless()
+    os.environ.clear()
+    os.environ.update(kept, SIGN_IN_PORT=args[1], **places(home))
+
+
+SERVER = sys.argv[1:2] == ["--server"]                # this process is the release the page's half walks
+if SERVER:
+    stand(sys.argv[2:])
+import paths                                          # noqa: E402
+if not SERVER:
+    paths.stand_rig("orchard-sign-in-rig-")
+import asker                                          # noqa: E402
+import rig_release                                    # noqa: E402
 import sign_in                                        # noqa: E402
 
 
@@ -95,7 +131,7 @@ def main():
     (td / "app" / "launch.bat").write_bytes(b"@exit\r\n")    # the launcher of the releases' root: nothing
     paths.STATE = state                                # the command beside the releases: the same state
     front, signed_port = free_port(), free_port()
-    base = {k: v for k, v in settings.without(os.environ).items() if not k.startswith("ORCHARD_") or k == "ORCHARD_PRIORITY"}
+    base = placeless()
     base.update(ORCHARD_LOCAL=str(local), ORCHARD_STATE=str(state), ORCHARD_DATA=str(data), ORCHARD_COMPUTER=str(td / "computer"), SIGN_IN_PORT=str(signed_port), PYTHONIOENCODING="utf-8")
     os.environ["SIGN_IN_PORT"] = str(signed_port)
     procs_ = []
@@ -321,13 +357,17 @@ def main():
         until(lambda: b"retry: 1000" in b"".join(x for x in life2 if x), 10)
         st, h, b = ask("POST", "/sign-out", token=token)
         check("signed out: the cookie is taken back, the session stands nowhere", (st, h.get("Location")) == (303, "/sign-in") and "Max-Age=0" in (h.get("Set-Cookie") or "") and ask("GET", "/saved", token=token)[0] == 401, (st, h.items()))
-        check("...and a stream opened under it ends at its next beat", until(lambda: life2[-1:] == [None], _srv.LIFE_BEAT_S + 5), life2[-2:])
+        check("...and a stream opened under it says so and ends at its next beat", until(lambda: life2[-1:] == [None], _srv.LIFE_BEAT_S + 5) and life2[-2].endswith(b"event: signed-out\ndata: {}\n\n"), life2[-2:])
         again = token_in(give(right)[1])
         kept = connected()
+        signed_out, token = token, again               # a life opened under the new session
+        s3, life3 = life()
+        until(lambda: b"retry: 1000" in b"".join(x for x in life3 if x), 10)
         sign_in.close()
         shut = until(lambda: not listens(signed_port), 10)
         left = ended(kept, 10)
-        check("SHUT: the password gone, the port stops listening and the connections on it end; the user's own port goes on", again and shut and left == b"" and plain(front, "GET", "/saved")[0] == 200, (shut, left))
+        told = until(lambda: life3[-1:] == [None], 10) and b"".join(x for x in life3 if x).endswith(b"event: signed-out\ndata: {}\n\n")
+        check("SHUT: the password gone, the port stops listening and the connections on it end, a page's life told so first; the user's own port goes on", again and shut and left == b"" and told and plain(front, "GET", "/saved")[0] == 200, (shut, left, life3[-2:]))
         b_proc.kill()
         b_proc.wait(10)
 
@@ -390,7 +430,7 @@ def main():
         ends["server"].close()
 
         # WHAT WAS SAID AND WRITTEN
-        secret = [x.encode() for x in (right, wrong, token, again)]
+        secret = [x.encode() for x in (right, wrong, signed_out, again)]
         files = [p for p in td.rglob("*") if p.is_file()]
         told = [str(p.relative_to(td)) for p in files if any(x in p.read_bytes() for x in secret)]
         in_replies = [x[:120] for x in heard if any(y in x for y in secret[:2])]
@@ -411,5 +451,294 @@ def main():
     return not fails
 
 
+# ---------------------------------------------------------------- the page a device holds ----------
+BEAT_S = 2.0                                          # the life's beat on the rig's release: how late a page that asks nothing learns of its session's end
+
+READY = "() => typeof viewStood === 'function' && viewStood() && startOver() && pageRelease().out === 0"
+AS_LEFT = """() => { const v = viewOf(); delete v._at; return JSON.stringify([v, draftsOf()]); }"""
+NAMED = """() => [...document.querySelectorAll('[data-asks]')].map(el => [el.id || el.tagName.toLowerCase(), el.dataset.asks])"""
+PRESS = """async name_ => {                              // every control on the page, each pressed once and each choice of a menu made, until no new one appears
+  const done = new Set(), rest = ms => new Promise(r => setTimeout(r, ms)), name = el => el.tagName + "|" + (el.id || (el.closest("[id]") || {}).id + "|" + [...el.attributes].filter(a => a.name.startsWith("data-")).map(a => a.name + "=" + a.value).join(",") + "|" + el.textContent.trim().slice(0, 40));
+  const seen = el => el.isConnected && el.getClientRects().length && !el.disabled && !el.closest("#signOut");
+  const settled = async () => { await rest(60); for (let i = 0; i < 40 && pageRelease().out; i++) { await rest(50); } };
+  const until = performance.now() + 150000, took = []; let mix = null;
+  const press = async el => {
+    if (el.tagName === "SELECT") { const keep = el.value, all = [...el.options].filter(o => !o.disabled).map(o => o.value); for (const v of all.slice(0, 8).concat(keep)) { if (!el.isConnected) { break; } el.value = v; el.dispatchEvent(new Event("change", { bubbles: true })); await rest(40); } }
+    else { el.click(); }
+    await settled();
+  };
+  const shown = pid => { if (DOCK_BTN[pid] && !$(DOCK_BTN[pid]).disabled) { showPane(pid); } };
+  for (const pid of Object.keys(DOCK_BTN)) {        // pane by pane: opened, its controls pressed
+    if (pid === "chart") { exitStack(); selectedTicker = name_; }
+    shown(pid); await settled();
+    if (pid === "strategy") { $("strategy").value = "mix:"; $("strategy").dispatchEvent(new Event("change", { bubbles: true })); await settled(); took.push("mix: " + !!document.querySelector("#mixEd [data-mact=save]")); mix = !!document.querySelector("#mixEd [data-mact=trade]"); }
+    for (let more = true; more && performance.now() < until;) {
+      more = false;
+      const host = DOCK_EL[pid]();
+      for (const el of host ? host.querySelectorAll("button, select, input[type=checkbox]") : []) {
+        if (!seen(el) || done.has(name(el))) { continue; }
+        done.add(name(el)); took.push(name(el)); more = true;
+        await press(el); shown(pid); await settled();
+        break;
+      }
+    }
+  }
+  for (const el of document.querySelectorAll("#bar button, #watchlist .wchip")) { if (seen(el) && !done.has(name(el))) { done.add(name(el)); took.push(name(el)); await press(el); } }
+  return { took, mix, panes: Object.keys(DOCK_BTN), waiterless: pageRelease().waiterless, ms: Math.round(performance.now() - until + 150000) };
+}"""
+
+
+def server():
+    """The release the rig walks: this code over a hand world, holding its own port as the user's, its sign-in's listener opened and shut by the code that does."""
+    rig_release.shut()
+    import serve
+    rig_release.stand_in(serve)
+    serve.LIFE_BEAT_S = BEAT_S
+    with serve._short_world_selftest([]) as (nm, _asks, _days, _filings):
+        own = serve._Server(("127.0.0.1", 0), partial(serve.Handler, directory=str(HERE)))
+        own.daemon_threads = True
+        threading.Thread(target=own.serve_forever, daemon=True).start()
+        serve._FRONT["server"] = own
+        threading.Thread(target=serve._sign_in_turns, daemon=True).start()
+        print("RIG " + json.dumps({"port": own.server_address[1], "name": nm}), flush=True)
+        sys.stdin.read()                              # until the rig lets go of it
+    os._exit(0)
+
+
+def stated():
+    """-> (every ask of the tables -> who it answers, {ask: the page's words that name it}, the asks the page's code makes of routes that do not answer everyone and nothing names)."""
+    import serve
+    who = {"%s %s" % (m, r): v.askers for m, t in (("GET", {**serve.MET_FIRST, **serve.READS}), ("POST", serve.WRITES)) for r, v in t.items()}
+    code = {f: (HERE / f).read_text(encoding="utf-8") for f in ("index.html", "core.js", "study.js")}
+    named = {}
+    for f, s in code.items():
+        for words in re.findall(r'data-asks="([^"]*)"', s) + [", ".join(re.findall(r'"([^"]*)"', inside)) for inside in re.findall(r"(?<![\w.])answers\(([^)]*)\)", s)]:
+            for a in words.split(", "):
+                named.setdefault(a, f)
+    asked = {r for s in code.values() for r in re.findall(r'["`](/[a-z][a-z./-]*)', s)}
+    short = {a for a, w in who.items() if w != asker.A_DEVICE_TOO}
+    bare = sorted(r for r in asked if (of := [a for a in short if a.split(" ", 1)[1] == r]) and not any(a in named for a in of))
+    return who, named, bare
+
+
+def walked(args, log, **named):
+    """The release the page's half walks, started: `args` what its command line says after --server, `named` what its environment names beside this process's -> the process."""
+    return subprocess.Popen([sys.executable, str(HERE / "sign_in_rig.py"), "--server", *args], cwd=str(HERE), env=dict(os.environ, PYTHONIOENCODING="utf-8", **named), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, encoding="utf-8")
+
+
+def own_state_rig(check):
+    """The release started on a checkout's own state - a stand-in for it, shaped as a machine's: no state named apart, a password standing in it - with no folder
+    named, and with that state named as its folder. Each time it ends in words, and the port it was given never listens."""
+    own = Path(scratch.folder("orchard-own-state-")) / "checkout" / ".local"
+    own.mkdir(parents=True)
+    rigs, paths.STATE = paths.STATE, own
+    here = asker.machine()
+    sign_in.make_certificate(here.names, here.addresses)
+    sign_in.set_password(secrets.token_urlsafe(18))
+    paths.STATE = rigs
+    got = {}
+    for what, folder in (("no folder", None), ("its own state as the folder", own)):
+        port = free_port()
+        with open(own.parent / "release.log", "w+b") as log:
+            p = walked([] if folder is None else [str(folder), str(port)], log, ORCHARD_LOCAL=str(own), ORCHARD_STATE="", ORCHARD_DATA=str(own.parent / "data"), ORCHARD_COMPUTER=str(own.parent / "computer"), SIGN_IN_PORT=str(port))
+            listened = False
+            try:
+                until(lambda: p.poll() is not None or listens(port), 60)
+                listened = listens(port)
+            finally:
+                code = p.poll()
+                p.stdin.close()                        # a release that stands ends with it
+                try:
+                    p.wait(10)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait(10)
+                p.stdout.close()
+        said = (own.parent / "release.log").read_text(encoding="utf-8", errors="replace")
+        got[what] = {"ended": code, "listened": listened, "said": said[-300:]}
+    check("THE RELEASE STANDS ONLY IN THE FOLDER THE RIG MADE FOR IT: started on a checkout's own state, with no folder or with that state as its folder, it ends in words and nothing listens",
+          all(g["ended"] == 1 and not g["listened"] and g["said"].startswith("the release of this rig stands only in") for g in got.values()), got)
+
+
+def page_rig():
+    """THE PAGE HOLDS WHAT ITS SERVER ANSWERS IT (app/core.js: answers; serve.py: orchard-answers), in a real browser: the page opened as a device that signed
+    in, over https, and as this computer at its own address - one release of this code over one hand world. Every control of each is pressed. The device's page
+    asks nothing that refuses it and holds no control whose ask is this computer's alone; this computer's holds every one, and no way to sign out. Then each
+    way a session ends, and the page signed in again standing as it was left. And the page's code: every ask of it that does not answer everyone is named by
+    the control that makes it, and every ask so named is one of the tables'. The release can reach nothing past the rig (server)."""
+    from playwright.sync_api import Error as Unanswered, sync_playwright
+    fails = []
+
+    def check(name, ok, got=None):
+        print(("  ok   " if ok else "  FAIL ") + name + ("" if ok else "  got: %.1500r" % (got,)), flush=True)
+        if not ok:
+            fails.append(name)
+    who, named, bare = stated()
+    computers = {a for a, w in who.items() if asker.SIGNED_IN not in w}
+    unknown = sorted(a for a in named if a not in who)
+    check("EVERY ASK THE PAGE'S CONTROLS NAME IS ONE OF THE TABLES', AND EVERY ASK OF THE PAGE'S CODE THAT DOES NOT ANSWER EVERYONE IS NAMED BY WHAT MAKES IT (%d named)" % len(named), not unknown and not bare and len(named) > 5, {"no such ask": unknown, "asked and named by no control": bare})
+
+    own_state_rig(check)
+    td = Path(scratch.folder(prefix=WALKED))
+    signed_port = free_port()
+    paths.STATE = Path(places(td)["ORCHARD_STATE"])    # the command beside the release: the same state
+    here, password = asker.machine(), [secrets.token_urlsafe(18)]
+    sign_in.make_certificate(here.names, here.addresses)
+    sign_in.set_password(password[0])
+    log = open(td / "release.log", "w+b")
+    release = walked([str(td), str(signed_port)], log)
+    at = None
+    try:
+        for line in release.stdout:
+            if line.startswith("RIG "):
+                at = json.loads(line[4:])
+                break
+        if at is None:
+            check("the rig's release came up", False, (td / "release.log").read_text(encoding="utf-8", errors="replace")[-1500:])
+            return False
+        threading.Thread(target=release.stdout.read, daemon=True).start()
+        device_at, own_at = "https://localhost:%d/" % signed_port, "http://127.0.0.1:%d/" % at["port"]
+        check("the release answers this computer, and another device where it signs in", until(lambda: listens(signed_port), 20))
+        with sync_playwright() as pw:
+            br = pw.chromium.launch(headless=True)
+            try:
+                walks = {}
+
+                def give(p):
+                    p.fill("input[name=password]", password[0])
+                    with p.expect_navigation(url=lambda u: "/index.html" in u, timeout=60000, wait_until="commit"):
+                        p.click("button")
+
+                def opened(ctx, url, give_it):
+                    p = ctx.new_page()
+                    p.rig = {"refused": [], "asked": set(), "errors": []}
+                    p.on("response", lambda r: (p.rig["asked"].add("%s %s" % (r.request.method, "/" + r.url.split("/", 3)[3].split("?")[0])), r.status in (401, 403) and p.rig["refused"].append((r.status, r.request.method, r.url.split("/", 3)[3][:80]))))
+                    p.on("pageerror", lambda e: p.rig["errors"].append(str(e)[:300]))
+                    p.goto(url, timeout=60000)
+                    if give_it:
+                        give(p)
+                        p.rig["asked"].clear()        # the way in is the sign-in's own page's
+                    p.wait_for_function(READY, timeout=90000)
+                    return p
+                for as_, url in (("a device", device_at), ("this computer", own_at)):
+                    ctx = br.new_context(ignore_https_errors=True, viewport={"width": 1600, "height": 1000})
+                    p = opened(ctx, url, as_ == "a device")
+                    first = p.evaluate(NAMED)
+                    took = p.evaluate(PRESS, at["name"])
+                    bar = p.evaluate("() => { const c = [...document.querySelectorAll('#bar button')].filter(b => b.getClientRects().length); return c[c.length - 1].textContent; }")
+                    told = p.evaluate("() => document.querySelector('meta[name=orchard-answers]').content.split(', ')")
+                    walks[as_] = dict(p.rig, first=first, named=p.evaluate(NAMED), took=took, bar=bar, mix=took["mix"], told=set(told), at=p)
+                dev, own = walks["a device"], walks["this computer"]
+                made = lambda w: len(w["took"]["took"])
+                pressed = made(dev) > 60 and made(own) > 60 and "mix: true" in dev["took"]["took"] and "mix: true" in own["took"]["took"]
+                check("A DEVICE'S PAGE ASKS NOTHING THAT REFUSES IT: every control of it pressed (%d), and no reply was a 401 or a 403" % made(dev), pressed and dev["refused"] == [] and dev["took"]["waiterless"] == [], (dev["refused"][:8], dev["took"], own["took"]))
+                check("...and the same walk as this computer (%d) is refused nothing either, and reaches the books, which the device's never asks for" % made(own), own["refused"] == [] and {"GET /books", "POST /ring"} <= own["asked"] and not (dev["asked"] & computers), (own["refused"][:8], sorted(own["asked"]), sorted(dev["asked"] & computers)))
+                held = lambda w: {(i, a) for i, asks in w["first"] + w["named"] for a in asks.split(", ")}
+                refused = sorted({i for i, a in held(dev) if a not in who or asker.SIGNED_IN not in who[a]})
+                check("A DEVICE'S PAGE HOLDS NO CONTROL WHOSE ASK IS THIS COMPUTER'S ALONE: no Books, no Portfolio, no star, no paper book of a mix", refused == [] and not dev["mix"] and not {"portfolio", "books"} & set(dev["took"]["panes"]) and dev["told"] == {a for a, w in who.items() if asker.SIGNED_IN in w}, (refused, dev["mix"], dev["took"]["panes"]))
+                source = re.findall(r'<[a-z]+ (?:[^<>]*? )?id="([^"]+)"[^<>]*? data-asks="([^"]+)"', (HERE / "index.html").read_text(encoding="utf-8"))
+                mine = sorted(i for i, asks in source if all(asker.OWN in who.get(a, ()) for a in asks.split(", ")))
+                lost = sorted(set(mine) - {i for i, _a in own["first"]})
+                check("...AND THIS COMPUTER'S HOLDS EVERY ONE OF THEM (%s) and no way to sign out" % ", ".join(mine), len(mine) >= 6 and not lost and own["mix"] and {"portfolio", "books"} <= set(own["took"]["panes"]) and "signOut" not in {i for i, _a in own["first"]}, (lost, own["mix"], own["first"]))
+                check("the way out is the last of the top bar's controls on a device, in plain words", dev["bar"] == "Sign out" and own["bar"] != "Sign out", (dev["bar"], own["bar"]))
+                check("neither page raised an error of its own", dev["errors"] == [] and own["errors"] == [], (dev["errors"][:5], own["errors"][:5]))
+                own["at"].close()
+
+                # EACH WAY A SESSION ENDS, the page left as it stands and come back to
+                p = dev["at"]
+
+                def end_it():
+                    f = sign_in.home() / "sessions.json"
+                    import fileio
+                    fileio.write_json(f, {k: dict(s, until=time.time() - 1) for k, s in fileio.read_json(f).items()})
+
+                def another():
+                    password[0] = secrets.token_urlsafe(18)
+                    sign_in.set_password(password[0])
+                ends = (("signed out on the device", lambda: p.click("#signOut button", no_wait_after=True)), ("every device signed out on this computer", sign_in.sign_out_all), ("a new password", another), ("its last day", end_it))
+
+                def leaves(p, secs=20):
+                    try:
+                        p.wait_for_url(lambda u: urlsplit(u).path == "/sign-in", timeout=secs * 1000)
+                        return True
+                    except Unanswered:
+                        return False
+                p.evaluate("t => { showPane('chart'); exitStack(); selectedTicker = t; _saveName.rig = 'a name half typed'; }", at["name"])
+                p.wait_for_timeout(700)
+                p.reload()                             # the page as it stands from what it kept: what each return is held to
+                for what, end in ends:
+                    p.wait_for_function(READY, timeout=60000)
+                    p.wait_for_timeout(700)
+                    before = p.evaluate(AS_LEFT)
+                    end()
+                    left = leaves(p)
+                    give(p)
+                    p.wait_for_function(READY, timeout=60000)
+                    p.wait_for_timeout(700)
+                    after = p.evaluate(AS_LEFT)
+                    was, now = json.loads(before), json.loads(after)
+                    moved = {k: (was[0].get(k), now[0].get(k)) for k in {*was[0], *now[0]} if was[0].get(k) != now[0].get(k)}
+                    check("A SESSION'S END SENDS THE PAGE TO THE SIGN-IN - %s - and signed in again it stands as it was left, its unsaved work with it" % what, left and not moved and was[1] == now[1] and now[0]["selectedTicker"] == at["name"] and now[1]["saveName"].get("rig"), (left, moved, was[1], now[1]))
+                # each of the two ways the page is told, alone
+                quiet = dev["at"].context.new_page()
+                quiet.goto(device_at)
+                quiet.wait_for_function(READY, timeout=60000)
+                quiet.evaluate("() => { for (let i = 0; i < 10000; i++) { clearInterval(i); } }")      # a page that asks nothing: its life alone tells it
+                deaf = dev["at"].context.new_page()
+                deaf.add_init_script("window.EventSource = class extends EventTarget { constructor() { super(); this.readyState = 1; } close() {} }; window.EventSource.CLOSED = 2;")     # a page with no life: an ask alone tells it
+                deaf.goto(device_at)
+                deaf.wait_for_function(READY, timeout=60000)
+                stays = deaf.evaluate("location.pathname")
+                sign_in.sign_out_all()
+                by_life = leaves(quiet)
+                deaf.evaluate("() => { fetch('/saved'); }")
+                check("...told by its life alone where it asks nothing, and by its first refused ask alone where no life tells it", by_life and leaves(deaf, 3) and stays == "/index.html", (by_life, deaf.url, stays))
+                quiet.close()
+                deaf.close()
+                leaves(p)
+                give(p)
+                p.wait_for_function(READY, timeout=60000)
+                p.wait_for_timeout(700)
+                before = p.evaluate(AS_LEFT)
+                sign_in.close()
+                shut = until(lambda: not listens(signed_port), 10)
+
+                def on_screen():
+                    try:
+                        return p.evaluate("typeof viewOf") == "function"
+                    except Unanswered:
+                        return True                    # between two pages: asked again
+                gone = until(lambda: not on_screen(), 20)
+                sign_in.set_password(password[0])
+                until(lambda: listens(signed_port), 20)
+                p.goto(device_at)
+                give(p)
+                p.wait_for_function(READY, timeout=60000)
+                p.wait_for_timeout(700)
+                after = p.evaluate(AS_LEFT)
+                check("SHUT ON THIS COMPUTER: the page leaves the screen with the port, and opened and signed in once it stands again it is as it was left", shut and gone and json.loads(before)[0] == json.loads(after)[0], (shut, gone, before[:600], after[:600]))
+                check("...and no page of it was ever shown a refusal it asked for: each 401 was the session's end", all(s == 401 for s, _m, _u in p.rig["refused"]), p.rig["refused"][:8])
+            except Unanswered as ex:
+                import traceback
+                check("the walk went to its end", False, (str(ex)[:600], traceback.format_exc()[-700:]))
+            finally:
+                br.close()
+        said = rig_release.reached(paths.STATE)
+        check("THE RELEASE STARTED AND ENDED NOTHING OF THE COMPUTER'S", said and all(s.startswith("route ") for s in said), said[:10])
+    finally:
+        release.stdin.close()
+        try:
+            release.wait(10)
+        except subprocess.TimeoutExpired:
+            release.kill()
+            release.wait(10)
+        log.close()
+    print("ALL PASS" if not fails else "%d FAILED" % len(fails), flush=True)
+    return not fails
+
+
 if __name__ == "__main__":
-    sys.exit(0 if main() else 1)
+    if SERVER:
+        server()
+    oks = [main(), page_rig()]
+    sys.exit(0 if all(oks) else 1)
