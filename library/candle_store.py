@@ -1364,10 +1364,42 @@ def asked(size, scope, arch=None, root=None):
     return out
 
 
+def _listed(size, root=None):
+    """EVERY FILE OF A SIZE AS ITS FOLDER SAYS IT, in the order of their names: {scope: (the moment it was last written, its length)} - one
+    listing, no file opened. The disk says it, whoever wrote: a file written, appended to, replaced or cut is another word from the moment its
+    writer closes it, with a reader holding it or not (the rig looks)."""
+    try:
+        with os.scandir(_root(root) / size) as it:
+            found = [(arc.scope_of(e.name[:-4]), e.stat()) for e in it if e.name.startswith("s~") and e.name.endswith(".bin")]
+    except FileNotFoundError:                        # no file of this size
+        return {}
+    return {scope: (st.st_mtime_ns, st.st_size) for scope, st in sorted(found, key=lambda x: x[0])}
+
+
 def scopes(size, root=None):
     """The securities with a file of `size`."""
-    d = _root(root) / size
-    return sorted(arc.scope_of(p.name[:-4]) for p in d.glob("s~*.bin")) if d.exists() else []
+    return list(_listed(size, root))
+
+
+_SAID = {}                                        # str(path) -> (its folder's word of it, what its header and table said then): one entry a file, this process's (_said)
+_COMPARED = ("frames", "src", "src_id", "id")     # what a bring-up compares of a header (_behind_pack, _current)
+_TICK = 1_000_000_000                             # ns: a file written this lately may be written again inside one tick of the disk's clock, its length the same - its word is not yet its own
+
+
+def _said(size, scope, root, listed):
+    """WHAT A FILE'S HEADER AND TABLE SAY (_table_at, the table bound and unread; of the header what is compared), THE FILE OPENED ONLY WHEN ITS
+    FOLDER SAYS IT IS ANOTHER THAN THE ONE LAST OPENED HERE (`listed`: _listed's word, taken before). Kept under what was looked at, so no
+    writer has to say that it wrote; a process's first look opens every file."""
+    path, word = path_of(size, scope, root), listed.get(scope)
+    hit = _SAID.get(str(path))
+    if hit is not None and hit[0] == word:
+        return hit[1]
+    at = time.time_ns()
+    h, bound = _table_at(path, False)
+    said = (None if h is None else {k: h[k] for k in _COMPARED if k in h}), bound
+    if word is not None and at - word[0] > _TICK:
+        _SAID[str(path)] = (word, said)
+    return said
 
 
 def _start_at(fh, k):
@@ -1660,7 +1692,7 @@ def want_file(size, scope, root=None):
 
 
 def bring_up(log=print, arch=None, root=None, asked=()):
-    """THE REFRESH PROCESS BRINGS THE FILES UP, AFTER TAKING REPLIES IN (2026-11-04): each file that exists of a size asked per name to its pack, each kept file to its source, each file the serving program's reads asked for (`asked`, the refresh's queue). A pack nobody read gets no file. One name's failure is said and the rest go on. A frozen instance has nothing to do here. -> {what it did}."""
+    """THE REFRESH PROCESS BRINGS THE FILES UP, AFTER TAKING REPLIES IN (2026-11-04): each file that exists of a size asked per name to its pack, each kept file to its source, each file the serving program's reads asked for (`asked`, the refresh's queue). A pass costs what moved: every file is compared, and only one its folder says was written since this process last opened it is opened (_said). A pack nobody read gets no file. One name's failure is said and the rest go on. A frozen instance has nothing to do here. -> {what it did}."""
     done = {"tails": 0, "files": 0, "kept": 0, "wanted": 0, "failed": 0}
     if XT.frozen():
         return done
@@ -1682,18 +1714,25 @@ def bring_up(log=print, arch=None, root=None, asked=()):
     done["tails"] = take_down_tails(arch, root, failed)       # first, by looking at the tails: the log told before the files are brought up
     for size in sizes(arch):                                 # EVERY FILE OF EVERY SIZE HAS ITS TABLE: a whole market's file is brought up by refresh_market, and made its table here where it has none
         mk = market(size, arch)
-        for scope in scopes(size, root):
-            h, bound = _table_at(path_of(size, scope, root), False)
+        files = _listed(size, root)
+        for scope in files:
+            h, bound = _said(size, scope, root, files)
             if h is None or bound is None or (not mk and _behind_pack(h, _pack(size, scope, arch, root))):
                 up(size, scope, "files")
     for size in kept_sizes(root, arch):
         src = source_of(size, None, arch)
-        for scope in scopes(size, root):
-            if not _current(*_table_at(path_of(size, scope, root), False), src, *_table_at(path_of(src, scope, root), False)):
+        files, sources = _listed(size, root), _listed(src, root)   # the sources as they stand now: an earlier size's bring-up may have written one
+        for scope in files:
+            if not _current(*_said(size, scope, root, files), src, *_said(src, scope, root, sources)):
                 up(size, scope, "kept")
+    wanted = {}
     for size, scope in asked:
-        if head(size, scope, root) is None:
-            up(size, scope, "wanted")
+        wanted.setdefault(size, []).append(scope)
+    for size, names in wanted.items():
+        files = _listed(size, root)
+        for scope in names:
+            if _said(size, scope, root, files)[0] is None:
+                up(size, scope, "wanted")
     log("the store brought up: %s in %.0f s" % (done, time.time() - t0))
     return done
 
@@ -1828,6 +1867,140 @@ def _holder_selftest(chk):
     chk("a failure of the feed is its last word only when asked after the archive and after its own reply", old_un is None and said == [False, True], (old_un, said))
 
 
+def _pass_selftest(chk):
+    """A PASS COSTS WHAT MOVED: three names' files of a published size and two built ones, and the files of a whole market, on a hand archive and
+    store - what a bring-up opens counted, and every way a file or its pack can move while nobody says so, by this process or another."""
+    import scratch
+    import subprocess
+    import sys
+    cal, td = XT.Calendar.xnys(), Path(scratch.folder(prefix="orchard-pass-"))
+    A, S, quiet = td / "archive", td / "store", lambda *_: None
+    days = [x for x in cal.dates if x >= "2025-03-03"][:4]
+    src, whole, built = arc.FEED_SIZE, "1D", [XT.size_named(5, "minute"), XT.size_named(15, "minute")]
+    names, every = ["A", "B", "C"], [src] + built
+
+    def reply_(asz, scope, day, c, **more):
+        at = arc.settled_at(day, cal) / XT.NS + 60
+        bar = lambda hhmm, x: dict({"t": XT.et(day, hhmm) // _MS, "o": x, "h": x + 0.5, "l": x - 0.5, "c": x, "v": 10.0, "vw": x, "n": 1}, **more)
+        return {"size": asz, "scope": scope, "url": "u", "asked": {"from": day, "to": day}, "asked_at": at, "got_at": at, "pages": [json.dumps({"results": [bar("09:30", c), bar("09:31", c + 1)] if not more else [bar("09:30", c)]}).encode()]}
+
+    def closes(z, name):
+        return read_ints(z, name, S)[:, 5].tolist()
+
+    def aged():
+        """The files as they stand once a while has passed since they were written."""
+        for p_ in S.rglob("s~*.bin"):
+            st = os.stat(p_)
+            os.utime(p_, ns=(st.st_atime_ns, st.st_mtime_ns - 10 * _TICK))
+
+    def passed():
+        """A bring-up, and the files of the store it opened."""
+        opened, was = [], fileio.open_read
+
+        def counted(path, *a, **k):
+            if Path(path).suffix == ".bin":
+                opened.append("%s %s" % (Path(path).parent.name, arc.scope_of(Path(path).stem)))
+            return was(path, *a, **k)
+        fileio.open_read = counted
+        try:
+            return bring_up(quiet, A, S), sorted(set(opened))
+        finally:
+            fileio.open_read = was
+
+    def elsewhere(code, *args):
+        """Another process does it, and says nothing."""
+        subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r)\n%s" % (str(Path(__file__).resolve().parent), code)] + [str(x) for x in args], check=True, timeout=120)
+    arc.add(dict(reply_(archive_size(whole), pf.MARKET, days[0], 7.0, T="A")), A)
+    refresh_market(whole, A, S)
+    for k, n in enumerate(names):
+        arc.add(reply_(archive_size(src), n, days[0], 10.0 * (k + 1)), A)
+        for z in every:
+            refresh(z, n, A, S)
+    all_ = sorted(["%s %s" % (z, n) for z in every for n in names] + ["%s A" % whole])
+    aged()
+    first, again = passed(), passed()
+    none = {"tails": 0, "files": 0, "kept": 0, "wanted": 0, "failed": 0}
+    chk("A PASS COSTS WHAT MOVED: a process's first look opens every file of every size, the next pass opens none", first == (none, all_) and again == (none, []), (first, again))
+    chk("...the files of a size are listed as their folder says them: every one, its moment and length the file's own", all(_listed(z, S) == {n: (os.stat(path_of(z, n, S)).st_mtime_ns, os.stat(path_of(z, n, S)).st_size) for n in scopes(z, S)} for z in every + [whole])
+        and scopes(src, S) == names and _listed(XT.size_named(7, "minute"), S) == {}, [_listed(z, S) for z in every])
+    arc.add(reply_(archive_size(src), "B", days[1], 50.0), A)
+    grew, after = passed(), passed()
+    chk("...one name's pack grew: its files are brought up in that very pass, no other name's opened; the next pass opens those written and writes nothing",
+        grew[0] == dict(none, files=1, kept=2) and {x.split()[1] for x in grew[1]} == {"B"} and after[0] == none and {x.split()[1] for x in after[1]} <= {"B"} and all(closes(z, "B")[-1] == 51_000_000 for z in every), (grew, after))
+    aged()
+    passed()
+    # A PACK MOVED WHILE NO PASS RAN, BY ANOTHER PROCESS - met by the process that looked before, and by one just born
+    (td / "reply.json").write_text(json.dumps(dict(reply_(archive_size(src), "C", days[1], 60.0), pages=None)), encoding="utf-8")
+    (td / "page.json").write_bytes(reply_(archive_size(src), "C", days[1], 60.0)["pages"][0])
+    elsewhere("import json, candles_archive as a; from pathlib import Path\na.add(dict(json.loads(Path(sys.argv[1]).read_text()), pages=[Path(sys.argv[2]).read_bytes()]), sys.argv[3])", td / "reply.json", td / "page.json", A)
+    other = passed()
+    arc.add(reply_(archive_size(src), "A", days[1], 70.0), A)
+    _SAID.clear(), _HEADS.clear()                              # a process just born
+    born = passed()
+    chk("...a pack another process added to is met at the first pass after, by the process that looked before and by one just born", other[0] == dict(none, files=1, kept=2) and born[0] == dict(none, files=1, kept=2) and closes(built[1], "C")[-1] == 61_000_000 and closes(built[1], "A")[-1] == 71_000_000, (other, born))
+    # A TABLE MISSING OR BROKEN, AND ROWS REPLACED WHERE THEY STAND, BY ANOTHER PROCESS WHILE A READER HOLDS THE FILE OPEN
+    hurt = {"its table cut off": "import os\nos.truncate(sys.argv[1], os.path.getsize(sys.argv[1]) - 8)",
+            "its table's bytes other ones, the length the same": "f = open(sys.argv[1], 'r+b'); f.seek(-16, 2); f.write(b'12345678'); f.close()",
+            "a header of another format": "f = open(sys.argv[1], 'r+b'); f.write(b'OCS0'); f.close()"}
+    found = {}
+    for what, code in hurt.items():
+        for z in every + [whole]:
+            aged()
+            passed()
+            fresh = closes(z, "A")
+            with open(path_of(z, "A", S), "rb"):
+                elsewhere(code, path_of(z, "A", S))
+                made = _listed(z, S)["A"]
+            broken = _table_at(path_of(z, "A", S), False)[1] is None
+            did = passed()
+            found[what, z] = broken and did[0]["files"] + did[0]["kept"] == 1 and did[0]["failed"] == 0 and _table_at(path_of(z, "A", S))[1] is not None and closes(z, "A") == fresh and made != _listed(z, S)["A"]
+    chk("...a file whose table is missing or broken is found by the next pass and made again, at every size, a whole market's too - written by another process, its length the same or not, a reader holding it", len(found) == 12 and all(found.values()), found)
+    # A SOURCE WRITTEN IN THE MIDDLE OF A PASS: one built file wants its table, and its name's pack grows as it is brought up
+    os.truncate(path_of(built[1], "B", S), os.path.getsize(path_of(built[1], "B", S)) - 8)
+    aged()
+    for z in (src, built[0]):
+        _said(z, "B", S, _listed(z, S))
+    real, grown = globals()["refresh"], []
+
+    def meanwhile(size, scope, *a, **k):
+        if (size, scope) == (built[1], "B") and not grown:
+            grown.append(arc.add(reply_(archive_size(src), "B", days[3], 90.0), A))
+        return real(size, scope, *a, **k)
+    globals()["refresh"] = meanwhile
+    try:
+        mid = passed()
+    finally:
+        globals()["refresh"] = real
+    chk("...a source brought further on in the middle of a pass is met by every built size after it in that pass", grown == [True] and built[1] < built[0] and mid[0] == dict(none, kept=2) and all(closes(z, "B")[-1] == 91_000_000 for z in every), (grown, mid, {z: closes(z, "B")[-1] for z in every}))
+    # WRITTEN AGAIN INSIDE ONE TICK OF THE DISK'S CLOCK: the same moment, the same length
+    passed()
+    p_ = path_of(src, "C", S)
+    now_ = time.time_ns()
+    os.utime(p_, ns=(now_, now_))
+    passed()
+    was = _listed(src, S)["C"]
+    with open(p_, "r+b") as fh:
+        fh.seek(-16, 2)
+        fh.write(b"12345678")
+    os.utime(p_, ns=(now_, now_))
+    same, did = _listed(src, S)["C"] == was, passed()
+    chk("...a file written again at the very moment its folder said, its length the same, is found", same and did[0]["files"] == 1 and _table_at(p_)[1] is not None, (same, did))
+    # WHAT WAS ASKED FOR, AND A FROZEN INSTANCE
+    aged()
+    passed()
+    fileio.remove(path_of(built[0], "C", S))
+    want = bring_up(quiet, A, S, asked=[(built[0], "C"), (built[1], "C"), (src, "NONE")])
+    chk("...a file asked for that is gone is made, one that stands is not", want == dict(none, wanted=1) and closes(built[0], "C")[-1] == 61_000_000, want)
+    arc.add(reply_(archive_size(src), "C", days[2], 95.0), A)
+    bytes_, pin = {str(x): x.read_bytes() for x in S.rglob("s~*.bin")}, XT._PINNED
+    try:
+        XT._PINNED = str(int(XT.parts_ns(cal, days[3])[3]) // _MS)
+        froze = passed()
+    finally:
+        XT._PINNED = pin
+    chk("...a frozen instance does nothing: no file opened, none written", froze == (none, []) and bytes_ == {str(x): x.read_bytes() for x in S.rglob("s~*.bin")}, froze)
+
+
 def _selftest():
     """A temporary archive and store; replies built by hand; the calendar's real sessions."""
     import scratch
@@ -1850,6 +2023,7 @@ def _selftest():
     END = 2 ** 62
 
     _holder_selftest(chk)
+    _pass_selftest(chk)
 
     def tail_of(*a, **k):                                    # the newest of its sessions read from the feed
         return (tails_of(*a, **k) or [None])[-1]
