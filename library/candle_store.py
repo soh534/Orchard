@@ -1159,7 +1159,7 @@ def market_laid(size, arch=None, root=None, lays=False):
     return pb is None or _laid(_read_state(_mstate_path(size, root)), pb)
 
 
-def _market_rows(size, session, place, arch, cal):
+def market_rows(size, session, place, arch, cal):
     """ONE SESSION OF THE WHOLE MARKET AS THE FRAME AT `place` OF ITS PACK SAYS IT: (the securities, their rows: encode), as every security's file takes them in."""
     cands = arc.in_sessions(arc._results(arc.pages(archive_size(size), pf.MARKET, place, arch)), [session], cal)[session]
     return [c["T"] for c in cands], encode(cands, size, "%s %s %s" % (size, pf.MARKET, session), cal)
@@ -1185,7 +1185,7 @@ def market_restated(size, was, fields, arch=None, root=None):
         said = _RESTATED.get(key)
         if said is None:
             try:
-                said = _RESTATED.put(key, _differs(_market_rows(size, d, was[d], arch, cal), _market_rows(size, d, held[d], arch, cal), fields))
+                said = _RESTATED.put(key, _differs(market_rows(size, d, was[d], arch, cal), market_rows(size, d, held[d], arch, cal), fields))
             except (OSError, ValueError, LookupError) as e:
                 out[d] = "taken in again, and what it said before cannot be told (%s)" % e
                 continue
@@ -1233,12 +1233,12 @@ def refresh_market(size, arch=None, root=None, progress=None):
             chunk = changed[c0:c0 + MARKET_CHUNK]
             tk_all, rows_all, old_tk = [], [], set()
             for d in chunk:
-                who, its = _market_rows(size, d, held[d], arch, cal)
+                who, its = market_rows(size, d, held[d], arch, cal)
                 tk_all += who
                 rows_all.append(its)
                 j = st["held"].get(d)
                 if j is not None and j < count:                      # a correction: who traded in the session before (their old rows go if they no longer do)
-                    old_tk.update(_market_rows(size, d, j, arch, cal)[0])
+                    old_tk.update(market_rows(size, d, j, arch, cal)[0])
             rows, names = _grouped(tk_all, np.concatenate(rows_all) if rows_all else np.empty((0, len(FIELDS)), dtype=np.int64))
             seen = set()
 

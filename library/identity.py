@@ -14,7 +14,8 @@ figi), the company number (cik), the name. The id changes at every artifact and 
 
 THE METHOD. For one ticker and its priced sessions: ask who it was on the first and the last; the same security -> one segment,
 two calls. Different -> bisect to the session where it changed (a label does not go A -> B -> A, so a span whose two ends agree
-is one security), about 2 x log2(n) calls per change. Every answer is kept: a re-run asks nothing twice.
+is one security), about 2 x log2(n) calls per change. Every answer is kept: a re-run asks nothing twice. A file holds only what was ANSWERED: that a ticker went on
+trading quietly after its last answer is derived (_stood), written nowhere, and asked about again once it was trusted for SWEEP (due, ask_due).
 
 SAME OR NOT (the id Polygon reports; where it has none, the company number, then the name):
   both sides carry an id            -> the ids decide
@@ -39,14 +40,18 @@ Run the rigs: python library/identity.py --selftest      The report: python libr
 """
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import bisect
+import hashlib
 import json
 import math
 import re
 import sys
-import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import factstore as fs
+import fileio
+import paths
+import told
 from paths import CACHE_ROOT
 
 IDENT = CACHE_ROOT / "ident2"                      # who each ticker was, per asked date, and the segments that follow - one fact file per ticker
@@ -149,8 +154,64 @@ def segments(days, ask, gaps_of=None):
     return segs, bounds
 
 
-def resolve(ticker, days, fetch, calendar, root=None, now=None):
-    """One ticker through the ledger: the stored answers are reused, the new ones fetched, the record written only if it moved. An empty answer is this walk's alone: it is not kept."""
+_TOLD = {}                                         # str(a ledger's folder) -> what its files said (told.Told), this process's one table of it (_told)
+_HELD = {}                                         # str(a ledger's folder) -> (the disk's words of its files, held()'s answer under them)
+
+
+def _told(folder):
+    """WHAT THE LEDGER'S FILES SAID, by this process and by those before it (told.py), each under the disk's word of it: a kept derivation of the files and
+    of the code that reads them, so it stands at the kept root (paths.kept_dir) for the machine's ledger, beside a rig's own for a rig's."""
+    import kept                                          # the one identity of code; imported here - it stands above this layer
+    if str(folder) not in _TOLD:
+        home = paths.kept_dir("facts") if folder == IDENT else folder.with_name(folder.name + "~said")
+        _TOLD[str(folder)] = told.Told(home, "ledger", folder, kept.code_id(_said_by, _answered), lambda x: json.dumps(x, separators=(",", ":")).encode("utf-8"), lambda raw: json.loads(raw))
+    return _TOLD[str(folder)]
+
+
+def _answered(asked):
+    """The newest date the source named the ticker on, None when it never did."""
+    return max((d for d, x in (asked or {}).items() if x), default=None)
+
+
+def _said_by(folder, name):
+    """What one file of the ledger says, its answers set aside: the sessions it covers (first, last), its segments and boundaries, the newest date the
+    source named the ticker on (`answered`), when it was written - and `says`, an id of what the records are made from (the last segment's end is not
+    in it: how far it goes on is derived from the sessions, _stood). None for a file that says nothing yet."""
+    rec = fs.read(folder, paths.fact_ticker(name)) or {}
+    if not rec.get("segments"):
+        return None
+    segs, bounds = rec["segments"], rec.get("boundaries") or []
+    says_ = json.dumps([rec.get("first"), segs[:-1], {k: v for k, v in segs[-1].items() if k != "to"}, bounds], sort_keys=True)
+    return {"first": rec.get("first"), "last": rec.get("last"), "segments": segs, "boundaries": bounds, "answered": _answered(rec.get("asked")), "fetched": rec.get("fetched"),
+            "says": hashlib.sha256(says_.encode("utf-8")).hexdigest()[:16]}
+
+
+def held(root=None):
+    """THE LEDGER AS IT STANDS, THE ONE READ OF IT -> {ticker: _said_by}: a file is opened only when the disk's word of it moved since it was last read, by
+    this process or one before it. A file holds only what the source ANSWERED; that a ticker went on trading after it is derived (_stood), never read
+    off the file."""
+    folder = root or IDENT
+    words = fs.words(folder)
+    was = _HELD.get(str(folder))
+    if was is None or was[0] != words:
+        t = _told(folder)
+        read = {paths.fact_ticker(name): fileio.under_word(t, name, tuple(word[:2]), lambda name=name: _said_by(folder, name)) for name, word in words.items()}
+        t.keep()
+        was = _HELD[str(folder)] = (words, {k: v for k, v in read.items() if v is not None})
+    return was[1]
+
+
+def says(root=None):
+    """WHICH VERSION OF THE LEDGER STANDS, ticker by ticker, in what the records are made from -> {ticker: id} (_said_by's `says`): moved by an answer that says
+    something else, never by one that says the same of a later day."""
+    return {t: rec["says"] for t, rec in held(root).items()}
+
+
+def resolve(ticker, days, fetch, calendar, root=None, now=None, stood=None):
+    """One ticker through the ledger: the stored answers are reused, the new ones fetched, the record written only if it moved. An empty answer is this walk's alone: it is not kept.
+    `stood`: what the ledger says of it with its newest sessions taken on trust (_stood), for a ticker asked only who it is now: where the source names
+    nobody on its newest session nothing was learned - it was asked (the check noted), and what stood stands. THE SETTLED PAST IS NOT SEARCHED AGAIN: it
+    ends at the newest session the source named the ticker through, and only what follows is walked."""
     folder = root or IDENT
     rec = fs.read(folder, ticker) or {}
     asked = dict(rec.get("asked") or {})
@@ -167,20 +228,24 @@ def resolve(ticker, days, fetch, calendar, root=None, now=None):
             unknown[d] = {}
         return unknown[d]
 
+    known = _answered(asked)
+    if stood is not None and not ask(days[-1]):
+        fs.note_checked(folder, ticker, now)
+        return stood
     gaps_of = lambda priced: unlisted_gaps(priced, asked, ask, calendar)
-    prev = rec.get("last")
-    if rec.get("segments") and rec.get("first") == days[0] and prev and prev < days[-1] and prev in days:
-        tsegs, tb = segments(days[days.index(prev):], ask, gaps_of)       # THE RECORD GREW: only the new stretch is searched, from the last session already answered - the settled past is not bisected again at other midpoints
-        segs = [dict(x) for x in rec["segments"]]; segs[-1]["to"] = tsegs[0]["to"]; segs += tsegs[1:]
-        bounds = list(rec.get("boundaries") or []) + tb
+    k = bisect.bisect_right(days, known) - 1 if known and rec.get("segments") and rec.get("first") == days[0] else -1
+    if k >= 0:
+        tsegs, tb = segments(days[k:], ask, gaps_of)
+        segs = [dict(x) for x in rec["segments"] if x["from"] <= days[k]]; segs[-1]["to"] = tsegs[0]["to"]; segs += tsegs[1:]
+        bounds = [x for x in rec.get("boundaries") or [] if x["first"] <= days[k]] + tb
     else:
         segs, bounds = segments(days, ask, gaps_of)
-    fs.write(folder, ticker, {"asked": asked, "segments": segs, "boundaries": bounds, "first": days[0] if days else None, "last": days[-1] if days else None}, now)
+    fs.write(folder, ticker, {"asked": asked, "segments": segs, "boundaries": bounds, "first": days[0], "last": days[-1]}, now)
     return segs, bounds
 
 
 BEHIND = "the ledger's holder has not seen its newest sessions"   # what a reader of the ledger that asks nothing says of a ticker the ledger does not reach (sync, read_only)
-SWEEP_DAYS = 30                                    # a ticker whose newest sessions were taken on trust is asked again at least this often
+SWEEP = 30 * 86400                                 # s: a ticker whose newest sessions were taken on trust is asked again at least this often
 
 
 def _quiet(days, closes, k, ci):
@@ -196,58 +261,104 @@ def _quiet(days, closes, k, ci):
     return True
 
 
+def _stood(rec, traded, closes, ci):
+    """WHO A TICKER IS THROUGH ITS NEWEST SESSION, DERIVED from what the ledger holds of it (`rec`, held) and the sessions it traded -> (segments, boundaries):
+    the file's own, the last segment carried on through the sessions after the last it covers where they continue it quietly (_quiet). None where
+    only the source can say: nothing held, a record that begins elsewhere, or an absence or a jump after it."""
+    if rec is None or rec["first"] != traded[0] or rec["last"] not in traded:
+        return None
+    if rec["last"] == traded[-1]:
+        return rec["segments"], rec["boundaries"]
+    if not _quiet(traded, closes, traded.index(rec["last"]), ci):
+        return None
+    return rec["segments"][:-1] + [dict(rec["segments"][-1], to=traded[-1])], rec["boundaries"]
+
+
+def _ask(work, tickers, fetch, calendar, folder, progress=None, now=None, until=None):
+    """The source asked of the tickers in `work` ({ticker: what stands of it, or None: resolve's `stood`}), in its order, PARALLEL at a time -> ({ticker:
+    (segments, boundaries)}, errors). A failure leaves that ticker for the next pass (the fact-store contract). `until`: asks that can wait are
+    begun only before that moment, and not after the source failed ingest.ABORT_AFTER times running."""
+    import ingest
+    out, errors, failing = {}, [], [0]
+
+    def one(t):
+        if until is not None and (time.time() >= until or failing[0] >= ingest.ABORT_AFTER):
+            return None
+        try:
+            got = resolve(t, tickers[t][0], fetch, calendar, folder, now, work[t])
+        except Exception:
+            failing[0] += 1
+            raise
+        failing[0] = 0
+        return got
+    with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
+        futs = {ex.submit(one, t): t for t in work}
+        for done, f in enumerate(as_completed(futs), 1):
+            try:
+                got = f.result()
+                if got is not None:
+                    out[futs[f]] = got
+            except Exception as e:                                # transient or not, nothing was written: the next pass asks again
+                errors.append((futs[f], repr(e)[:120]))
+            if progress and (done % 50 == 0 or done == len(work)):
+                progress(done, len(work))
+    fs.flush_checked(folder)
+    return out, errors
+
+
 def sync(tickers, fetch, calendar, root=None, progress=None, now=None, read_only=False):
     """{ticker: (priced dates, their closes)} -> ({ticker: (days, segments, boundaries)}, errors). THE UPKEEP RULE: a ticker
-    whose ledger reaches its newest session is read; one whose new sessions continue QUIETLY from the ledger's last is extended
-    without a question (12,000 living tickers are not asked every day); an absence, a jump, a first sight, or SWEEP_DAYS since
-    it was last looked at - asked. A transient failure leaves that ticker for the next pass (the fact-store contract). READ ONLY (a process that does
-    not hold the ledger's location: a candidate's own pass making the world its code reads): nothing is asked and nothing written - a quiet
-    continuation is made in memory, a ticker the rule would ask is taken as the ledger holds it only where its record reaches the ticker's newest
-    session (the holder asks it at every pass, or swept it there); any other - a record that stops short of the newest sessions, begins elsewhere, or
-    is not there - is an error, BEHIND: the ledger's holder has not seen its newest sessions, and its sessions after the record would belong to no
-    security (records() maps a piece to the candles between its from and to)."""
+    whose new sessions continue QUIETLY from the ledger's last is taken without a question and nothing is written of it (12,000 living tickers are
+    not asked every day; that it went on is derived, _stood); an absence, a jump, a first sight, or a ticker trading now whose newest stretch the
+    source has not named yet - asked. One that is only due (taken on trust for SWEEP) is not asked here and holds nothing: ask_due's. A transient
+    failure leaves that ticker for the next pass (the fact-store contract). READ ONLY (a process that does
+    not hold the ledger's location: a candidate's own pass making the world its code reads): nothing is asked and nothing written - what stands is derived
+    the same way, and a ticker only the source can say is an error, BEHIND: the ledger's holder has not seen its newest sessions, and its sessions
+    after the record would belong to no security (records() maps a piece to the candles between its from and to)."""
     folder = root or IDENT
     ci = {d: i for i, d in enumerate(calendar)}
-    out = {}; todo = []; out_errors = []
+    out, work, errors, ledger = {}, {}, [], held(folder)
     for t, (days, closes) in tickers.items():
-        if not days:
+        if not len(days):
             continue
-        rec = fs.read(folder, t)
-        if rec and rec.get("first") == days[0] and rec.get("segments"):
-            stale = fs.checked_older_than(folder, t, SWEEP_DAYS * 86400, now)
-            newest = days[-1]
-            still_unknown = newest == calendar[-1] and not rec["segments"][-1].get("id")   # a ticker trading now whose newest stretch the source has not named yet is asked at every pass
-            if rec.get("last") == newest and not still_unknown and (not stale or newest in (rec.get("asked") or {})):
-                out[t] = (days, rec["segments"], rec["boundaries"]); continue
-            if not stale and rec.get("last") in days and rec["last"] < days[-1] and _quiet(days, closes, days.index(rec["last"]), ci):
-                segs = [dict(x) for x in rec["segments"]]; segs[-1]["to"] = days[-1]
-                if not read_only:
-                    fs.write(folder, t, dict({k: v for k, v in rec.items() if k != "fetched"}, segments=segs, last=days[-1]), now)
-                out[t] = (days, segs, rec["boundaries"]); continue
-        if read_only:                                         # what the holder would ask: taken only where the ledger already reaches the ticker's newest session
-            seen = tickers[t][0]
-            if rec and rec.get("segments") and rec.get("first") == seen[0] and rec.get("last") == seen[-1]:
-                out[t] = (seen, rec["segments"], rec["boundaries"])
-            else:
-                out_errors.append((t, BEHIND))
-            continue
-        todo.append(t)
-    done = 0; errors = out_errors; lock = threading.Lock()
-    with ThreadPoolExecutor(max_workers=PARALLEL) as ex:
-        futs = {ex.submit(resolve, t, tickers[t][0], fetch, calendar, folder, now): t for t in todo}
-        for f in as_completed(futs):
-            t = futs[f]
-            try:
-                sg, bd = f.result(); out[t] = (tickers[t][0], sg, bd)
-            except Exception as e:                                # transient or not, nothing was written: the next pass asks again
-                errors.append((t, repr(e)[:120]))
-            with lock:
-                done += 1
-                if progress and (done % 50 == 0 or done == len(todo)):
-                    progress(done, len(todo))
-    if not read_only:
-        fs.flush_checked(folder)
+        rec = ledger.get(t)
+        at = _stood(rec, days, closes, ci)
+        if at is not None and (read_only or days[-1] != calendar[-1] or (rec["answered"] or "") >= at[0][-1]["from"]):
+            out[t] = (days,) + tuple(at)
+        elif read_only:
+            errors.append((t, BEHIND))
+        else:
+            work[t] = at
+    if work:
+        got, failed = _ask(work, tickers, fetch, calendar, folder, progress, now)
+        out.update({t: (tickers[t][0],) + tuple(x) for t, x in got.items()})
+        errors += failed
     return out, errors
+
+
+def due(tickers, calendar, root=None, now=None):
+    """THE TICKERS ONLY DUE, the one longest taken on trust first -> [ticker]: what the ledger says of it stands, and its newest session is more than SWEEP
+    after the newest date the source named it on. How long it was trusted is read from the answers themselves; one the source was asked of since
+    and named nobody (the check noted after the file was written: resolve) is asked again once that is SWEEP old."""
+    folder = root or IDENT
+    ci, ledger, out = {d: i for i, d in enumerate(calendar)}, held(folder), []
+    for t, (traded, closes) in tickers.items():
+        rec = ledger.get(t)
+        if rec is None or not len(traded) or rec["answered"] is None or _days_between(rec["answered"], traded[-1]) * 86400 <= SWEEP or _stood(rec, traded, closes, ci) is None:
+            continue
+        if (fs.checked_at(folder, t) or "") > (rec["fetched"] or "") and not fs.checked_older_than(folder, t, SWEEP, now):
+            continue
+        out.append((rec["answered"], t))
+    return [t for _d, t in sorted(out)]
+
+
+def ask_due(tickers, fetch, calendar, until, root=None, progress=None, now=None):
+    """THE TICKERS ONLY DUE, ASKED WHO THEY ARE NOW, the longest trusted first, none begun after the moment `until` -> {due, asked, left, errors}. Until its answer
+    comes a ticker stays what it is, taken on trust: nothing waits for it."""
+    folder = root or IDENT
+    ci, ledger, names = {d: i for i, d in enumerate(calendar)}, held(folder), due(tickers, calendar, folder, now)
+    got, errors = _ask({t: _stood(ledger[t], *tickers[t], ci) for t in names}, tickers, fetch, calendar, folder, progress, now, until)
+    return {"due": len(names), "asked": len(got) + len(errors), "left": len(names) - len(got), "errors": errors}
 
 
 # ---------------------------------------------------------------- from the ledger to RECORDS ---
@@ -386,17 +497,15 @@ def pieces(ticker, days, bounds, across, fixes, alone):
     carry on (carried_on), whole across the rest; "absorbed": the ids T@D the ticker's boundaries of another instrument inside the piece
     would have named had they been cut - the security that carried T on D, which the piece is."""
     out = []; start = days[0]; absorbed = []
-    byfirst = {b["first"]: b for b in bounds}
-    for i, d in enumerate(days):
-        b = byfirst.get(d)
-        if b is None:
+    for d, b in sorted({b["first"]: b for b in bounds}.items()):
+        if d not in days:
             continue
         fx = fixes.get((ticker, d))
         if carried_on(ticker, b, across, fx, alone):
             if fx is None and b["kind"] == "different":
                 absorbed.append("%s@%s" % (ticker, max(d, ID_EPOCH)))
             continue
-        out.append({"ticker": ticker, "from": start, "to": days[i - 1], "absorbed": absorbed}); start = d; absorbed = []
+        out.append({"ticker": ticker, "from": start, "to": days[days.index(d) - 1], "absorbed": absorbed}); start = d; absorbed = []
     out.append({"ticker": ticker, "from": start, "to": days[-1], "absorbed": absorbed})
     return out
 
@@ -453,7 +562,7 @@ def records(tickers, across=None, fixes=None):
     alone = _alone(lines, fixes)
     allp = []
     for t, (days, segs, bounds) in tickers.items():
-        if not days:
+        if not len(days):
             continue
         ps = pieces(t, days, bounds, across, fixes, alone)
         for pc in ps:                                             # a piece's ids: every segment id the ledger saw inside its span
@@ -538,14 +647,14 @@ def moves_across(sessions, closes_by):
         before = after = None
         for pc in pieces:
             jx, cl = closes_by.get(pc["ticker"], none)
-            a, b = np.searchsorted(jx, at[pc["from"]]), np.searchsorted(jx, at[pc["to"]], side="right")
-            ok = cl[a:b] > 0
-            j_, c_ = jx[a:b][ok], cl[a:b][ok]
-            p = int(np.searchsorted(j_, k))
-            if p > 0 and (before is None or j_[p - 1] > before[0]):
-                before = (int(j_[p - 1]), float(c_[p - 1]))
-            if p < len(j_) and (after is None or j_[p] < after[0]):
-                after = (int(j_[p]), float(c_[p]))
+            a, b = (int(x) for x in (np.searchsorted(jx, at[pc["from"]]), np.searchsorted(jx, at[pc["to"]], side="right")))
+            p = a + int(np.searchsorted(jx[a:b], k))
+            i = next((i for i in range(p - 1, a - 1, -1) if cl[i] > 0), None)      # only the closes either side are read, a close of nothing passed over
+            j = next((j for j in range(p, b) if cl[j] > 0), None)
+            if i is not None and (before is None or jx[i] > before[0]):
+                before = (int(jx[i]), float(cl[i]))
+            if j is not None and (after is None or jx[j] < after[0]):
+                after = (int(jx[j]), float(cl[j]))
         return after[1] / before[1] if (before is not None and after is not None) else None
     return move
 
@@ -699,10 +808,11 @@ def report(kind="world"):
 class _FakeIdentity:
     """A scripted history: {ticker: [(first date it applies from, answer)]}; counts the calls."""
     def __init__(self, hist):
-        self.hist, self.calls = hist, 0
+        self.hist, self.calls, self.asked = hist, 0, []
 
     def identity(self, ticker, date):
         self.calls += 1
+        self.asked.append((ticker, date))
         cur = {}
         for since, ans in self.hist[ticker]:
             if date >= since:
@@ -758,9 +868,12 @@ def _selftest():
         r1, e1 = sync({"T": (days, flat(days)), "U": (days[:300], flat(days[:300]))}, f, days, root=root); c1 = f.calls
         r2, e2 = sync({"T": (days, flat(days)), "U": (days[:300], flat(days[:300]))}, f, days, root=root); c2 = f.calls
         chk("the ledger: a second pass over the same sessions asks nothing", not e1 and c2 == c1 and r2["T"][1] == r1["T"][1], (c1, c2))
+        files_ = lambda: sorted((p_.name, p_.stat().st_mtime_ns, p_.stat().st_size) for p_ in root.iterdir())
+        before_ = files_()
         r3, e3 = sync({"T": (days, flat(days)), "U": (days[:400], flat(days[:400]))}, f, days, root=root); c3 = f.calls
-        chk("THE UPKEEP RULE: a hundred new sessions that continue quietly (no session missed, no jump) extend the last segment WITHOUT a question",
-            c3 == c2 and r3["U"][1][-1]["to"] == days[399] and fs.read(root, "U")["last"] == days[399], (c2, c3))
+        chk("THE UPKEEP RULE: a hundred new sessions that continue quietly (no session missed, no jump) carry the last segment on WITHOUT a question and WITHOUT A WRITE - the file says the last "
+            "session an answer covers, and no file of the ledger moved",
+            c3 == c2 and r3["U"][1][-1]["to"] == days[399] and fs.read(root, "U")["last"] == days[299] and files_() == before_, (c2, c3, fs.read(root, "U")["last"]))
         jump = flat(days[:500]); jump[450] = 40.0
         r4, e4 = sync({"U": (days[:500], jump)}, f, days, root=root); c4 = f.calls
         gapd = days[:500] + days[560:600]
@@ -780,9 +893,56 @@ def _selftest():
             f.calls == cr and r_ro.get("T", (0, 0))[1] == r2["T"][1] and (r_ro.get("U", (0, 0))[1] or [{}])[-1].get("to") == cal_[619] and "V" not in r_ro
             and [t_ for t_, _w in e_ro] == ["V"] and "U" not in r_rb and e_rb == [("U", BEHIND)] and e_ro[0][1] == BEHIND
             and sorted((p_.name, p_.stat().st_mtime_ns, p_.stat().st_size) for p_ in root.iterdir()) == held_, (f.calls, cr, e_ro, e_rb, r_ro.get("U")))
-        later = dt.datetime(2030, 1, 1)
-        r6, e6 = sync({"U": (gapd + days[600:650], flat(gapd + days[600:650]))}, f, days, root=root, now=later); c6 = f.calls
-        chk("a ticker not looked at for longer than the sweep is asked about its newest session even when everything was quiet", c6 > c5, (c5, c6))
+        # ONLY DUE: U was named on day 599 and W (quiet from its first day) on day 560; 31 quiet sessions later both stand, and nobody asked
+        sync({"W": (days[:561], flat(days[:561]))}, f2 := _FakeIdentity({"W": [(days[0], C)], "U": [(days[0], C)], "N": [(days[0], C)]}), days, root=root)
+        upto = lambda k_: {"U": (gapd + days[600:k_], flat(gapd + days[600:k_])), "W": (days[:k_], flat(days[:k_]))}
+        c_w, said_w, files_w = f2.calls, says(root), files_()
+        named_on = {t_: held(root)[t_]["answered"] for t_ in "UW"}
+        r6, e6 = sync(upto(631), f2, days[:631], root=root)
+        d_30, d_31 = due(upto(630), days[:630], root), due(upto(631), days[:631], root)
+        chk("A TICKER ONLY DUE HOLDS NOTHING: past the sweep's days it stands as it was taken, not asked and not written, and due() names it - the longest trusted first, one exactly at the bound not yet",
+            not e6 and f2.calls == c_w and sorted(r6) == ["U", "W"] and r6["U"][1][-1]["to"] == days[630] and files_() == files_w and named_on == {"U": days[599], "W": days[560]} and d_30 == ["W"] and d_31 == ["W", "U"], (f2.calls, c_w, e6, named_on, d_30, d_31))
+        spent = ask_due(upto(631), f2, days[:631], time.time() - 1, root)
+        c_s = f2.calls
+        swept = ask_due(upto(631), f2, days[:631], time.time() + 600, root)
+        chk("...ASKED ONLY WHILE THE PASS HAS ROOM: no time left, none asked and both still due; with room each is asked one question, its newest session, and is due no more - the source having said the same, "
+            "the ledger says what it said", spent == {"due": 2, "asked": 0, "left": 2, "errors": []} and c_s == c_w and swept == {"due": 2, "asked": 2, "left": 0, "errors": []} and f2.calls == c_w + 2
+            and f2.asked[-2:] == [("W", days[630]), ("U", days[630])] and due(upto(631), days[:631], root) == [] and says(root) == said_w, (spent, swept, f2.calls - c_w, f2.asked[-2:]))
+        f2.hist["U"] = [(days[0], C), (days[640], B)]; f2.hist["W"] = [(days[0], C), (days[640], {})]
+        now_ = dt.datetime.now() + dt.timedelta(days=1)
+        turned = ask_due(upto(700), f2, days[:700], time.time() + 600, root, now=now_)
+        r7, _e7 = sync(upto(700), None, days[:700], root=root, read_only=True)
+        again_ = [due(upto(700), days[:700], root, now_ + dt.timedelta(days=x_)) for x_ in (29, 31)]
+        chk("...another security named on the newest day is cut at its day, found in the stretch taken on trust, and what the ledger says moved; one the source names nobody for stays as it was, and is "
+            "asked again when the sweep's days have passed since it was asked, not at every pass",
+            turned["asked"] == 2 and [(x_["from"], x_["to"]) for x_ in r7["U"][1]] == [(days[0], days[639]), (days[640], days[699])] and says(root)["U"] != said_w["U"] and says(root)["W"] == said_w["W"]
+            and [(x_["from"], x_["to"]) for x_ in r7["W"][1]] == [(days[0], days[699])] and again_ == [[], ["W"]], (turned, r7["U"][1], again_))
+        f2.calls, down = 0, type("Down", (), {"identity": lambda self_, t_, d_: (_ for _ in ()).throw(OSError("the network is down"))})()
+        many = {"M%02d" % i_: (days[:100], flat(days[:100])) for i_ in range(80)}
+        sync(many, _FakeIdentity({t_: [(days[0], C)] for t_ in many}), days[:100], root=root)
+        fell = ask_due({t_: (days[:200], flat(days[:200])) for t_ in many}, down, days[:200], time.time() + 600, root)
+        import ingest as ing_
+        chk("...and a source that does not answer is not asked through the whole list: the asks stop once it failed that many times running, every ticker still due",
+            fell["due"] == fell["left"] == 80 and ing_.ABORT_AFTER <= fell["asked"] == len(fell["errors"]) <= ing_.ABORT_AFTER + PARALLEL, {k_: v_ for k_, v_ in fell.items() if k_ != "errors"})
+        sync({"N": (days[:50], flat(days[:50]))}, f3 := _FakeIdentity({"N": [(days[1], C)]}), days[:50], root=root)
+        n0_, files_n = f3.calls, files_()
+        sync({"N": (days[:60], flat(days[:60]))}, f3, days[:60], root=root)
+        chk("A STRETCH THE SOURCE NAMED IS NAMED, though it could not name its first day: the next quiet session asks nothing of it and writes nothing", f3.calls == n0_ and files_() == files_n and not held(root)["N"]["segments"][-1]["id"], (n0_, f3.calls))
+        first_, opened = held(root), []
+        _TOLD.clear(); _HELD.clear()
+        time.sleep(2 * fileio.TICK / 1e9)                                     # a file of the disk's tick is told, never kept
+        held(root)
+        _TOLD.clear(); _HELD.clear()
+        read_was = fs.read
+        fs.read = lambda *a_: (opened.append(a_), read_was(*a_))[1]
+        try:
+            second_ = held(root)
+            fs.write(root, "N", dict(read_was(root, "N"), last=days[20]))
+            third_ = held(root)
+        finally:
+            fs.read = read_was
+        chk("THE LEDGER'S FILES ARE READ ONCE ON THE MACHINE: a process after another opens none of them and holds the same; one written is opened, alone",
+            second_ == first_ and third_["N"]["last"] == days[20] and {a_[1] for a_ in opened} == {"N"}, opened[:5])
     # FROM THE LEDGER TO RECORDS: a market of five labels, by construction.
     #   GP: old Gulf (F-G1) until day 99, nothing for 100 sessions, new Gulf (F-G2) from day 200        -> GP~ + GP
     #   AA: Axo (F-X) until day 149; then from day 300 the security F-AX, which was label AX0 until day 299 -> AA~, and ONE record AX0+AA named AA
@@ -1043,9 +1203,9 @@ def _selftest():
         chk("AN EMPTY ANSWER IS NOT A FACT: the ledger keeps none", not e1 and all(v for v in fs.read(root, "SATS")["asked"].values()) and fs.read(root, "SATS")["asked"], fs.read(root, "SATS")["asked"])
         chk("...and the stretch the source cannot name, after a gap where it lists nothing, is not glued on: its own segment", [(x["from"], x["to"]) for x in r1["SATS"][1]] == [(days[0], days[99]), (days[182], days[219])] and not r1["SATS"][1][1]["id"], r1["SATS"][1])
         f.hist["SATS"] = [(days[0], EC), (days[100], {}), (days[182], ST)]
-        c0 = f.calls
+        c0, known_ = f.calls, set(fs.read(root, "SATS")["asked"])
         r2, e2 = sync({"SATS": (gapped, [10.0] * len(gapped))}, f, days[:220], root=root)
-        chk("...and a ticker trading now whose newest stretch the source could not name is asked again at the next pass, the new answer standing, with no other question repeated that had an answer", not e2 and r2["SATS"][1][1]["id"].get("cik") == "1920406" and f.calls - c0 <= 4 and [b["kind"] for b in r2["SATS"][2]] == ["different"], (f.calls - c0, r2["SATS"]))
+        chk("...and a ticker trading now whose newest stretch the source could not name is asked again at the next pass, the new answer standing, with no other question repeated that had an answer", not e2 and r2["SATS"][1][1]["id"].get("cik") == "1920406" and f.calls - c0 <= 2 + math.ceil(math.log2(len(gapped) - 99)) and not any(d_ in known_ for _t, d_ in f.asked[c0:]) and [b["kind"] for b in r2["SATS"][2]] == ["different"], (f.calls - c0, r2["SATS"]))
     FR = {"figi": "F-SM", "cik": "1375365", "name": "Super Micro"}
     led_, calls_, _ = resolved({"SMCI": [(days[0], FR), (days[50], {}), (days[150], FR)]}, {"SMCI": days[:50] + days[150:200]})
     chk("A GAP THE REFERENCE DOES NOT LIST, THE SAME ID ON BOTH SIDES: one security, off the exchange and back (SMCI), and it asks nothing beyond the walk's two", len(led_["SMCI"][1]) == 1 and led_["SMCI"][2] == [] and calls_ == 2, (led_["SMCI"][1], calls_))

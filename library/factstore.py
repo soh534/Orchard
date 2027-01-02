@@ -41,6 +41,7 @@ import datetime as dt
 import json
 import os
 import threading
+import time
 import urllib.error
 
 from paths import fact_file, fact_ticker
@@ -53,6 +54,26 @@ def _stamp(now=None):
     them against a naive `now`. (A UTC-aware stamp here made _due raise "can't subtract offset-naive and
     offset-aware datetimes" and abort the whole facts step — caught by the ingest rig, 2026-08-19.)"""
     return (now or dt.datetime.now()).isoformat(timespec="seconds")
+
+
+YOUNG = "written within the disk's tick"
+
+
+def words(folder, of=lambda name: name.endswith(".json") and not name.startswith("_")):
+    """THE DISK'S WORD OF EACH FILE `of` names in a folder (fileio.under_word's: the moment it was last written and its length) -> {name: [moment,
+    length]}, no file opened. A file written within the disk's tick may be written again under the same word, so its word says so (YOUNG beside it): it
+    is another word than the one it settles to, and who read the file while it was young is owed a look again. A folder no source has written yet
+    holds none."""
+    now, out = time.time_ns(), {}
+    try:
+        with os.scandir(folder) as it:
+            for e in it:
+                if of(e.name):
+                    st = e.stat()
+                    out[e.name] = [st.st_mtime_ns, st.st_size] + ([] if now - st.st_mtime_ns > fileio.TICK else [YOUNG])
+    except FileNotFoundError:
+        pass
+    return out
 
 
 CHECKED_INDEX = "_checked.json"                  # the folder's bookkeeping: {ticker: when last CHECKED} - beside the facts, never in them (no symbol carries "_")
@@ -174,7 +195,8 @@ def flush_checked(folder):
 def write(folder, ticker, payload, now=None):
     """Store one name's record (a FACT or an ABSENCE), stamped, atomically - ONLY IF THE FACT CHANGED. A re-fetch that
     returns what is already stored leaves the file untouched (its mtime is the dataset's rebuild trigger) and moves only
-    the bookkeeping beside it. Returns the stored record."""
+    the bookkeeping beside it. Returns the stored record. Written and checked are one moment: a check noted later than a record's `fetched` is one that changed nothing."""
+    now = now or dt.datetime.now()
     rec = dict(payload)
     rec["fetched"] = _stamp(now)
     cur = read(folder, ticker)

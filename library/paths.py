@@ -272,7 +272,7 @@ def grant():
 
 
 KEPT = Path(os.environ.get("ORCHARD_KEPT") or (MACHINE_KEPT if KEPT_WORD in _GRANT else PROVING_KEPT)).resolve()   # THE INSTANCE'S KEPT DERIVATIONS (2026-10-31, the frozen world): what this instance computes from the data and keeps - the co-move trees, the group and lineage tables, the engine's kept runs, the kept sizes' candle files. The machine's kept root for a duty named "kept", the proving home's for every other process (a rig keeps nothing in the machine's); ORCHARD_KEPT names it outright (a proving instance's)
-KEPT_KINDS = ("comove_by_id", "groups", "lineage", "members", "runs", "tables", "universe_books")   # THE KEPT DERIVATIONS' FOLDERS under a kept root: each a pure function's answers, keyed by what it read - removing one changes nothing but the time of its next making
+KEPT_KINDS = ("comove_by_id", "facts", "groups", "lineage", "members", "runs", "tables", "universe_books")   # THE KEPT DERIVATIONS' FOLDERS under a kept root: each a pure function's answers, keyed by what it read - removing one changes nothing but the time of its next making
 KEPT_MEMORY = "chains_"            # a kept file named so is MEMORY, not a derivation (the co-move chains: what the continuity learnt in the order the windows were asked; made again it would be another) - never the keeper's
 
 

@@ -322,6 +322,18 @@ def _worker():
         try:
             def prog(done, total, unit="sessions"):
                 p.said(done, total, unit)                         # sessions | facts | ...: the chip says which counts these are
+
+            def asks():
+                """WHAT THE PASS ASKS THE VENDOR FOR THAT NO WORLD WAITS FOR, inside one budget (ingest.CANDLE_PASS_BUDGET): the candles that must exist first, and the tickers only due
+                (taken on trust for identity.SWEEP) in what the candles left of it."""
+                until = _time.time() + ingest.CANDLE_PASS_BUDGET
+                _candles(p)
+                if not paths.holds("cache"):
+                    return
+                import world
+                rep_due = world.ask_due(until, progress=lambda done, total: prog(done, total, "tickers asked again who they are"), holds=paths.holds)
+                if rep_due is not None and rep_due["due"]:
+                    print("identity: %d of %d tickers only due asked who they are, %d left%s" % (rep_due["asked"], rep_due["due"], rep_due["left"], ", %d asks failed (%s)" % (len(rep_due["errors"]), rep_due["errors"][0]) if rep_due["errors"] else ""), flush=True)
             synced = runs("sync")
             rep = ingest.sync(progress=prog) if synced else {}
             if rep.get("busy"):
@@ -347,7 +359,7 @@ def _worker():
                 if runs("world's derivations"):
                     _world_stands()
                 if runs("candles"):
-                    _candles(p)                                     # the dataset is current: the universe's candles, a budget a pass
+                    asks()                                          # the dataset is current: the universe's candles and the tickers only due, a budget a pass
                 return
             if not runs("build"):
                 return
@@ -370,7 +382,7 @@ def _worker():
             except Exception as e:
                 print(f"data audit skipped ({str(e)[:120]})", flush=True)
             if runs("candles"):
-                _candles(p)                                         # the dataset is current again: the universe's candles, a budget a pass
+                asks()                                              # the dataset is current again: the same
         except Exception as e:
             person = getattr(e, "waits_on_person", False) is True          # A FAILURE THAT WAITS ON A PERSON (a setting Missing or Bad: settings.py), as the error was born: in its own words, which were written for that person (what the page says of it is the making's own need, waits_on_person)
             _w["error"] = {"where": p.step or "refresh", "msg": str(e)[:280] if person else f"{type(e).__name__}: {str(e)[:280]}", "when": _dt.datetime.now().isoformat(timespec="seconds"),
@@ -1209,7 +1221,7 @@ def _selftest():
         def guard(name):
             return lambda *a, **k: guard_calls.append(name)
         me = sys.modules[__name__]
-        guarded = [(me, "check_newest"), (world_rig, "keep_members"), (world_rig, "bring_up_cubes"), (world_rig, "lay_cubes"), (world_rig, "build"), (cs_rig, "bring_up"), (ingest, "sync_candles"), (ingest, "sync")]
+        guarded = [(me, "check_newest"), (world_rig, "keep_members"), (world_rig, "bring_up_cubes"), (world_rig, "lay_cubes"), (world_rig, "build"), (world_rig, "ask_due"), (cs_rig, "bring_up"), (ingest, "sync_candles"), (ingest, "sync")]
         guards_was = [(m, n, getattr(m, n)) for m, n in guarded]
         for m, n in guarded:
             setattr(m, n, guard("%s.%s" % (m.__name__, n)))
@@ -1264,6 +1276,7 @@ def _selftest():
         audit_o.run = lambda: (order_p.append("audit"), (0, 0, None))[1]
         globals()["_cubes"] = lambda: order_p.append("cubes")
         globals()["_candles"] = lambda prog: order_p.append("archive")
+        due_was_o, world_rig.ask_due = world_rig.ask_due, lambda until, **k: order_p.append("due")
         globals()["_feed"] = globals()["write_data"] = lambda: None
         stale_o = [("facts", "rigged")]
         globals()["dataset_stale"], globals()["dataset_through"] = (lambda: stale_o[0]), (lambda: "a moment")
@@ -1278,10 +1291,10 @@ def _selftest():
         _worker()
         missing_o = list(order_p)
         ingest_o.sync, ingest_o.store_status, world_rig.build, world_rig.keep_members, audit_o.run, globals()["_cubes"], globals()["_candles"], globals()["_feed"], globals()["dataset_stale"], globals()["dataset_through"], globals()["write_data"] = was_o[:11]
-        globals()["check_newest"] = guard("refresh.check_newest")
+        globals()["check_newest"], world_rig.ask_due = guard("refresh.check_newest"), due_was_o
         _w.clear()
         _w.update(was_o[11])
-        if built_o != ["build", "newest", "memberships", "cubes", "audit", "archive"] or current_o != ["memberships", "cubes", "archive"] or missing_o != ["memberships", "cubes"]:
+        if built_o != ["build", "newest", "memberships", "cubes", "audit", "archive", "due"] or current_o != ["memberships", "cubes", "archive", "due"] or missing_o != ["memberships", "cubes"]:
             fails.append(f"a world that stands gets its derivations first: {built_o} {current_o} {missing_o}")
         if order_c != ["files", "cubes"] * 2:
             fails.append(f"the files before the cubes, once each a pass: {order_c}")
@@ -1379,7 +1392,8 @@ def _selftest():
             fails.append(f"A PASS THAT DOES NOT HOLD THE ARCHIVE WAITS ON IT FOR A HOLE ALONE: {behind_w}")
         # THE CANDLES THAT MUST EXIST (2026-10-08): a clean sync with a current dataset asks the universe's 1-minute candles, once a pass
         asked_c = []
-        real = (ingest.sync, ingest.store_status, ingest.sync_candles, globals()["dataset_stale"], globals()["candle_stretches"], globals()["_world_stands"])
+        real = (ingest.sync, ingest.store_status, ingest.sync_candles, globals()["dataset_stale"], globals()["candle_stretches"], globals()["_world_stands"], world_rig.ask_due)
+        world_rig.ask_due = lambda until, **k: None
         globals()["_world_stands"] = lambda: None          # a hand world: no derivations to make
         ingest.sync = lambda progress=None: {"errors": [], "changed": False}
         ingest.store_status = lambda root=None, target=None: dict(base, missing=[])
@@ -1390,9 +1404,33 @@ def _selftest():
             _worker()
         finally:
             ingest.sync, ingest.store_status, ingest.sync_candles = real[:3]
-            globals()["dataset_stale"], globals()["candle_stretches"], globals()["_world_stands"] = real[3:]
+            globals()["dataset_stale"], globals()["candle_stretches"], globals()["_world_stands"], world_rig.ask_due = real[3:]
         if asked_c != [("1minute", [("AAA", "2026-08-03", "2026-08-17")])] or (_w.get("candles") or {}).get("kept") != 1:
             fails.append(f"a current dataset did not ask the universe's 1-minute candles: {asked_c} {_w.get('candles')}")
+        # THE TICKERS ONLY DUE GET WHAT THE CANDLES LEFT OF THE PASS'S ONE BUDGET: candles that took nothing leave them all of it; candles that used it leave none,
+        # and then nobody is asked, no lock is waited for, and the pass ends as it would have - the real world.ask_due, its reading of the market a witness
+        due_real = next(f_ for m_, n_, f_ in guards_was if n_ == "ask_due")
+        real = (ingest.sync, ingest.store_status, ingest.sync_candles, ingest.CANDLE_PASS_BUDGET, globals()["dataset_stale"], globals()["candle_stretches"], globals()["_world_stands"], world_rig.ask_due, world_rig._priced, paths._GRANT)
+        order_d, room_d = [], []
+        paths._GRANT = frozenset({paths.WORLD_SAID, paths.KEPT_WORD})
+        globals()["_world_stands"], globals()["dataset_stale"], globals()["candle_stretches"] = (lambda: None), (lambda: None), (lambda: [])
+        ingest.sync, ingest.store_status = (lambda progress=None: {}), (lambda root=None, target=None: dict(base, missing=[]))
+        world_rig._priced = lambda *a, **k: order_d.append("the market read")
+        ended_d = []
+        try:
+            for budget_d, took_d in ((real[3], 0.0), (0.05, 0.2)):
+                ingest.CANDLE_PASS_BUDGET = budget_d
+                ingest.sync_candles = lambda size, stretches, progress=None, took_d=took_d: order_d.append("candles") or _time.sleep(took_d) or {"size": size, "work": 0, "asked": 0, "kept": 0, "left": 0, "errors": [], "aborted": False, "budget_spent": False}
+                world_rig.ask_due = (lambda until, **k: (order_d.append("due"), room_d.append(until - _time.time()), None)[2]) if not took_d else (lambda until, **k: (order_d.append("due"), room_d.append(until - _time.time()), due_real(until, **k))[2])
+                _w["error"] = None
+                _worker()
+                ended_d.append(_w["error"])
+        finally:
+            ingest.sync, ingest.store_status, ingest.sync_candles, ingest.CANDLE_PASS_BUDGET, globals()["dataset_stale"], globals()["candle_stretches"], globals()["_world_stands"], world_rig.ask_due, world_rig._priced, paths._GRANT = real
+        ok = order_d == ["candles", "due"] * 2 and real[3] - 5 < room_d[0] <= real[3] and room_d[1] < 0 and ended_d == [None, None]
+        print(("PASS  " if ok else "FAIL  ") + "THE TICKERS ONLY DUE GET WHAT THE CANDLES LEFT: asked after them, in all of the pass's budget where they took none of it; where they used it nobody is asked and nothing is held", "" if ok else (order_d, room_d, ended_d))
+        if not ok:
+            fails.append("the tickers only due get what the candles left")
         # note_error from a caller
         _w["error"] = None
         note_error("page-load", ValueError("boom"))

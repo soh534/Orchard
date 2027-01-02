@@ -40,15 +40,18 @@ the sum of its candles', its close the last of them, so the number is the same a
 Run: python world.py            (the facts, then the world matrix at 1D, when stale)
      python world.py --selftest (the rigs: the facts' provenance on the built file, the matrix laid by hand, the floor over slots by hand)"""
 import bisect
+import collections.abc
 import contextlib
 import functools
 import hashlib
+import io
 import json
 import os
 import shutil
 import sys
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
@@ -64,6 +67,7 @@ for _stream in (sys.stdout, sys.stderr):                 # a log line must never
     except (AttributeError, ValueError):
         pass
 
+import factstore
 import fileio
 import paths
 import exchange_time as XT
@@ -136,7 +140,7 @@ def _facts_roots():
     import identity as idn
     import sp500_universe as spu
     import index_list as ixl
-    return (build_facts, _priced, _across, _earn_moments, _said, _spans, _write_facts, _reads, _sources, _words, idn, spu, ixl)   # what the facts say, and the form in which they name what they were built from
+    return (build_facts, _priced, _frame, _Market, _Prices, _Traded, _across, _earn_moments, _said, _spans, _write_facts, _reads, _sources, _unmoved, factstore.words, idn, spu, ixl)   # what the facts say, and the form in which they name what they were built from
 
 
 def _cube_code():
@@ -534,7 +538,7 @@ def restating(json_p):
 
 
 # ---------------------------------------------------------------- the facts ---------------------------------------------------------
-PRICED = ("h", "l", "c")                                  # WHAT THE FACTS READ OF A SESSION'S CANDLE: its close and what it traded through. _priced takes these columns and no other, and stale() asks the store of these alone
+PRICED = ("h", "l", "c")                                  # WHAT THE FACTS READ OF A SESSION'S CANDLE: its close and what it traded through. _frame takes these columns and no other, and stale() asks the store of these alone
 
 
 def _spans(sessions):
@@ -542,35 +546,167 @@ def _spans(sessions):
     return XT.stretches(XT.Calendar.xnys(), [(d, d) for d in sessions])
 
 
+class NoWholeMarket(RuntimeError):
+    """The archive keeps no whole-market replies of the candles the facts are made from: what every ticker traded is not known, and no other
+    reply is read for it."""
+
+
+def _frame(size, session, start, place, arch):
+    """ONE SESSION OF THE WHOLE MARKET AS THE FACTS READ IT, from the frame of the pack it is held by -> (the tickers, dash form, whose candle begins at the
+    session's `start` and has a close; PRICED of each, a row a field, in the store's cells)."""
+    import candle_store as cstore
+    who, rows = cstore.market_rows(size, session, place, arch, XT.Calendar.xnys())
+    col = cstore.FIELDS.index
+    ok = (rows[:, col("start")] == start) & (rows[:, col("c")] != cstore.NULL)
+    return [t.replace(".", "-") for t, k in zip(who, ok.tolist()) if k], rows[ok][:, [col(f) for f in PRICED]].T
+
+
+class _Market:
+    """WHAT EVERY TICKER TRADED, KEPT BY THE FRAMES IT WAS READ FROM: the sessions each ticker has a close on, and the prices the facts' build asks of
+    (a boundary's two sides, a split's, the closes since a ticker was last asked about). A session's identity is the frame of the pack that holds it
+    (candle_store.market_restated), and a frame never changes: what was kept of a session still held by its frame stands, one held by another is read
+    from that, and a price not asked before is read from its session's. From nothing is every session moved - one rule, and the same answers.
+    Kept at the kept root under the pack and the code that reads a frame, never under the facts' code: a landing that changes how facts are made
+    and not this reading finds it there."""
+
+    def __init__(self, sessions, held, size, arch):
+        import candle_store as cstore
+        import candles_archive as arc
+        import kept
+        import polygon_fetch as pf
+        self.size, self.arch, self.sessions, self.places = size, arch, sessions, [held[d] for d in sessions]
+        self.starts = [a for a, _b in _spans(sessions)]
+        code = kept.code_id(_Market, _frame, cstore.market_rows, cstore.encode, arc.in_sessions, arc._results)
+        self.path = paths.kept_dir("facts") / ("prices~%s.npz" % hashlib.sha256(("%s|%s|%s" % (arc.path_of(cstore.archive_size(size), pf.MARKET, arch), size, code)).encode("utf-8")).hexdigest()[:16])
+        names, were, places, bits, at, px = self._left()
+        at_of = {d: j for j, d in enumerate(sessions)}
+        stands = [(k, at_of[d]) for k, (d, i) in enumerate(zip(were, places)) if d in at_of and self.places[at_of[d]] == i]
+        self.row, self.tables = {t: i for i, t in enumerate(names)}, {}
+        self.read = sorted(set(range(len(sessions))) - {j for _k, j in stands})
+        for j in self.read:
+            self._table(j)
+        self.traded = np.zeros((len(self.row), len(sessions)), dtype=bool)
+        if stands:
+            self.traded[:len(names), [j for _k, j in stands]] = np.unpackbits(bits, axis=1, count=len(were))[:, [k for k, _j in stands]]
+        for j, (rows, _px) in self.tables.items():
+            self.traded[rows, j] = True
+        now = dict(stands)
+        self.known = {(i, now[k]): x for i, k, x in zip(at[0].tolist(), at[1].tolist(), zip(*px.tolist())) if k in now}
+        self.asked, self.whole = {}, (len(self.read) == 0 and len(were) == len(sessions))
+
+    def _left(self):
+        """What was kept: the tickers, the sessions, the frame each was read from, who traded on which (a bit each), the prices asked and where."""
+        try:
+            with np.load(io.BytesIO(fileio.read_bytes(self.path)), allow_pickle=False) as z:
+                return json.loads(z["names"].tobytes()), json.loads(z["sessions"].tobytes()), z["places"].tolist(), z["bits"], z["at"], z["px"]
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile):       # none yet, or one that cannot be read: nothing known, every frame read
+            return [], [], [], np.zeros((0, 0), dtype=np.uint8), np.zeros((2, 0), dtype=np.int64), np.zeros((len(PRICED), 0), dtype=np.int64)
+
+    def _table(self, j):
+        """A session's frame, read once: (the rows of the tickers in it, ascending; their prices)."""
+        if j not in self.tables:
+            who, px = _frame(self.size, self.sessions[j], self.starts[j], self.places[j], self.arch)
+            rows = np.array([self.row.setdefault(t, len(self.row)) for t in who], dtype=np.int64)
+            order = np.argsort(rows, kind="stable")
+            self.tables[j] = (rows[order], px[:, order])
+        return self.tables[j]
+
+    def at(self, i, j):
+        """PRICED of the ticker of row i on session j, as the store's cells."""
+        x = self.asked.get((i, j))
+        if x is None:
+            x = self.known.get((i, j))
+            if x is None:
+                rows, px = self._table(j)
+                x = tuple(px[:, np.searchsorted(rows, i)].tolist())
+            self.asked[(i, j)] = x
+        return x
+
+    def keep(self):
+        """What was read and asked, left for the next build - the prices this one asked, no others."""
+        if self.whole and self.asked.keys() == self.known.keys():
+            return
+        buf = io.BytesIO()
+        words = lambda x: np.frombuffer(json.dumps(x).encode("utf-8"), dtype=np.uint8)
+        np.savez(buf, names=words(list(self.row)), sessions=words(self.sessions), places=np.array(self.places, dtype=np.int64), bits=np.packbits(self.traded, axis=1),
+                 at=np.array(list(self.asked), dtype=np.int64).reshape(-1, 2).T, px=np.array(list(self.asked.values()), dtype=np.int64).reshape(-1, len(PRICED)).T)
+        fileio.write_bytes(self.path, buf.getvalue())
+
+
+class _Prices:
+    """A TICKER'S PRICES OF ONE FIELD over the sessions it traded ($), each read when it is asked (_Market.at)."""
+
+    def __init__(self, market, row, jx, field):
+        import candle_store as cstore
+        self.market, self.row, self.jx, self.k, self.scale = market, row, jx, PRICED.index(field), cstore.SCALES[field]
+
+    def __len__(self):
+        return len(self.jx)
+
+    def __getitem__(self, i):
+        return self.market.at(self.row, int(self.jx[i]))[self.k] / self.scale
+
+    def tolist(self):
+        return [self[i] for i in range(len(self))]
+
+
+class _Traded(collections.abc.Sequence):
+    """THE SESSIONS A TICKER TRADED, as dates: a view of its places among the calendar's (`at`: {date: its place}), no list made."""
+
+    def __init__(self, sessions, at, jx):
+        self.sessions, self.at, self.jx = sessions, at, jx
+
+    def __len__(self):
+        return len(self.jx)
+
+    def __getitem__(self, i):
+        return _Traded(self.sessions, self.at, self.jx[i]) if isinstance(i, slice) else self.sessions[self.jx[i]]
+
+    def _place(self, d):
+        j = self.at.get(d)
+        k = None if j is None else int(np.searchsorted(self.jx, j))
+        return k if k is not None and k < len(self.jx) and self.jx[k] == j else None
+
+    def __contains__(self, d):
+        return self._place(d) is not None
+
+    def index(self, d):
+        k = self._place(d)
+        if k is None:
+            raise ValueError("%s: no session of it" % d)
+        return k
+
+
 def _priced(sessions, root, log, holds=lambda *names: True):
-    """Every ticker's priced sessions in the candle store (the whole-market read, by scope): {ticker (dash form): (session indexes, closes
-    $)} - what the identity ledger is asked over, and the split guard's evidence - and beside it {ticker: (highs $, lows $)} on the same
-    sessions: what each session traded through, the witness of a position carried across a boundary (identity.carried_on) - and the sessions as
-    the store held them before the first was read ({session: the frame it was taken in from}: candle_store.market_state). The store's files
-    brought up to the archive's pack first where this process writes the store (holds: paths.holds); where it does not, files short of the
+    """What every ticker traded: {ticker (dash form): (session indexes, closes $)} - what the identity ledger is asked over, and the split guard's
+    evidence - and beside it {ticker: (highs $, lows $)} on the same sessions: what each session traded through, the witness of a position carried across
+    a boundary (identity.carried_on) - and the sessions as the store held them before the first was read ({session: the frame it was taken in
+    from}: candle_store.market_state) - and the _Market they are read from, to be kept once they were asked. Asked of the whole market's frames, a session by what it is; no
+    security's file is opened. Where the archive keeps no whole-market replies of these candles nothing is known (NoWholeMarket). The store's files are brought up
+    to the archive's pack first where this process writes the store (holds: paths.holds) - the matrix is laid from them; where it does not, files short of the
     pack are its writer's to lay - paths.Behind."""
     import candle_store as cstore
     import ingest
     t0 = time.time()
     arch, store = ingest.places(root)[:2]
-    size, cols = CUT[0], [cstore.FIELDS.index(f) for f in ("start",) + PRICED]
+    size = CUT[0]
+    if not cstore.market(size, arch):
+        raise NoWholeMarket("the archive keeps no whole-market replies of %s candles: what every ticker traded is not known" % XT.words(size))
     if not cstore.market_laid(size, arch, store, lays=holds("store")):
         raise paths.Behind("store", "the store's files do not hold every reply the archive holds: the store's writer has not laid them yet")
-    starts = np.array([a for a, _b in _spans(sessions)], dtype=np.int64)   # each session's start: where its 1-day candle begins
+    held = dict(cstore.market_state(size, store)["held"])                      # before any frame is read: a session taken in while they are read is one these facts did not see
+    lacks = [d for d in sessions if d not in held]
+    if lacks:
+        raise paths.Behind("store", "the store holds no whole-market reply of %d session(s) the archive names (first: %s)" % (len(lacks), lacks[0]))
+    market = _Market(sessions, held, size, arch)
     out, ranges = {}, {}
-    held = dict(cstore.market_state(size, store)["held"])                      # before any file is read: a session taken in while they are read is one these facts did not see
-    scopes = cstore.scopes(size, store)
-    for i, scope in enumerate(scopes):
-        start, high, low, close = cstore.read_ints(size, scope, store)[:, cols].T
-        j = np.searchsorted(starts, start)
-        ok = (j < len(starts)) & (starts[np.minimum(j, len(starts) - 1)] == start) & (close != cstore.NULL)
-        if ok.any():
-            out[scope.replace(".", "-")] = (j[ok], close[ok].astype(np.float64) / cstore.SCALES["c"])
-            ranges[scope.replace(".", "-")] = (high[ok].astype(np.float64) / cstore.SCALES["h"], low[ok].astype(np.float64) / cstore.SCALES["l"])
-        if i % 5000 == 0:
-            log(f"  store {i}/{len(scopes)} ({time.time() - t0:.0f}s)")
-    log(f"  store read: {len(out)} priced tickers over {len(sessions)} sessions in {time.time() - t0:.0f}s")
-    return out, ranges, held
+    for t, i in sorted(market.row.items()):
+        jx = np.flatnonzero(market.traded[i])
+        if len(jx):
+            out[t] = (jx, _Prices(market, i, jx, "c"))
+            ranges[t] = (_Prices(market, i, jx, "h"), _Prices(market, i, jx, "l"))
+    log(f"  the market read: {len(out)} priced tickers over {len(sessions)} sessions, {len(market.read)} of them from their frames, in {time.time() - t0:.1f}s")
+    return out, ranges, held, market
 
 
 def _earn_moments(ticker, cal):
@@ -602,17 +738,49 @@ def _said(label, holder, ref, cal):
             "class_shares": float(ref["class_shares"]) if ref.get("class_shares") else None, "eps": dm._eps_ttm(label) if holder else None, "earn": _earn_moments(label, cal) if holder else []}
 
 
+STATED = ("name", "type", "sic", "cik", "shares", "class_shares", "eps", "earn")   # a record's fields of _said
+
+
+def _stated(R, label, holder, began, cal, unsaid):
+    """What the sources say of a record R (identity.records), read -> (_said, whether the reference lists it). `unsaid` takes its id where the reference
+    says nothing of who holds the ticker."""
+    ref = reference.record(label, since=began) if holder else None             # what Polygon said of this security, each fact the newest statement of it (2026-10-19)
+    if holder and ref is None:
+        unsaid.append(R["id"])
+    listed = holder and (ref is None or reference.listed(ref))
+    if not holder or ref is None or ref.get("active") is False:                # a security that no longer holds its ticker, or a ticker with no live listing, whose reply is about whoever held it before (AT, Atlantic Power's name on a new ETF): its facts are the ledger's answers, by date; nothing keyed by the ticker is the holder's
+        idf = R.get("facts") or {}
+        ref = {"name": idf.get("name"), "type": idf.get("type"), "sic": idf.get("sic"), "cik": idf.get("cik"), "weighted_shares": idf.get("wshares"), "class_shares": idf.get("shares")}
+    return _said(label, holder, ref, cal), listed
+
+
+def _unmoved(read, root):
+    """THE RECORDS OF THE FACTS THAT STAND WHOSE STATEMENTS STAND (`read`: what this build reads) -> {id: record}: of those that hold their ticker, the ones no
+    source's file and no answer of the ledger moved for since those facts read them, the reference having said who they are. None of them where the facts that
+    stand are another code's, or what they were built from is not known."""
+    try:
+        facts, beside = load_facts(), fileio.read_json(reads_path())
+    except (FileNotFoundError, ValueError):
+        return {}
+    what = _moved(facts, {w: read[w] for w in (*_sources(), LEDGER)}, root) if facts.get("code") == _facts_code() else None
+    if what is None or beside.get("unsaid") is None:
+        return {}
+    moved, unsaid = {paths.fact_ticker(n) for names in what.values() for n in names}, set(beside["unsaid"])
+    return {r["t"]: r for r in facts["securities"] if r["holder"] and r["stretches"][-1][0] not in moved and r["t"] not in unsaid}
+
+
 def _coverage(out, prior):
     """The facts' coverage counts over their records; what they say of the reference store's absences and the rejected splits is the full build's."""
     return dict(prior, shares=sum(1 for r in out if r["shares"] is not None), type=sum(1 for r in out if r["type"] is not None), gics=sum(1 for r in out if r["gics"] is not None),
                 sic=sum(1 for r in out if r["sic"] is not None), eps=sum(1 for r in out if r["eps"] is not None))
 
 
-def _write_facts(facts, read):
+def _write_facts(facts, read, unsaid=None):
     """THE FACTS AS THE NEWEST, UNDER THEIR STAMP, AND WHAT THEY WERE BUILT FROM (`read`: _reads, taken before any of it was read), each atomically.
     THE STAMP IS GIVEN HERE ALONE and says what the facts are: when they were first built, and an id of everything they say - so two that differ
     never share one, and FACTS THAT SAY WHAT THE STANDING ONES SAY ARE THE STANDING ONES: they keep their stamp, whatever names them (the matrix,
-    the cubes, a reader's units) has nothing to follow, and only what they were built from is written. -> the facts as they stand."""
+    the cubes, a reader's units) has nothing to follow, and only what they were built from is written. `unsaid`: the holders the reference said nothing of (_stated), None where that is not known.
+    -> the facts as they stand."""
     location().mkdir(parents=True, exist_ok=True)
     says = hashlib.sha256(json.dumps({k: v for k, v in facts.items() if k != "built"}, sort_keys=True).encode()).hexdigest()[:16]
     try:
@@ -625,7 +793,7 @@ def _write_facts(facts, read):
         facts = {"built": time.strftime("%Y-%m-%dT%H:%M:%S") + "~" + says, **{k: v for k, v in facts.items() if k != "built"}}
         for p in (facts_file(facts["built"]), facts_path()):                       # the same facts under their stamp first (the pair a cube built from them names), so the newest never stand without it; stopped after the newest, what stands beside them speaks of others: not known (_moved)
             fileio.write_json(p, facts)
-    fileio.write_json(reads_path(), {"facts": facts["built"], "read": read})
+    fileio.write_json(reads_path(), {"facts": facts["built"], "read": read, "unsaid": unsaid})
     return facts
 
 
@@ -636,7 +804,7 @@ def restate(log=print, root=None):
     in no statement), or a statement says its listing ended or came back (its life's end is read from the store)."""
     t0 = time.time()
     try:
-        facts, read = load_facts(), _reads(root, settled=True)
+        facts, read, unsaid = load_facts(), _reads(root, settled=True), fileio.read_json(reads_path()).get("unsaid")
     except (FileNotFoundError, ValueError):
         return None
     what = _moved(facts, read, root) if facts.get("code") == _facts_code() else None
@@ -658,7 +826,7 @@ def restate(log=print, root=None):
             changed += 1
     if changed:
         facts["coverage"] = _coverage(facts["securities"], facts["coverage"])
-    _write_facts(facts, read)
+    _write_facts(facts, read, unsaid)
     if changed:
         log(f"facts restated: {changed} of {len(moved)} names that moved ({time.time() - t0:.2f}s)")
     return changed
@@ -704,8 +872,9 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
         if holds("archive"):
             raise
         raise paths.Behind("archive", "%s: the archive's writer asks them" % e)   # a session closed and not yet asked is its writer's, never this pass's fault
-    closes_by, ranges_by, read[SESSIONS] = _priced(sessions, root, log, holds)
-    priced = {t: ([sessions[int(j)] for j in jx], cl.tolist()) for t, (jx, cl) in closes_by.items()}
+    at = {d: j for j, d in enumerate(sessions)}
+    closes_by, ranges_by, read[SESSIONS], market = _priced(sessions, root, log, holds)
+    priced = {t: (_Traded(sessions, at, jx), cl) for t, (jx, cl) in closes_by.items()}
     t0 = time.time()
     asks = holds("cache")                                                      # the ledger asked and kept current where this process holds it; elsewhere read as its holder keeps it
     ledger, id_errors = idn.sync(priced, (fetch or ingest.Polygon()) if asks else None, sessions, root=ident_root, progress=progress, read_only=not asks)
@@ -714,7 +883,8 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
         raise paths.Behind("cache", "%s of %d ticker(s) (first: %s): this pass waits on the ledger's holder" % (idn.BEHIND, len(missing_id), ", ".join(missing_id[:5])))
     if missing_id:
         raise IdentityIncomplete(f"{len(missing_id)} ticker(s) without an identity (first: {missing_id[:5]}; source errors: {id_errors[:2]})", missing_id)
-    at = {d: j for j, d in enumerate(sessions)}
+    if asks:
+        read[LEDGER] = idn.says(ident_root)                                    # what this build asked and wrote, its ledger's one writer, is what it read; where another writes it, what moves while this runs is owed
 
     fixes = idn.corrections() if fixes is None else fixes
     feed = ingest.split_feed(root) if split_feed is None else split_feed       # THE STORE IS RAW: every split is applied by identity, from the feed the ingest keeps
@@ -726,6 +896,7 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
         log(f"  {len(rej)} split record(s) the raw prices did not show, NOT applied (first: " + ", ".join(f"{t} {d} x{1 / f:.3g} vs a move of x{r:.3g}" for t, d, f, r in rej[:5]) + ")")
     if unpriced:
         log(f"  {len(unpriced)} split date(s) with no prices across them, NOT applied (first: " + ", ".join(f"{t} {d}" for t, d, _fs in unpriced[:5]) + ")")
+    market.keep()
     log(f"identity: {len(priced)} tickers -> {len(records)} securities ({sum(1 for r in records if not r['holder'])} no longer holding their ticker, "
         f"{sum(1 for r in records if len(r['pieces']) > 1)} joined across a rename, {sum(1 for r in records if r['splits'])} with splits) in {time.time() - t0:.0f}s")
 
@@ -739,7 +910,7 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
     the_set = spu.set_over(carried, cal, number_of={R["id"]: (R.get("facts") or {}).get("cik") for R in records})   # THE SET FOLLOWS THE SECURITY (2026-11-04): membership is a fact about a security at a moment, the list only spells it with a ticker
     session_spans = _spans(sessions)
     out = []
-    missing_ref = 0
+    standing, unsaid = _unmoved(read, root), []
     t0 = time.time()
     for n, R in enumerate(sorted(records, key=lambda r: r["id"])):
         t = R["id"]
@@ -755,16 +926,14 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
                 hi_all = int(mine[-1]) if hi_all is None else max(hi_all, int(mine[-1]))
         if lo_all is None:
             continue                                                           # no priced session: no security in the world
-        ref = reference.record(label, since=began[t]) if holder else None     # what Polygon said of this security, each fact the newest statement of it (2026-10-19)
-        if holder and ref is None:
-            missing_ref += 1
-        listed = holder and (ref is None or reference.listed(ref))
-        if not holder or ref is None or ref.get("active") is False:            # a security that no longer holds its ticker, or a ticker with no live listing, whose reply is about whoever held it before (AT, Atlantic Power's name on a new ETF): its facts are the ledger's answers, by date; nothing keyed by the ticker is the holder's
-            idf = R.get("facts") or {}
-            ref = {"name": idf.get("name"), "type": idf.get("type"), "sic": idf.get("sic"), "cik": idf.get("cik"), "weighted_shares": idf.get("wshares"), "class_shares": idf.get("shares")}
+        was = standing.get(t) if holder else None
+        if was is not None and was["stretches"][-1][:2] == [label, began[t]]:  # nothing the sources or the ledger say of it moved since the facts that stand read them, and it began to carry its ticker when it did: what was said stands
+            said, listed = {k: was[k] for k in STATED}, was["life"][1] is None
+        else:
+            said, listed = _stated(R, label, holder, began[t], cal, unsaid)
         alive = listed                                                         # THE LIFE IS OPEN TO THE RIGHT WHILE THE REFERENCE LISTS THE SECURITY ON AN EXCHANGE (2026-10-13; 2026-11-04: a move off the exchanges ends it, cash at the last exchange close): the reference record's `active` (the newest statement's: the detail endpoint answered - a delisted name's does not; the ingest re-checks an active name every FACTS_REFRESH_DAYS); a holder the store has no statement for is taken as living; a security whose ticker a later one carries has ended
         split_spans = XT.stretches(cal, [(first, first) for first, _f in R["splits"]])
-        out.append({"t": t, "holder": holder, "absorbed": R["absorbed"], **_said(label, holder, ref, cal),
+        out.append({"t": t, "holder": holder, "absorbed": R["absorbed"], **said,
                     "gics": str(meta.at[the_set["written"][t].sym, "GICS Sector"]) if t in the_set["written"] else None,
                     "kind": "commodity" if (holder and label in comm) else "stock",
                     "sec": (R.get("facts") or {}).get("figi"),
@@ -776,10 +945,10 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
             log(f"  {n}/{len(records)} ({time.time() - t0:.0f}s)")
     facts = {"code": _facts_code(), "through": sessions[-1], "sessions_n": len(sessions),
              "span": [session_spans[0][0], session_spans[-1][1]],              # the stretch of moments the facts cover: the trading days priced in the store
-             "coverage": _coverage(out, {"missing_ref": missing_ref, "splits_rejected": [[t, d, f, r] for t, d, f, r in rej], "splits_unpriced": [[t, d, fs] for t, d, fs in unpriced], "set_unresolved": the_set["unresolved"], "set_unheld": the_set["unheld"], "set_other_number": the_set["other_number"]}),
+             "coverage": _coverage(out, {"missing_ref": len(unsaid), "splits_rejected": [[t, d, f, r] for t, d, f, r in rej], "splits_unpriced": [[t, d, fs] for t, d, fs in unpriced], "set_unresolved": the_set["unresolved"], "set_unheld": the_set["unheld"], "set_other_number": the_set["other_number"]}),
              "securities": out}
-    facts = _write_facts(facts, read)
-    log(f"the facts of {facts['built']}: {len(out)} securities through {sessions[-1]} (ref missing {missing_ref}, shares {facts['coverage']['shares']}, gics {facts['coverage']['gics']}, eps {facts['coverage']['eps']})")
+    facts = _write_facts(facts, read, unsaid)
+    log(f"the facts of {facts['built']}: {len(out)} securities through {sessions[-1]} (ref missing {len(unsaid)}, shares {facts['coverage']['shares']}, gics {facts['coverage']['gics']}, eps {facts['coverage']['eps']})")
     return facts
 
 
@@ -2898,29 +3067,12 @@ def floor_mask(cal, starts, ends, close, shares, floor, look=LOOK, min_obs=MIN_O
 
 # ---------------------------------------------------------------- staleness and the build -------------------------------------------
 SESSIONS = "the store's sessions"
-YOUNG = "written within the disk's tick"
+LEDGER = "the identity ledger"
 
 
 def _sources():
     """The stores whose statements about one company the records carry (_said), by the words a person reads of them -> {words: folder}. Asked, never kept: a rig names other folders."""
     return {"the releases": paths.EARN, "the filings": paths.QUARTERS, "the reference statements": paths.REF}
-
-
-def _words(folder, of=lambda name: name.endswith(".json") and not name.startswith("_")):
-    """THE DISK'S WORD OF EACH FILE `of` names in a folder (fileio.under_word's: the moment it was last written and its length) -> {name: [moment,
-    length]}, no file opened. A file written within the disk's tick may be written again under the same word, so its word says so (YOUNG beside it): it
-    is another word than the one it settles to, and who read the file while it was young is owed a look again. A folder no source has written yet
-    holds none."""
-    now, out = time.time_ns(), {}
-    try:
-        with os.scandir(folder) as it:
-            for e in it:
-                if of(e.name):
-                    st = e.stat()
-                    out[e.name] = [st.st_mtime_ns, st.st_size] + ([] if now - st.st_mtime_ns > fileio.TICK else [YOUNG])
-    except FileNotFoundError:
-        pass
-    return out
 
 
 def _sessions_held(root=None):
@@ -2932,16 +3084,18 @@ def _sessions_held(root=None):
 
 def _reads(root=None, settled=False):
     """WHAT THE FACTS' BUILD READS, AS IT STANDS NOW, one form for every source -> {the source in words: {a name in it: which version of it stands}}:
-    the index's list, the split feed and the sources' statements by the disk's word of each file (_words: each is written only when what it
+    the index's list, the split feed and the sources' statements by the disk's word of each file (factstore.words: each is written only when what it
     says moved), the store's sessions by the frame each was taken in from. The code and the curated facts in git are the location's own name
-    (builder), and in the facts (`code`). THE IDENTITY LEDGER IS NOT HERE: the build itself asks it and writes it. `settled`: who reads the files next
+    (builder), and in the facts (`code`); the identity ledger by what it says of each ticker (identity.says): asked again and answered the same, it has not
+    moved. `settled`: who reads the files next
     lets the disk's tick pass once where one was written within it, so what it reads is under the word it keeps."""
+    import identity as idn
     files = {"the index's list": (paths.INDEX_LIST, lambda n: n.endswith(".json")), "the split feed": (root or paths.INGEST, lambda n: n == "splits_feed.json"), **{w: (folder,) for w, folder in _sources().items()}}
-    out = {w: _words(*x) for w, x in files.items()}
-    if settled and any(YOUNG in word for names in out.values() for word in names.values()):
+    out = {w: factstore.words(*x) for w, x in files.items()}
+    if settled and any(factstore.YOUNG in word for names in out.values() for word in names.values()):
         time.sleep(fileio.TICK / 1e9)
-        out = {w: _words(*x) for w, x in files.items()}
-    return {**out, SESSIONS: _sessions_held(root)}
+        out = {w: factstore.words(*x) for w, x in files.items()}
+    return {**out, LEDGER: idn.says(), SESSIONS: _sessions_held(root)}
 
 
 def _moved(facts, now, root=None):
@@ -2989,7 +3143,7 @@ def _moved_said(what):
     for source, names in what.items():
         if source == SESSIONS:
             out.append(_sessions_said(names))
-        elif source in _sources():
+        elif source in _sources() or source == LEDGER:
             out.append("%s of %d name%s moved (%s)" % (source, len(names), "" if len(names) == 1 else "s", _first([paths.fact_ticker(n) for n in names], ", ")))
         else:
             out.append("%s moved" % source)
@@ -3096,6 +3250,20 @@ def build(log=print, progress=None, fetch=None, root=None, holds=lambda *names: 
         if gone:
             log("swept " + ", ".join(gone))
     return out
+
+
+def ask_due(until, fetch=None, root=None, ident_root=None, progress=None, holds=lambda *names: True):
+    """THE TICKERS ONLY DUE, ASKED WHO THEY ARE NOW (identity.ask_due), none begun after the moment `until` -> its {due, asked, left, errors}; None where there is no time
+    left. Nothing waits for it: the facts that stand took them on trust, and an answer that says something else is what the next build reads."""
+    import identity as idn
+    import ingest
+    if time.time() >= until:
+        return None
+    with fileio.FileLock(location() / "build.lock", wait=None):                     # the ledger's one writer, as a build is
+        sessions = ingest.sessions(root)
+        at = {d: j for j, d in enumerate(sessions)}
+        closes_by = _priced(sessions, root, lambda *_: None, holds)[0]
+        return idn.ask_due({t: (_Traded(sessions, at, jx), cl) for t, (jx, cl) in closes_by.items()}, fetch or ingest.Polygon(), sessions, until, root=ident_root, progress=progress)
 
 
 # ---------------------------------------------------------------- rigs --------------------------------------------------------------
@@ -4301,6 +4469,7 @@ def _built_from_selftest(chk):
     import candles_archive as arc
     import identity as idn
     import ingest
+    import kept
     import pandas as pd
     import sp500_universe as spu
     G, cal = globals(), XT.Calendar.xnys()
@@ -4309,10 +4478,42 @@ def _built_from_selftest(chk):
     when = {}
     out = {}
     td = Path(scratch.folder(prefix="orchard-built-from-"))
-    P_ = ("ARCHIVE", "DERIVED", "REF", "EARN", "QUARTERS", "INDEX_LIST", "INGEST")
+    P_ = ("ARCHIVE", "DERIVED", "REF", "EARN", "QUARTERS", "INDEX_LIST", "INGEST", "KEPT")
     was_p, was_i = {n: getattr(paths, n) for n in P_}, {n: getattr(ingest, n) for n in P_ if hasattr(ingest, n)}
     was = (G["WORLD"], ingest.START, ingest.latest_expected_session, XT.now, XT.frozen, idn.IDENT, reference.record, spu._load, G["build_facts"], candles._held, ingest.live_tail)
+    sweep_was = idn.SWEEP
     built = []
+    ref_reads = []                                                             # the statements read, by name
+    bare = lambda f: {k: v for k, v in f.items() if k != "built"}
+
+    def anew():
+        """THE FACTS BUILT FROM NOTHING over what stands now: no facts beside them, no price kept, no file of the ledger known - and nothing asked or written of the ledger."""
+        was_ = (G["WORLD"], paths.KEPT)
+        G["WORLD"], paths.KEPT = td / "anew" / str(len(out)), td / "anew kept" / str(len(out))
+        for d_ in (idn._TOLD, idn._HELD):
+            d_.clear()
+        try:
+            return bare(whole(log=lambda *_: None, holds=lambda *names: "cache" not in names))
+        finally:
+            G["WORLD"], paths.KEPT = was_
+            for d_ in (idn._TOLD, idn._HELD):
+                d_.clear()
+
+    def unlike_the_files():
+        """Where the prices the facts read from the market's frames and the store's files of the same candles differ."""
+        S_ = ingest.sessions()
+        closes, ranges, _held, _m = _priced(S_, None, lambda *_: None)
+        starts, store, unlike = [a_ for a_, _b in _spans(S_)], ingest.places()[1], []
+        cols = [cs.FIELDS.index(f_) for f_ in ("start", "h", "l", "c")]
+        for t_ in cs.scopes(CUT[0], store):
+            rows = [x_ for x_ in cs.read_ints(CUT[0], t_, store)[:, cols].tolist() if x_[3] != cs.NULL]
+            dash = t_.replace(".", "-")
+            jx, c_ = closes.get(dash, ([], []))
+            mine = [[starts[j_], ranges[dash][0][i_], ranges[dash][1][i_], c_[i_]] for i_, j_ in enumerate(jx)]
+            if mine != [[x_[0]] + [x_[i_ + 1] / cs.SCALES[f_] for i_, f_ in enumerate("hlc")] for x_ in rows]:
+                unlike.append((t_, mine, rows))
+        return unlike
+    ledger_files = lambda: sorted((p_.name, p_.stat().st_mtime_ns, p_.stat().st_size) for p_ in idn.IDENT.glob("*")) if idn.IDENT.exists() else []
 
     def say(d, edit=None):
         """One session of the whole market answered once it settled, `edit`ed, and taken in by the store."""
@@ -4332,11 +4533,14 @@ def _built_from_selftest(chk):
     def step(k):
         """What stale() says, what one build then did, and what stands after it."""
         said, n0, t0 = stale(), len(built), max((fileio.read_json(p)["built"] for p in location().glob("facts~*.json")), default=None)
-        lines = []
+        lines, files_was = [], ledger_files()
+        ref_reads.clear()
         r = build(log=lines.append, fetch=fk)
+        stated_ = sorted(ref_reads)
         f, mx = load_world(CUT[0])
         C = {x: np.array(mx["cube"][:len(mx["ids"]), :len(mx["starts"]), FIELDS.index(x)]) for x in ("h", "v")}
-        out[k] = {"said": said, "whole": len(built) - n0, "r": r, "kept": load_facts()["built"] == t0, "after": stale(), "v": {t: C["v"][i] for t, i in mx["row"].items()}, "h": {t: C["h"][i] for t, i in mx["row"].items()}, "lines": lines,
+        out[k] = {"said": said, "whole": len(built) - n0, "r": r, "kept": load_facts()["built"] == t0, "after": stale(), "v": {t: C["v"][i] for t, i in mx["row"].items()}, "h": {t: C["h"][i] for t, i in mx["row"].items()}, "lines": lines, "anew": anew() == bare(load_facts()), "unlike": unlike_the_files(), "ledger": ledger_files() == files_was, "stated": stated_,
+                  "frames": [int(x_.split(" sessions, ")[1].split()[0]) for x_ in lines if " of them from their frames" in x_],
                   "splits": {x["t"].split("@")[0]: len(x["split_moments"]) for x in f["securities"]}, "agree": (load_facts()["built"], mx["facts_built"], f["built"], fileio.read_json(reads_path())["facts"]),
                   "sessions": (fileio.read_json(_world_matrix())["sessions"], fileio.read_json(reads_path())["read"][SESSIONS], _sessions_held())}
     try:
@@ -4354,7 +4558,8 @@ def _built_from_selftest(chk):
         def refuses(*a, **k):
             raise RuntimeError("the rig asked the archive or the feed: %r" % (a,))
         candles._held, ingest.live_tail = refuses, refuses
-        reference.record = lambda t, since=None: {"name": t + " Inc.", "type": "CS", "sic": "1", "cik": "1", "active": True, "exchange": "XNYS", "weighted_shares": 1e6, "class_shares": None}
+        refs = {}
+        reference.record = lambda t, since=None: None if (ref_reads.append(t), t == "CCC")[1] else {"name": t + refs.get(t, " Inc."), "type": "CS", "sic": "1", "cik": "1", "active": True, "exchange": "XNYS", "weighted_shares": 1e6, "class_shares": None}
         spu._load = lambda: {"written": int(XT.stretch(cal, S[0], S[0])[1]), "members": pd.DataFrame([("AAA", "AAA Inc.", "Energy", 1)], columns=["sym", "Security", "GICS Sector", "CIK"]), "changes": []}
         whole = G["build_facts"]
         landing = []                                                           # what lands while the facts are built
@@ -4362,6 +4567,10 @@ def _built_from_selftest(chk):
 
         def clock(k):
             when.update(t=XT.et(cal.dates[cal.index(S[k]) + 1], "03:00"), d=S[k])
+        roots_ = _facts_roots()
+        for d_ in (idn._TOLD, idn._HELD):
+            d_.clear()
+        code_was = kept._made(roots_, False, ())
         clock(5)
         for d in S[:6]:
             say(d)
@@ -4370,6 +4579,8 @@ def _built_from_selftest(chk):
             (paths.REF / (t + ".json")).write_text("{}", encoding="utf-8")
             os.utime(paths.REF / (t + ".json"), (1000.0, 1000.0))
         step("first")
+        idn.held()                                                             # the ledger in this process's memory
+        code_now = kept._made(roots_, False, ())
         step("still")
         say(S[5], bar_of("AAA", v=500.0))                                     # late prints: the newest session's volume, as the vendor says it again each hour
         step("volume")
@@ -4381,20 +4592,47 @@ def _built_from_selftest(chk):
         say(S[4])                                                              # the close across it restated: the split now shows
         say(S[5], bar_of("AAA", v=500.0))
         step("close")
+        (paths.REF / "AAA.json").write_text("{ }", encoding="utf-8")
+        refs["AAA"] = " Ltd."
+        step("statement")
+        say(S[3], lambda bars: [x_ for x_ in bars if x_["T"] != "CCC"])        # a name gone from an old session's answer: an absence in its record, asked about
+        step("gone")
+        say(S[3])
+        step("back")
         feed({"BBB": [[S[4], 1.0, 2.0, "s1"]], "CCC": [[S[3], 1.0, 1.0001, "s2"]]}, 800.0)
-        os.utime(paths.REF / "AAA.json", (1100.0, 1100.0))                     # a statement moved in the same pass as the feed
+        os.utime(paths.REF / "AAA.json", (1100.0, 1100.0))                     # a statement moved in the same pass as the feed, and says something else
+        refs["AAA"] = " PLC"
         step("both")
         clock(6)
         say(S[6])
         step("session")
         facts_path().write_text("{torn", encoding="utf-8")
+        for p_ in paths.kept_dir("facts").glob("prices~*.npz"):
+            p_.write_bytes(p_.read_bytes()[:200])
         step("torn")
         reads_path().unlink()
         step("unnamed")
+        idn.SWEEP = 0                                                          # every ticker taken on trust since its first sessions is due: asked again inside the time given, none of it held the build
+        fk.calls.clear()
+        none_left, n_none = ask_due(time.time() - 1, fk), len(fk.calls)
+        who_was = fk.identity
+        fk.identity = lambda t, d: dict(who_was(t, d), **({"composite_figi": "FAKEFIGI-TOOK", "cik": "77"} if t == "BBB" and d >= S[6] else {}))
+        swept = ask_due(time.time() + 600, fk)
+        out_due = (none_left, n_none, swept)
+        step("again")
         clock(7)
         say(S[7])
         landing.append(lambda: os.utime(paths.REF / "BBB.json", (1200.0, 1200.0)))
         step("during")
+        arc_was, paths.ARCHIVE = paths.ARCHIVE, td / "no archive"               # an archive that keeps the market's sessions no more as whole replies
+        ingest.ARCHIVE = paths.ARCHIVE
+        cs._MARKET.clear()
+        try:
+            unheld = "read"
+            _priced(S, None, lambda *_: None)
+        except NoWholeMarket as ex_:
+            unheld = str(ex_)
+        paths.ARCHIVE = ingest.ARCHIVE = arc_was
     except Exception as ex:
         import traceback
         out["error"] = "%s: %s %s" % (type(ex).__name__, ex, traceback.format_exc()[-2500:])
@@ -4404,7 +4642,9 @@ def _built_from_selftest(chk):
         for n, v in was_i.items():
             setattr(ingest, n, v)
         G["WORLD"], ingest.START, ingest.latest_expected_session, XT.now, XT.frozen, idn.IDENT, reference.record, spu._load, G["build_facts"], candles._held, ingest.live_tail = was
-        cs._MARKET.clear()
+        idn.SWEEP = sweep_was
+        for d_ in (idn._TOLD, idn._HELD, cs._MARKET):
+            d_.clear()
     if "error" in out:
         chk("NOTHING IS BUILT WHEN NOTHING THE BUILD READS MOVED: the rig ran", False, out["error"])
         return
@@ -4428,6 +4668,19 @@ def _built_from_selftest(chk):
         out["during"]["whole"] == 1 and out["during"]["r"].get("matrix") is not None and out["during"]["after"] == ("facts", "the reference statements of 1 name moved (BBB)"), does("during"))
     chk("WHO NAMES THE FACTS AGREES: after every step the newest facts, the matrix's json, the facts a reader loads with it and what stands beside them name one version, and the matrix and the facts name each session by one frame, the store's",
         all(len(set(o["agree"])) == 1 and o["sessions"][0] == o["sessions"][2] for o in out.values()) and all(o["sessions"][1] == o["sessions"][2] for k, o in out.items() if o["whole"]), {k: (o["agree"], [len(x) for x in o["sessions"]]) for k, o in out.items()})
+    chk("WHAT IS UPDATED EQUALS WHAT IS BUILT FROM NOTHING: after every move - a session taken in, a volume, a high and a close restated, a split, a statement, a name gone from a session and back in it, a "
+        "ticker asked again, files torn - the facts that stand are the facts built with nothing kept, field for field", all(o["anew"] for o in out.values()), [k for k, o in out.items() if not o["anew"]])
+    chk("THE FACTS' CODE IS THE CODE'S, never what a process has read: walked anew with the ledger in memory it is the id it was with none", code_now == code_was, (code_was, code_now))
+    chk("TWO READERS OF ONE FACT AGREE: the prices the facts read from the market's frames are the store's files', after every move", not any(o["unlike"] for o in out.values()), {k: o["unlike"][:1] for k, o in out.items() if o["unlike"]})
+    chk("ONLY WHAT MOVED IS READ: from nothing every session's frame; then a volume no fact follows and a high restated two, a split feed's record none, two sessions said again two, a name gone one, a new session one - and all of them where what was kept cannot be read",
+        {k: out[k]["frames"] for k in ("first", "high", "feed", "close", "gone", "session", "torn", "unnamed")} == {"first": [6], "high": [2], "feed": [0], "close": [2], "gone": [1], "session": [1], "torn": [7], "unnamed": [0]}, {k: o["frames"] for k, o in out.items()})
+    chk("A QUIET SESSION WRITES NO FILE OF THE LEDGER, and no statement is read again for it but the one of a name the reference says nothing of; from nothing every one is read",
+        out["session"]["ledger"] and out["session"]["stated"] == ["CCC"] and len(out["first"]["stated"]) == 5, {k: (o["ledger"], o["stated"]) for k, o in out.items()})
+    chk("A STATEMENT THAT SAYS SOMETHING ELSE is stated by its own record alone", out["statement"]["r"].get("restated") == 1 and out["statement"]["whole"] == 0 and out["statement"]["after"] is None, does("statement"))
+    chk("A TICKER ONLY DUE IS ASKED OUTSIDE THE BUILD, in the time given: none of it, nobody is asked; asked, an answer that names another security owes the facts a build that cuts the record at its day",
+        out_due[0] is None and out_due[1] == 0 and out_due[2]["asked"] == out_due[2]["due"] == 5 and out_due[2]["left"] == 0 and out["again"]["said"] == ("facts", "the identity ledger of 1 name moved (BBB)") and out["again"]["whole"] == 1
+        and "BBB@" + S[6] in out["again"]["v"] and out["again"]["after"] is None, (out_due, does("again"), sorted(out["again"]["v"])))
+    chk("WHERE THE ARCHIVE KEEPS NO WHOLE-MARKET REPLY OF THESE CANDLES NOTHING IS KNOWN, said in words, and no other reply is read in its place", unheld.startswith("the archive keeps no whole-market replies of"), unheld)
 
 
 def _clock_selftest(chk):
@@ -5011,6 +5264,8 @@ def _rig_selftest():
     import dataset_meta as _dm5
     import scratch
     td5 = Path(scratch.folder(prefix="orchard-world-restate-"))
+    import identity as _idn5
+    ident5, _idn5.IDENT = _idn5.IDENT, td5 / "ident"
     was5 = (globals()["WORLD"], paths.EARN, paths.QUARTERS, paths.REF, reference.record, _dm5._eps_ttm, _dm5.company_shares, globals()["build_facts"], globals()["_earn_moments"])
     said5 = {"A": {"name": "A co", "type": "CS", "active": True, "weighted_shares": 1e6}, "B": {"name": "B co", "type": "CS", "active": True, "weighted_shares": 2e6}}
     read5 = []
@@ -5062,7 +5317,7 @@ def _rig_selftest():
         waited5 = _reads(settled=True)["the reference statements"]["NEW.json"]
         owed_new5 = ("facts", "the reference statements of 1 name moved (NEW)")
         chk("A FILE WRITTEN WITHIN THE DISK'S TICK IS OWED AT ONCE, under a word that is not the one it settles to: who read it while it was young is owed a look again, and a build lets the tick pass before it reads",
-            young5[0][2:] == [YOUNG] and young5[1] == owed_new5 and len(settled5[0]) == 2 and settled5[1] == owed_new5 and len(waited5) == 2, (young5, settled5, waited5))
+            young5[0][2:] == [factstore.YOUNG] and young5[1] == owed_new5 and len(settled5[0]) == 2 and settled5[1] == owed_new5 and len(waited5) == 2, (young5, settled5, waited5))
         (paths.REF / "NEW.json").unlink()
         _write_facts(f5, _reads())
         write5, stops5 = fileio.write_json, []
@@ -5131,6 +5386,7 @@ def _rig_selftest():
         chk("...A CACHE THAT MOVES WHILE THE FACTS ARE STATED IS NOT LOST: the facts name what stood before they read, so it is owed still", stale() == ("facts", "the reference statements of 1 name moved (B)") and bool(asked5), (stale(), asked5))
     finally:
         globals()["_sessions_held"], _cs5.market_restated = store5
+        _idn5.IDENT = ident5
         globals()["WORLD"], paths.EARN, paths.QUARTERS, paths.REF, reference.record, _dm5._eps_ttm, _dm5.company_shares, globals()["build_facts"], globals()["_earn_moments"] = was5
     st_d = np.array([100, 200, 300, 400, 500, 600], dtype=np.int64)
     cells_d = np.arange(3 * 6 * len(FIELDS), dtype=np.float64).reshape(3, 6, len(FIELDS)) + 0.5
