@@ -17,7 +17,6 @@ does (the list only shrinks: `--shrink`). The rebuild to one candle at every siz
 import datetime as dt
 import json
 import math
-import os
 import sys
 import time
 from pathlib import Path
@@ -25,12 +24,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))
-import scratch                                            # noqa: E402
-
-WORLD = Path(scratch.folder(prefix="orchard-sizes-"))
-os.environ["ORCHARD_LOCAL"] = str(WORLD)                 # the rig's own world, before any library module reads where the data lives
-os.environ["ORCHARD_STATE"] = str(WORLD / "state")
-
 import env                                               # before any native library: OpenBLAS reads its thread count as it loads (env.py)
 import numpy as np                                        # noqa: E402
 import exchange_time as XT                                # noqa: E402
@@ -40,6 +33,7 @@ import dataset_query as dq                                # noqa: E402
 import polygon_fetch as pf                                # noqa: E402
 import candles as C                                       # noqa: E402
 import indicators as I                                    # noqa: E402
+import rig_runs                                           # noqa: E402
 import rules                                              # noqa: E402
 
 KNOWN = HERE / "size_rig_known.txt"
@@ -292,6 +286,7 @@ def sequence():
 
 def main():
     args = sys.argv[1:]
+    rig_runs.hand_machine("app/size_rig.py", *args)          # the rig's own world: its archive and its store are made there
     cal = XT.Calendar.xnys()
     seq = sequence()
     world, full = build_world(cal, seq)

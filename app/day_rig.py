@@ -12,7 +12,6 @@ machine is read or written), and the readers' own asks of the store or the vendo
 
   python app/day_rig.py
 """
-import os
 import sys
 from pathlib import Path
 
@@ -20,15 +19,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))
 
-import scratch                                            # noqa: E402  the rig's world is scratch: it ends with the process
-
-WORLD = Path(scratch.folder(prefix="orchard-day-rig-"))
-os.environ["ORCHARD_LOCAL"] = str(WORLD)                 # the rig's own world, before any library module reads where the data lives
-os.environ["ORCHARD_STATE"] = str(WORLD / "state")
-os.environ["ORCHARD_KEPT"] = str(WORLD / "kept")
-
 import env                                               # noqa: E402,F401  before any native library (env.py)
 import exchange_time as XT                                # noqa: E402
+import rig_runs                                           # noqa: E402
 
 
 def _rig_hand_calendar():
@@ -42,6 +35,7 @@ def _rig_hand_calendar():
 
 
 def _selftest():
+    rig_runs.hand_machine("app/day_rig.py")                  # the rig's own world, whoever started it
     fails = []
 
     def chk(reader, got, want):

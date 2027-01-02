@@ -7,8 +7,8 @@ and the "largest market cap" strategy reporting ~0.00% over 8.6 years as though 
 Every rig passed because every rig BUILDS ITS OWN universe with the facts present (comove's rig hands each
 name shares=1e6), so no rig could ever meet the failure that shipped: a fact that is simply not there.
 
-This rig meets it. It runs in a temp ORCHARD_LOCAL with a FAKE fetcher (no network, no key, the real store
-untouched), and it asserts the two shapes that matter:
+This rig meets it. It runs on a machine of its own (rig_runs.hand_machine) with a FAKE fetcher (no network, no
+key, the real store out of reach whoever starts it), and it asserts the two shapes that matter:
 
   A. NOTHING AT ALL          the builder REFUSES (StoreIncomplete) instead of writing an empty dataset; the
                              dataset reader RAISES instead of serving zeros; the status is not "current".
@@ -20,7 +20,7 @@ untouched), and it asserts the two shapes that matter:
   C. FACTS LAND              the same calls then produce real numbers - so A/B are testing absence, not a
                              broken rig.
 
-Run: python cold_rig.py   (a few seconds; nothing outside the temp dir is read or written except the
+Run: python cold_rig.py   (a few seconds; nothing outside its own machine is read or written except the
 curated successions, read only; the S&P list's pages are a hand fetcher's).
 """
 
@@ -30,11 +30,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))                       # app/ (refresh)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "library"))   # the library it exercises
-import scratch                                          # noqa: E402
-
-_ROOT = scratch.folder(prefix="orchard-cold-")
-os.environ["ORCHARD_LOCAL"] = _ROOT                     # BEFORE the first paths import: every store, the dataset and every derived cache live under here
-
 import datetime as dt                                   # noqa: E402
 import json                                             # noqa: E402
 from pathlib import Path                                # noqa: E402
@@ -43,6 +38,8 @@ import world                                            # noqa: E402
 import factstore as fs                                  # noqa: E402
 import ingest                                           # noqa: E402
 import paths                                            # noqa: E402
+import polygon_fetch as pf                              # noqa: E402
+import rig_runs                                         # noqa: E402
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 FAILS = []
@@ -62,13 +59,17 @@ def _fresh_modules():
 
 
 def main():
+    home = rig_runs.hand_machine("app/cold_rig.py")              # the machine that has nothing: every store, the dataset and every derived cache live in it, whoever started this
+    asked, was = [], pf.get_raw
+    pf.get_raw = lambda url, *a, **k: (asked.append(url), was(url, *a, **k))[1]   # the one door every ask of the vendor goes through: the rig's fetcher answers in its place, and this says so
     import exchange_time as XT
     S = [d for d in XT.Calendar.xnys().dates if d >= "2020-01-02"][:45]  # the exchange's first 45 sessions of 2020: the world tree's correlation needs 40 returns (comove.CMV_MIN_OVERLAP)
     tgt = dt.date.fromisoformat(S[-1])
     now = dt.datetime(tgt.year, tgt.month, tgt.day, 23, 0, 0)
     ingest.START = S[0]                                          # the calendar's window is the fake world's: the exchange's first sessions of 2020
     ingest.latest_expected_session = lambda now_utc=None: tgt    # the fake world's clock: its last session is the last one closed
-    print(f"cold rig in {_ROOT}")
+    fk = ingest._Fake(S)                                         # the vendor, for every step of this rig
+    print(f"cold rig in {home}")
 
     # ---------------------------------------------------------------- A. nothing at all
     print("\nA. an empty machine")
@@ -89,7 +90,7 @@ def main():
     except ingest.StoreIncomplete:
         check(True, "ingest.sessions() refuses an empty store")
     try:
-        world.build()
+        world.build(fetch=fk)
         check(False, "the world refuses to build over an empty store")
     except ingest.StoreIncomplete:
         check(True, "the world refuses to build over an empty store")
@@ -105,7 +106,6 @@ def main():
 
     # ---------------------------------------------------------------- B. prices, no facts
     print("\nB. prices complete, NOT ONE reference fact (the configuration that shipped green)")
-    fk = ingest._Fake(S)
     rep = ingest.sync(root=paths.INGEST, fetch=fk, now=now, target=tgt)
     check(rep["missing"] == 0 and rep["present"] == len(S), "the fake store completed", f"{rep['present']} sessions")
     shutil.rmtree(paths.REF, ignore_errors=True)                 # the sync's facts step fetched them from the fake: take them away again - THIS is the cold-machine shape
@@ -170,13 +170,10 @@ def main():
     check(fs.is_absent(fs.read(QUARTERS, "DEADCO")) and fs.read(QUARTERS, "DEADCO")["fetched"],
           "...and it is stamped and recognisable, so a reader can say WHY the name is empty")
 
+    check(not asked and fk.calls, "THE VENDOR WAS NEVER ASKED: every question went to the rig's own fetcher", f"{len(asked)} to the vendor {asked[:3]}, {len(fk.calls)} to the rig's own")
     print("\ncold rig:", "PASS" if not FAILS else f"FAIL ({len(FAILS)}): " + " | ".join(FAILS))
     return not FAILS
 
 
 if __name__ == "__main__":
-    try:
-        ok = main()
-    finally:
-        shutil.rmtree(_ROOT, ignore_errors=True)
-    sys.exit(0 if ok else 1)
+    sys.exit(0 if main() else 1)

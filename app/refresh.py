@@ -878,27 +878,13 @@ def write_data():
         print(f"status write failed: {e}", flush=True)
 
 
-def _on_a_hand_machine():
-    """THE RIG RUNS ON A MACHINE OF ITS OWN (2026-12-24: the rig's passes stand as the refresh's duty does, holding the grant - on whatever data root
-    its starter named. A thread of its feed outlived its hand ask, asked in earnest without a key, and laid that failure in the machine's store,
-    where the live refresh read it and said it as its own alert): its process is given a fresh data root, state, computer's home and saved
-    work, whatever its starter's environment names, so nothing it does, or leaves running, can reach the machine's. -> its exit code."""
-    import scratch
-    home = Path(scratch.folder(prefix="orchard-refresh-machine-"))
-    e = {k: v for k, v in settings.without(_os.environ).items() if not k.startswith("ORCHARD_") or k == "ORCHARD_PRIORITY"}
-    e.update({"ORCHARD_" + k: str(home / k.lower()) for k in ("LOCAL", "STATE", "COMPUTER", "DATA")})
-    for d in ("local", "state", "computer", "data"):
-        (home / d).mkdir()
-    return subprocess.run([sys.executable, str(HERE / "refresh.py"), "--selftest", "--here"], cwd=str(HERE), env=e).returncode
-
-
 def _selftest():
     """Status derivation rig: each state renders the right JSON from injected real-shaped state; a raised
     failure lands as failed with its message; a store read failure is itself a status."""
+    import rig_runs
     import scratch
-    if not (paths.LOCAL.is_relative_to(scratch.HOME) and paths.STATE.is_relative_to(scratch.HOME)):
-        raise RuntimeError("the refresh's rig stands on a machine of its own, never on %s: python app/refresh.py --selftest" % paths.LOCAL)
-    settings.ROOT = Path(scratch.folder(prefix="orchard-refresh-settings-"))   # no setting of the checkout's file: no key an ask of the vendor could carry
+    rig_runs.hand_machine("app/refresh.py", "--selftest")   # (2026-12-24: the rig's passes stand as the refresh's duty does, holding the grant. A thread of its feed outlived its hand ask, asked in earnest
+    # without a key, and laid that failure in the machine's store, where the live refresh read it and said it as its own alert)
     started_on = paths.STATE
 
     def held_whole(folder):
@@ -1829,8 +1815,8 @@ def _selftest():
 
 
 if __name__ == "__main__":
-    if "--selftest" in sys.argv:                                # the rig, in a process on a machine of its own (--here: that process)
-        sys.exit((0 if _selftest() else 1) if "--here" in sys.argv else _on_a_hand_machine())
+    if "--selftest" in sys.argv:
+        sys.exit(0 if _selftest() else 1)
     if "--fill" in sys.argv:                                    # the world this code reads made to stand by its own pass (fill)
         sys.exit(0 if fill() else 1)
     if "--stands" in sys.argv:                                  # whether the world this code reads stands current: a read (stands)

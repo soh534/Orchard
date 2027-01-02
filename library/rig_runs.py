@@ -319,6 +319,39 @@ def hand_state(wt):
     return Path(wt) / ".rigs"
 
 
+HAND_MACHINE = "ORCHARD_HAND_MACHINE"                         # the folder a rig's process was given its roots in (hand_machine)
+
+
+def hand_machine(*words):
+    """A RIG THAT RUNS THE APP'S OWN PASSES STANDS ON A MACHINE OF ITS OWN: its first line, before it reads or writes anything. `words` is the rig as it is started
+    (its file, from the checkout's root, and its word). A process that was given no such machine starts the rig again in one that is, and ends with its
+    verdict: the roots are handed at a process's birth, before any module took its own from paths, so a caller that had imported the app first, or whose
+    environment names the machine's data, reaches none of it. Nothing of the starter's environment goes along but the order its work stands in
+    (ORCHARD_PRIORITY), and no setting of the machine's or of the checkout's file: no key an ask could carry. In that process the roots paths gives are
+    read back and are that machine's, or the rig does not run. -> the machine's folder; it ends with the process that started it."""
+    import paths
+    import settings
+    home = os.environ.get(HAND_MACHINE)
+    if home is None:
+        home = scratch.folder(prefix="orchard-hand-machine-")
+        e = {k: v for k, v in settings.without(machine_env()).items() if not k.startswith("ORCHARD_")}
+        e.update({k: os.environ[k] for k in ("ORCHARD_PRIORITY",) if k in os.environ}, **{HAND_MACHINE: home})
+        for d in ("local", "state", "computer", "data"):
+            e["ORCHARD_" + d.upper()] = os.path.join(home, d)
+            os.mkdir(e["ORCHARD_" + d.upper()])
+        sys.stdout.flush()
+        raise SystemExit(subprocess.run([sys.executable, str(paths.ROOT / words[0]), *words[1:]], cwd=str(paths.ROOT), env=e).returncode)
+    home = Path(home).resolve()
+    stands = {"local": paths.LOCAL, "state": paths.STATE, "computer": paths.COMPUTER, "data": paths.DATA_HOME}
+    astray = {d: str(p) for d, p in stands.items() if p != home / d}
+    astray.update({k: v for k, v in os.environ.items() if k.startswith("ORCHARD_") and k not in ("ORCHARD_PRIORITY", HAND_MACHINE, WORD) and k[8:].lower() not in stands})   # a place of its own named beside them
+    if astray or not home.is_relative_to(scratch.HOME):
+        raise RuntimeError("the rig did not start: it runs on a machine of its own, a folder in %s with each of its roots inside and no other place named. %s says %s; named elsewhere: %s"
+                           % (scratch.HOME, HAND_MACHINE, home, astray or "none"))
+    settings.ROOT = home
+    return home
+
+
 def left(wt):
     """What the gate's rigs left -> [the files under its hand state and the worktree's own .local, relative, sorted]: none, when each rig kept its
     hand-made things in its own folder."""
@@ -509,6 +542,9 @@ def _selftest():
                           "print([r.run(rig, [sys.executable, rig], 60)[1] for rig in ('killer.py', 'says.py')])\n"
                           "sys.stdout.flush()\nsys.exit(R.unrecorded([sys.executable, 'word.py']))\n" % str(Path(__file__).resolve().parent),
              "word.py": "import os; print('word', os.environ.get(%r))\n" % WORD,
+             "stands.py": "import json, os, sys; sys.path.insert(0, %r); import paths, settings, rig_runs as R\nhome = R.hand_machine('stands.py')\n"
+                          "print(json.dumps([str(home)] + [str(p) for p in (paths.LOCAL, paths.STATE, paths.COMPUTER, paths.DATA_HOME, paths.KEPT, settings.ROOT)] + [os.environ.get('POLYGON_API_KEY'), os.getcwd()]))\n"
+                          "sys.exit(3)\n" % str(Path(__file__).resolve().parent),
              "says.py": "print('said')\n", "inner/says.py": "print('said')\n",
              "leaves.py": "import os, pathlib\np = pathlib.Path(os.environ['ORCHARD_LOCAL']); p.mkdir(parents=True, exist_ok=True); (p / 'left.txt').write_text('x')\n"}
     for name, text in files.items():
@@ -674,6 +710,16 @@ def _selftest():
         chk("...so a rig whose recording says no name is not kept, run for real", differs and mark % "none" in str(mute) and not list(Table(home / "mute").of("says.py").glob("*.json")), mute)
         killed = [ask("killer.py") for _ in range(2)]
         chk("A PYTHON ENDED THE MOMENT IT WAS STARTED IS SEEN: its starter has its handle once its birth is written down, so the rig is kept", killed == [(["killer.py"], {"killer.py": None}), ([], {})], killed)
+        named = {"ORCHARD_" + d.upper(): str(home / "the machine's" / d) for d in ("local", "state", "computer", "data", "kept", "books")}
+        called = "import sys; sys.path.insert(0, %r); import paths, rig_runs as R; paths.ROOT = R.Path(%r); R.hand_machine('stands.py'); print('went on')" % (str(Path(__file__).resolve().parent), str(wt))
+        stood_ = [subprocess.run([sys.executable] + cmd_, cwd=str(wt), capture_output=True, text=True, timeout=120, env=dict(machine_env(), POLYGON_API_KEY="a-key", **named, **more))
+                  for cmd_, more in ((["-c", called], {}), (["stands.py"], {HAND_MACHINE: str(home / "the machine's")}))]
+        given = json.loads(stood_[0].stdout) if stood_[0].stdout.startswith("[") else []
+        chk("A RIG STANDS ON A MACHINE OF ITS OWN, WHOEVER STARTS IT: called by a process that had read the machine's roots and holds a key, its own process is given a root of each kind inside one new folder, no key and no "
+            "setting's file, and its verdict ends the caller; a folder that is no such machine is refused, and nothing is written where the starter pointed",
+            stood_[0].returncode == 3 and len(given) == 9 and "went on" not in stood_[0].stdout and Path(given[0]).is_relative_to(scratch.HOME) and all(Path(p).is_relative_to(given[0]) for p in given[:7])
+            and given[7] is None and Path(given[8]) == wt and stood_[1].returncode == 1 and not stood_[1].stdout and "the rig did not start" in stood_[1].stderr and not (home / "the machine's").exists(),
+            [(s_.returncode, s_.stdout[-600:], s_.stderr[-400:]) for s_ in stood_])
         itself = [ask("itself.py") for _ in range(2)]
         chk("THIS COMPUTER'S OWN ADDRESS IS NO OTHER COMPUTER: a rig that asks itself at it is kept, under the address being this computer's", itself == [(["itself.py"], {"itself.py": None}), ([], {})], itself)
         chk("GIT WORKS WHERE IT IS TOLD: a folder outside the checkout though it was started inside, the checkout when it is told that or nothing",
