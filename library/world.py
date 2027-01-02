@@ -1437,8 +1437,10 @@ class _NameReads:
         sp = XT.span(XT.Calendar.xnys(), b - 1, size)
         self.whole = sp is not None and int(sp[1]) == b                  # the stretch ends at a candle's end
         self.tb = {}
+        self.one = candles.Pass()                                        # one look at the store for what is asked ahead and the reads it goes before
         if len(starts):                                                  # WHAT THE READS WILL ASK IS ASKED FIRST, AT ONCE (candles.live_ahead), told the read it goes before: of every name the cube does not answer, one the world holds past the end among
-            candles.live_ahead([t for t in names if not self.held(t)], size, a, b, self.parts, flow)   # them (an end inside a candle is read as it stood there) - by who wants the identity too: an answer kept is no reason to leave the vendor unasked
+            with self.one.reads():
+                candles.live_ahead([t for t in names if not self.held(t)], size, a, b, self.parts, flow)   # them (an end inside a candle is read as it stood there) - by who wants the identity too: an answer kept is no reason to leave the vendor unasked
 
     def ahead(self, names):
         """THE CANDLE UNDER WAY FROM THE MARKET'S ONE REPLY, of every name about to be read past what the world holds of it, at once (candles.tail): what the one accessor answers for it."""
@@ -1463,7 +1465,8 @@ class _NameReads:
         if got is not None and len(got["start"]) and int(got["start"][0]) == int(self.starts[0]):   # the stretch's first slot is the candle under way: the table's candle is the one accessor's whole answer
             lay(self.starts, got["start"], got, row, self.fields)
             return
-        cols = candles.rows(t, self.size, self.a, self.b, self.parts, False, self.flow)   # A READ IS TO THE STRETCH'S END, AND THE END NAMES ITS REPLY (2026-11-06): b cut at a reply's reach reads that reply for every name however many land mid-pass (candle_store.reply) - read to a moment past it, a later name took a newer reply's tail for a candle straddling the end and fell to its own feed ask, an hour on the sector map
+        with self.one.reads():
+            cols = candles.rows(t, self.size, self.a, self.b, self.parts, False, self.flow)   # A READ IS TO THE STRETCH'S END, AND THE END NAMES ITS REPLY (2026-11-06): b cut at a reply's reach reads that reply for every name however many land mid-pass (candle_store.reply) - read to a moment past it, a later name took a newer reply's tail for a candle straddling the end and fell to its own feed ask, an hour on the sector map
         on = (cols["start"] >= self.starts[0]) & (cols["start"] <= self.starts[-1])   # the accessor answers every candle overlapping [a, b); the matrix holds those begun in it
         if not on.all():
             cols = {k: v[on] for k, v in cols.items()}
@@ -1515,6 +1518,7 @@ class _NameReads:
                     continue
             unread.append((i, t, key, now))
         self.ahead([t for _i, t, _k, _n in unread if not self.held(t)])
+        self.one.again()                                                 # a digest is kept under the words just looked at: its cells are read by no older look
         row = np.empty((len(self.starts), len(self.fields)))
         for i, t, key, was in unread:
             _dv.check()
