@@ -69,10 +69,9 @@ def _stand():
     sys.path[:] = [p for p in sys.path if os.path.normcase(os.path.abspath(p)) != os.path.normcase(here)]   # its own folder is on the path only to be found at the birth
 
     for r in records:
-        os.close(os.open(os.path.join(r.into, r.token + ".born"), os.O_WRONLY | os.O_CREAT))     # said once every record of this process stands
-
-    for r in records:
         r.say("by", os.path.basename(here))
+    for r in records:
+        os.close(os.open(os.path.join(r.into, r.token + ".born"), os.O_WRONLY | os.O_CREAT))     # said once every record of this process stands and names its recording: its starter may end it from here
 
     def note(kind, path, *more):
         """A path read, said to every record; a path given as a number is a file already opened."""

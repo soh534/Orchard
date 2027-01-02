@@ -12,7 +12,7 @@ What lies outside the checkout is a fact by the same rule, under its whole path.
 environment, the interpreter and every package it holds, and the runner's own code.
 
 WHAT IS NEVER KEPT, each said with its reason where it ran: a failure; a run one of whose reads was not seen whole (a Python with no record of its birth, a
-program that is no Python and was handed the checkout, a start past the one wrapped call); a run that asked another computer; a run during which something it
+program that is no Python and was handed the checkout, a start past the one wrapped call, a record that names another recording than this runner's, or none); a run that asked another computer; a run during which something it
 read changed (a file saved while the rig ran: which bytes it read is not known); a run after which the rigs' hand state was not empty.
 
 WHAT IT TRUSTS: that the files of the table are what a runner wrote - as the gate trusts its own verdicts, which lie beside them, and no less: whoever can write
@@ -234,20 +234,27 @@ def stood(cwd, command):
 
 def seen(into, wt):
     """WHAT A RUN READ, from its processes' records -> (its facts, why it cannot be kept or None)."""
-    lines, tokens = set(), set()
+    lines, tokens, others = set(), set(), set()
     for p in Path(into).iterdir():
-        tokens.add(p.name.split(".", 1)[0])
+        token, _, rest = p.name.partition(".")
+        tokens.add(token)
+        if rest == "born":                                           # a birth said, no record
+            continue
+        record = set()
         for line in p.read_text(encoding="utf-8").splitlines():
             try:
-                lines.add(ast.literal_eval(line))
+                record.add(ast.literal_eval(line))
             except (SyntaxError, ValueError):
-                lines.add(("blind", "a line of a record broke off: %s" % line[:80]))
+                record.add(("blind", "a line of a record broke off: %s" % line[:80]))
+        lines |= record
+        wrote = {ln[1] for ln in record if ln[0] == "by"}
+        if wrote != {recording_name()}:
+            others.add(", ".join(sorted(wrote)) or "none")
     if "rig" not in tokens:
         return [], "the rig's own process wrote no record of its birth"
     never = {ln[1] for ln in lines if ln[0] == "unstarted"}
     facts, why = {ln for ln in lines if ln[0] in ("file", "is") + LISTED}, [ln[1] for ln in lines if ln[0] == "blind"]
-    if {ln[1] for ln in lines if ln[0] == "by"} - {recording_name()}:
-        why.append("another version of the recording wrote what a process of it read: what that left out is not known")   # a rig that is a runner of its own, its recording newer
+    why += ["a process's record is not this runner's recording's (the one it names: %s): what it left out is not known" % o for o in others]   # a rig that is a runner of its own, its recording another
     own = own_addresses() if any(ln[0] == "host" for ln in lines) else ()
     for name in {ln[1].split("%")[0] for ln in lines if ln[0] == "host"}:
         if name in own:
@@ -644,11 +651,27 @@ def _selftest():
                 RECORDING = bytes_
                 with_ = Runner(wt, kid_env, table)
                 ran_, why_ = with_.run("runner.py", [sys.executable, "runner.py"], 120)
-                over[name] = (ran_.returncode, ran_.stdout.split("\n")[:2], "another version of the recording" in (why_ or ""), "os.spawn" in (why_ or "") or "_winapi" in (why_ or ""), ran_.stderr[-300:])
+                over[name] = (ran_.returncode, ran_.stdout.split("\n")[:2], "not this runner's recording's (the one it names: %s)" % checksum(true_)[:16] in (why_ or ""), "os.spawn" in (why_ or "") or "_winapi" in (why_ or ""), ran_.stderr[-300:])
         finally:
             RECORDING = true_
         chk("A RUNNER UNDER ANOTHER RUNNER RECORDS BY ITS OWN RECORDING, whatever the one above it lays: its rigs are seen and kept; the one above knows a record of another version and keeps nothing; "
             "and what runs unrecorded has no word of a recording, and is said to be unseen", over == {"the same": (0, ["[None, None]", "word None"], False, True, ""), "another": (0, ["[None, None]", "word None"], True, True, "")}, over)
+        good_, said_ = b"('by', '%s')\n" % recording_name().encode(), {}
+        for name, bytes_ in (("this runner's", good_), ("another's", b"('by', 'another')\n"), ("nobody's", b""), ("both", good_ + b"('by', 'another')\n")):   # the rig's own record is good in each: one process's alone is not
+            into = Path(scratch.folder(prefix="records-"))
+            for f, text in (("rig.1.1", good_ + b"('file', 'reads.py')\n"), ("rig.born", b""), ("1-1.2.2", bytes_ + b"('file', 'data/list.txt')\n"), ("1-1.born", b"")):
+                (into / f).write_bytes(text)
+            said_[name] = seen(into, wt)[1]
+        mark = "a process's record is not this runner's recording's (the one it names: %s)"
+        chk("A RECORD IS READ WHEN IT NAMES THIS RUNNER'S RECORDING, and nothing else is: one that names another, both or none is not known, and the reason says what it named",
+            said_["this runner's"] is None and [mark % w in str(said_[k]) for k, w in (("another's", "another"), ("nobody's", "none"), ("both", ", ".join(sorted((recording_name(), "another")))))] == [True] * 3, said_)
+        try:
+            RECORDING = true_.replace(b'        r.say("by", os.path.basename(here))', b"        pass")
+            mute = Runner(wt, kid_env, home / "mute").run("says.py", [sys.executable, "says.py"], 120)[1]
+            differs = RECORDING != true_
+        finally:
+            RECORDING = true_
+        chk("...so a rig whose recording says no name is not kept, run for real", differs and mark % "none" in str(mute) and not list(Table(home / "mute").of("says.py").glob("*.json")), mute)
         killed = [ask("killer.py") for _ in range(2)]
         chk("A PYTHON ENDED THE MOMENT IT WAS STARTED IS SEEN: its starter has its handle once its birth is written down, so the rig is kept", killed == [(["killer.py"], {"killer.py": None}), ([], {})], killed)
         itself = [ask("itself.py") for _ in range(2)]
