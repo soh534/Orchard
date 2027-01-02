@@ -4487,15 +4487,23 @@ def _built_from_selftest(chk):
     bare = lambda f: {k: v for k, v in f.items() if k != "built"}
 
     def anew():
-        """THE FACTS BUILT FROM NOTHING over what stands now: no facts beside them, no price kept, no file of the ledger known - and nothing asked or written of the ledger."""
-        was_ = (G["WORLD"], paths.KEPT)
-        G["WORLD"], paths.KEPT = td / "anew" / str(len(out)), td / "anew kept" / str(len(out))
+        """THE FACTS BUILT FROM NOTHING over the same answers: no facts beside them, no price kept, and of the ledger what the source said alone (identity._evidence: the answers, the gaps not
+        listed through), what its files say was made of them gone. Nothing is asked: what it cannot show is a day the source was never asked about."""
+        was_ = (G["WORLD"], paths.KEPT, idn.IDENT)
+        bare_ledger = td / "anew ledger" / str(len(out))
+        bare_ledger.mkdir(parents=True)
+        for p_ in idn.IDENT.glob("[!_]*.json"):
+            said_ = fileio.read_json(p_)
+            if "asked" in said_:
+                said_.update(segments=[{"from": "", "to": "", "id": {"name": "not read"}, "ids": []}], boundaries=[{"last": a_, "first": b_, "kind": "unlisted", "before": {}, "after": {}} for a_, b_ in idn._evidence(said_)[1]])
+            fileio.write_json(bare_ledger / p_.name, said_)
+        G["WORLD"], paths.KEPT, idn.IDENT = td / "anew" / str(len(out)), td / "anew kept" / str(len(out)), bare_ledger
         for d_ in (idn._TOLD, idn._HELD):
             d_.clear()
         try:
             return bare(whole(log=lambda *_: None, holds=lambda *names: "cache" not in names))
         finally:
-            G["WORLD"], paths.KEPT = was_
+            G["WORLD"], paths.KEPT, idn.IDENT = was_
             for d_ in (idn._TOLD, idn._HELD):
                 d_.clear()
 
@@ -4669,7 +4677,7 @@ def _built_from_selftest(chk):
     chk("WHO NAMES THE FACTS AGREES: after every step the newest facts, the matrix's json, the facts a reader loads with it and what stands beside them name one version, and the matrix and the facts name each session by one frame, the store's",
         all(len(set(o["agree"])) == 1 and o["sessions"][0] == o["sessions"][2] for o in out.values()) and all(o["sessions"][1] == o["sessions"][2] for k, o in out.items() if o["whole"]), {k: (o["agree"], [len(x) for x in o["sessions"]]) for k, o in out.items()})
     chk("WHAT IS UPDATED EQUALS WHAT IS BUILT FROM NOTHING: after every move - a session taken in, a volume, a high and a close restated, a split, a statement, a name gone from a session and back in it, a "
-        "ticker asked again, files torn - the facts that stand are the facts built with nothing kept, field for field", all(o["anew"] for o in out.values()), [k for k, o in out.items() if not o["anew"]])
+        "ticker asked again, files torn - the facts that stand are the facts built with nothing kept and the ledger made anew from the answers it holds, field for field", all(o["anew"] for o in out.values()), [k for k, o in out.items() if not o["anew"]])
     chk("THE FACTS' CODE IS THE CODE'S, never what a process has read: walked anew with the ledger in memory it is the id it was with none", code_now == code_was, (code_was, code_now))
     chk("TWO READERS OF ONE FACT AGREE: the prices the facts read from the market's frames are the store's files', after every move", not any(o["unlike"] for o in out.values()), {k: o["unlike"][:1] for k, o in out.items() if o["unlike"]})
     chk("ONLY WHAT MOVED IS READ: from nothing every session's frame; then a volume no fact follows and a high restated two, a split feed's record none, two sessions said again two, a name gone one, a new session one - and all of them where what was kept cannot be read",

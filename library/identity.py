@@ -13,16 +13,15 @@ figi), the company number (cik), the name. The id changes at every artifact and 
 285M shares is one security). So identity is asked, never inferred from the price.
 
 THE METHOD. For one ticker and its priced sessions: ask who it was on the first and the last; the same security -> one segment,
-two calls. Different -> bisect to the session where it changed (a label does not go A -> B -> A, so a span whose two ends agree
-is one security), about 2 x log2(n) calls per change. Every answer is kept: a re-run asks nothing twice. A file holds only what was ANSWERED: that a ticker went on
+two calls. Different -> bisect to the session where it changed, about 2 x log2(n) calls per change (seek). What is asked only adds answers; THE RECORD IS A FUNCTION OF THE ANSWERS HELD
+(segments), the same whatever order they came in, and no answer held is passed over. A change no answer shows is not known: a span whose two ends agree is not searched. Every answer is kept: a re-run asks nothing twice. A file holds only what was ANSWERED: that a ticker went on
 trading quietly after its last answer is derived (_stood), written nowhere, and asked about again once it was trusted for SWEEP (due, ask_due).
 
-SAME OR NOT (the id Polygon reports; where it has none, the company number, then the name):
+SAME OR NOT (the id Polygon reports; where it has none, the company number):
   both sides carry an id            -> the ids decide
   else both carry a company number  -> the numbers decide (an id Polygon only assigned later is not a change)
-  else both carry a name            -> the names decide (case, punctuation and the share-class boilerplate set aside)
-  one side unknown to the source    -> UNDECIDED: recorded, reported, never cut - a guess is not a fact
-  both sides unknown                -> one stretch of not-knowing (no cut can be placed inside it).
+  else                              -> nothing decides: one security while the ticker trades every session, another name alone recorded as UNDECIDED and never cut - a guess
+                                       is not a fact; after a session missed another name (case, punctuation and the share-class boilerplate set aside) is another security.
 AN EMPTY ANSWER IS NOT A FACT (2026-11-04, found on SATS: the ledger kept "unknown" for the first day of Strive's preferred, before Polygon had listed it, and one record ran across EchoStar and Strive):
 it says what the source knew when it was asked, never who the ticker was. It is not kept; the next walk asks again.
 A GAP ENDS A STRETCH WHERE THE REFERENCE STOPS LISTING THE TICKER (2026-11-04): the company number sticks to the ticker (Polygon answers Defiance's ETF on CAPA with the old SPAC's number), so it is
@@ -80,23 +79,16 @@ def _norm(name):
 
 
 def same(a, b):
-    """True = one security, False = another, None = undecided (see the module's rule)."""
-    bare = lambda x: not (x and (x.get("figi") or x.get("cik") or _norm(x.get("name"))))
-    if bare(a) and bare(b):
-        return True                                               # two days the source knows nothing about are one stretch of not-knowing: no cut runs through it, and the search does not crawl it day by day
-    if bare(a) or bare(b):
-        return None
-    if a.get("figi") and b.get("figi"):
-        return a["figi"] == b["figi"]
-    if a.get("cik") and b.get("cik"):
-        return a["cik"] == b["cik"]
-    if _norm(a.get("name")) and _norm(b.get("name")):
-        return _norm(a["name"]) == _norm(b["name"])
+    """BY WHAT BOTH ANSWERS NAME: True = one security, False = another, None = nothing both of them name decides it. The instrument ids where both carry
+    one, else the company numbers where both carry one; never a name (segments says where a name counts)."""
+    for k in ("figi", "cik"):
+        if (a or {}).get(k) and (b or {}).get(k):
+            return a[k] == b[k]
     return None
 
 
 def unlisted_gaps(priced, known, ask, calendar):
-    """THE GAP RULE over a ticker's priced sessions: [{"last", "first", "kind": "unlisted", "before", "after"}], one for each gap in the candles that ends a stretch. `known` is what the ledger holds; two
+    """THE GAP RULE over a ticker's priced sessions -> [(last, first)]: the gaps in the candles that the source did not list the ticker through. `known` is what the ledger holds; two
     answers on either side carrying one id prove the span and ask nothing. Else (another id too: the company number that sticks to a ticker would call it one company, BCOR's ETF on Blucora's) the gap's first and last missing sessions are asked: listed at both, it ended nothing. Not listed, the ends are asked: two
     matching ids are one security, both ends unknown to the source are one stretch of not-knowing, anything else is a new record."""
     ci = {d: i for i, d in enumerate(calendar)}
@@ -114,44 +106,127 @@ def unlisted_gaps(priced, known, ask, calendar):
         before, after = ask(a), ask(b)
         if (not before and not after) or (before.get("figi") and before.get("figi") == after.get("figi")):
             continue
-        out.append({"last": a, "first": b, "kind": "unlisted", "before": before, "after": after})
+        out.append((a, b))
     return out
 
 
-def segments(days, ask, gaps_of=None):
-    """The ticker's priced sessions (ascending dates) -> (segments, boundaries). ask(date) -> an answer (memoized by the caller).
-    segments = [{"from", "to", "id": the answer at its first asked day}]; boundaries = [{"last", "first", "kind"}] between two
-    adjacent priced sessions, kind = "different" | "same_company" (another id, one company number) | "unlisted" (gaps_of over the sessions, the gap rule on what the walk has asked) | "undecided" (never a cut)."""
-    if not days:
-        return [], []
+def runs(asked, gaps=()):
+    """WHAT THE ANSWERS SAY, NOTHING LOST FOR WHAT IS MADE OF THEM -> [[first day, last day, the answer of the first]], in the days' order: the answers that
+    follow each other and name the same id, number and name are one run; a run ends at a gap the ticker was not listed through (`gaps`)."""
+    firsts, out, was = sorted(b for _a, b in gaps), [], None
+    for d in sorted(d for d, x in asked.items() if x):
+        x = asked[d]
+        k = (x.get("figi"), x.get("cik"), _norm(x.get("name")), bisect.bisect_right(firsts, d))
+        if k == was:
+            out[-1][1] = d
+        else:
+            out.append([d, d, x])
+            was = k
+    return out
+
+
+def _newest(answers):
+    """Who one security is by its answers in the days' order: each thing said of it by the newest that says it ({} of none)."""
+    out = {}
+    for x in answers:
+        out = {**out, **{k: v for k, v in x.items() if v}}
+    return out
+
+
+def segments(traded, said, gaps, ci):
+    """THE RECORD OF ONE TICKER, A FUNCTION OF THE ANSWERS HELD AND OF NOTHING ELSE - not of the order they were asked in, nor of what was made of fewer of
+    them. `traded`: its priced sessions; `said`: its answers (runs); `gaps`: [(last, first)] it was not listed through (unlisted_gaps); `ci`: {session: its place in the
+    calendar}. -> (segments [{"from", "to", "id": what it is by its newest answer (_newest), {} where there is none, "ids": [[first day, last day, figi, number]] of its answers}], boundaries
+    [{"last", "first", "kind", "before", "after"}] between two adjacent priced sessions; "unlisted" where the gap is one of `gaps`, "absent" where sessions were missed across it and no
+    answer held shows the source listing it through them).
+    EVERY ANSWER IS READ, each against what is known of the security before it - the last id and the last number any answer since the boundary before it gave:
+      another by what both name (same)       -> "different", or "same_company" (another id, one company number)
+      nothing both name decides it           -> A NAME ALONE DECIDES ONLY ACROSS AN ABSENCE: another name after a session missed is "different" (a stranger glued
+                                                on is not visible); while the ticker trades every session a label does not pass from one security to another, so
+                                                another name is "undecided" - recorded, never a cut, a guess is not a fact (DDT: one day's answer without its number)
+      a gap the ticker was not listed through -> "unlisted", unless one id stands on both sides of it
+    A change is placed at the first session an answer shows it; seek asks the days that place it exactly."""
+    n, stretches, cut = len(traded), [], {}
+    for d0, d1, x in said:
+        k0 = bisect.bisect_left(traded, d0)
+        if k0 < n:
+            if stretches and stretches[-1][0] == k0:              # answers of missed sessions alone: what the ticker was while it did not trade is no session's
+                stretches.pop()
+            stretches.append((k0, max(k0, bisect.bisect_right(traded, d1) - 1), x, d0, d1))
+    at_gap = {}                                                   # {the session after a gap it was not listed through: it ends a stretch}
+    for a, b in gaps:
+        k = bisect.bisect_left(traded, b)                         # where the absence lies among the sessions as they stand now: the store may have taken in a session of it since, or hold one beside it no more
+        while 0 < k < n and traded[k] > a and ci[traded[k]] - ci[traded[k - 1]] == 1:
+            k -= 1
+        if 0 < k < n and traded[k] > a:
+            left = next((x["figi"] for k0, _k, x, _a, _b in reversed(stretches) if k0 < k and x.get("figi")), None)
+            right = next((x["figi"] for k0, _k, x, _a, _b in stretches if k0 >= k and x.get("figi")), None)
+            at_gap[k] = left is None or left != right
+    known, last, end = {}, None, 0                                # what is known of the security; its last answer; that answer's last session
+    for k0, k1, x, _a, _b in stretches:
+        for k in [k for k, ends in at_gap.items() if ends and end < k <= k0 and k not in cut]:
+            v = same(known, x) if k == k0 else None
+            cut[k] = ("different" if v is False and not (known.get("cik") and known.get("cik") == x.get("cik")) else "unlisted", dict(last or {}, **known), x if k == k0 else {})
+            known, last = {}, None
+        if last is not None:
+            v = same(known, x)
+            missed = ci[traded[k0]] - ci[traded[end]] != k0 - end
+            renamed = _norm(last.get("name")) and _norm(x.get("name")) and _norm(last["name"]) != _norm(x["name"])
+            if v is False or (v is None and renamed):
+                kind = "same_company" if v is False and known.get("cik") and known.get("cik") == x.get("cik") else ("different" if v is False or missed else "undecided")
+                cut[k0] = (kind, dict(last, **known), x)
+                if kind != "undecided":
+                    known = {}
+        known = {**known, **{k: x[k] for k in ("figi", "cik") if x.get(k)}}
+        last, end = x, k1
+    for k, ends in at_gap.items():
+        if k not in cut:                                          # after the last answer; or one id on both sides of it: it ends nothing, and that it was not listed through stays said
+            cut[k] = ("unlisted" if ends else "undecided", dict(last or {}, **known), {})
+    held_on = lambda i: any(ci.get(d0, n + i) <= i <= ci.get(d1, -1) for d0, d1, _x in said)
     bounds = []
-
-    def walk(lo, hi):
-        if lo >= hi:
-            return
-        v = same(ask(days[lo]), ask(days[hi]))
-        if v is True:
-            return
-        if hi - lo == 1:
-            a, b = ask(days[lo]), ask(days[hi])
-            kind = "undecided" if v is None else ("same_company" if (a.get("cik") and a.get("cik") == b.get("cik")) else "different")
-            bounds.append({"last": days[lo], "first": days[hi], "kind": kind, "before": a, "after": b})
-            return
-        mid = (lo + hi) // 2
-        walk(lo, mid); walk(mid, hi)
-
-    walk(0, len(days) - 1)
-    gaps = {(g["last"], g["first"]): g for g in (gaps_of(days) if gaps_of else ())}
-    bounds = [x for x in bounds if x["kind"] not in ("undecided", "same_company") or (x["last"], x["first"]) not in gaps]
-    walked = {(x["last"], x["first"]) for x in bounds}
-    bounds += [g for k, g in gaps.items() if k not in walked]
-    bounds.sort(key=lambda x: x["last"])
-    cuts = [x for x in bounds if x["kind"] != "undecided"]
-    segs = []; start = days[0]
-    for x in cuts:
-        segs.append({"from": start, "to": x["last"], "id": ask(start)}); start = x["first"]
-    segs.append({"from": start, "to": days[-1], "id": ask(start)})
+    for k, (kind, x, y) in sorted(cut.items()):
+        a, b = ci[traded[k - 1]] + 1, ci[traded[k]] - 1                # the first and the last session missed across it
+        bounds.append(dict({"last": traded[k - 1], "first": traded[k], "kind": kind, "before": x, "after": y},
+                           **({"unlisted": True} if k in at_gap else {}), **({} if a > b or (k not in at_gap and held_on(a) and held_on(b)) else {"absent": True})))
+    starts = [0] + [k for k in sorted(cut) if cut[k][0] != "undecided"] + [n]
+    segs = []
+    for a, b in zip(starts, starts[1:]):
+        inside = [x for x in stretches if a <= x[0] < b]
+        segs.append({"from": traded[a], "to": traded[b - 1], "id": _newest([x for _k, _j, x, _a, _b in inside]), "ids": [[d0, d1, x.get("figi"), x.get("cik")] for _k, _j, x, d0, d1 in inside]})
     return segs, bounds
+
+
+def seek(traded, asked, ask, gaps, ci):
+    """WHICH DAYS ARE ASKED, and nothing about what the answers mean: the first and the newest session, then, while a change is known but not where it lies, the
+    sessions between its two sides, halved (about log2(n) for each) - until the session before every change was looked at. It only adds answers
+    (`ask` keeps them in `asked`); what they say is segments'."""
+    looked = set()
+
+    def at(k):
+        looked.add(k)
+        return ask(traded[k])
+    at(0)
+    at(len(traded) - 1)
+    while True:
+        said = runs(asked, gaps)
+        todo = None
+        for b in segments(traded, said, gaps, ci)[1]:
+            k = bisect.bisect_left(traded, b["first"])
+            if b["kind"] in ("different", "same_company") and not b.get("unlisted") and k - 1 not in looked and not asked.get(traded[k - 1]):
+                todo, y = k, b["after"]
+                break
+        if todo is None:
+            return
+        lo, hi = max((bisect.bisect_right(traded, d1) - 1 for _d, d1, _x in said if d1 < traded[todo]), default=0), todo
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            x = at(mid)
+            v = same(x, y)
+            if v is True or (v is None and x and _norm(x.get("name")) == _norm(y.get("name"))):
+                hi = mid
+            else:
+                lo = mid
+        looked.add(hi - 1)
 
 
 _TOLD = {}                                         # str(a ledger's folder) -> what its files said (told.Told), this process's one table of it (_told)
@@ -164,7 +239,7 @@ def _told(folder):
     import kept                                          # the one identity of code; imported here - it stands above this layer
     if str(folder) not in _TOLD:
         home = paths.kept_dir("facts") if folder == IDENT else folder.with_name(folder.name + "~said")
-        _TOLD[str(folder)] = told.Told(home, "ledger", folder, kept.code_id(_said_by, _answered), lambda x: json.dumps(x, separators=(",", ":")).encode("utf-8"), lambda raw: json.loads(raw))
+        _TOLD[str(folder)] = told.Told(home, "ledger", folder, kept.code_id(_said_by, _answered, _evidence, runs, _norm), lambda x: json.dumps(x, separators=(",", ":")).encode("utf-8"), lambda raw: json.loads(raw))
     return _TOLD[str(folder)]
 
 
@@ -173,16 +248,24 @@ def _answered(asked):
     return max((d for d, x in (asked or {}).items() if x), default=None)
 
 
+def _evidence(rec):
+    """What a file of the ledger holds that the source said: its answers, and the gaps it was not listed through - an answer that named nobody is not kept,
+    so what it told of a gap is read from the gap's boundary."""
+    return rec.get("asked") or {}, [(b["last"], b["first"]) for b in rec.get("boundaries") or () if b.get("unlisted") or b["kind"] == "unlisted"]
+
+
 def _said_by(folder, name):
-    """What one file of the ledger says, its answers set aside: the sessions it covers (first, last), its segments and boundaries, the newest date the
-    source named the ticker on (`answered`), when it was written - and `says`, an id of what the records are made from (the last segment's end is not
-    in it: how far it goes on is derived from the sessions, _stood). None for a file that says nothing yet."""
+    """What one file of the ledger says: the sessions it covers (first, last), its answers (`runs`) and the gaps it was not listed through (`gaps`) - all a record is
+    made from (segments; what the file says was made of them when it was written is not read) - the newest date the
+    source named the ticker on (`answered`), when it was written - and `says`, an id of what the records are made from (the last answer's last day is not
+    in it: asked again and named the same, nothing moved). None for a file that says nothing yet."""
     rec = fs.read(folder, paths.fact_ticker(name)) or {}
     if not rec.get("segments"):
         return None
-    segs, bounds = rec["segments"], rec.get("boundaries") or []
-    says_ = json.dumps([rec.get("first"), segs[:-1], {k: v for k, v in segs[-1].items() if k != "to"}, bounds], sort_keys=True)
-    return {"first": rec.get("first"), "last": rec.get("last"), "segments": segs, "boundaries": bounds, "answered": _answered(rec.get("asked")), "fetched": rec.get("fetched"),
+    asked, gaps = _evidence(rec)
+    said = runs(asked, gaps)
+    says_ = json.dumps([rec.get("first"), said[:-1], [x[::2] for x in said[-1:]], gaps], sort_keys=True)
+    return {"first": rec.get("first"), "last": rec.get("last"), "runs": said, "gaps": gaps, "answered": _answered(asked), "fetched": rec.get("fetched"),
             "says": hashlib.sha256(says_.encode("utf-8")).hexdigest()[:16]}
 
 
@@ -207,14 +290,17 @@ def says(root=None):
     return {t: rec["says"] for t, rec in held(root).items()}
 
 
-def resolve(ticker, days, fetch, calendar, root=None, now=None, stood=None):
-    """One ticker through the ledger: the stored answers are reused, the new ones fetched, the record written only if it moved. An empty answer is this walk's alone: it is not kept.
+def resolve(ticker, traded, fetch, calendar, root=None, now=None, stood=None):
+    """One ticker through the ledger: the stored answers are reused, the sessions seek names are asked, the record written only if it moved. An empty answer is this walk's alone: it is not kept.
     `stood`: what the ledger says of it with its newest sessions taken on trust (_stood), for a ticker asked only who it is now: where the source names
-    nobody on its newest session nothing was learned - it was asked (the check noted), and what stood stands. THE SETTLED PAST IS NOT SEARCHED AGAIN: it
-    ends at the newest session the source named the ticker through, and only what follows is walked."""
+    nobody on its newest session nothing was learned - it was asked (the check noted), and what stood stands. A gap is asked about once: those
+    before the last session the file covers were."""
     folder = root or IDENT
     rec = fs.read(folder, ticker) or {}
-    asked = dict(rec.get("asked") or {})
+    if rec.get("first") != traded[0]:                               # another history of it: what was answered stands, its gaps are asked about anew
+        rec = {"asked": rec.get("asked")}
+    asked, gaps = _evidence(rec)
+    asked = dict(asked)
     unknown = {}
 
     def ask(d):
@@ -228,19 +314,16 @@ def resolve(ticker, days, fetch, calendar, root=None, now=None, stood=None):
             unknown[d] = {}
         return unknown[d]
 
-    known = _answered(asked)
-    if stood is not None and not ask(days[-1]):
+    if stood is not None and not ask(traded[-1]):
         fs.note_checked(folder, ticker, now)
         return stood
-    gaps_of = lambda priced: unlisted_gaps(priced, asked, ask, calendar)
-    k = bisect.bisect_right(days, known) - 1 if known and rec.get("segments") and rec.get("first") == days[0] else -1
-    if k >= 0:
-        tsegs, tb = segments(days[k:], ask, gaps_of)
-        segs = [dict(x) for x in rec["segments"] if x["from"] <= days[k]]; segs[-1]["to"] = tsegs[0]["to"]; segs += tsegs[1:]
-        bounds = [x for x in rec.get("boundaries") or [] if x["first"] <= days[k]] + tb
-    else:
-        segs, bounds = segments(days, ask, gaps_of)
-    fs.write(folder, ticker, {"asked": asked, "segments": segs, "boundaries": bounds, "first": days[0], "last": days[-1]}, now)
+    ci = {d: i for i, d in enumerate(calendar)}
+    seek(traded, asked, ask, gaps, ci)
+    k = bisect.bisect_right(traded, rec["last"]) - 1 if rec.get("last") else 0
+    gaps = gaps + unlisted_gaps(traded[max(k, 0):], asked, ask, calendar)
+    seek(traded, asked, ask, gaps, ci)                              # what the gaps' answers showed is placed too
+    segs, bounds = segments(traded, runs(asked, gaps), gaps, ci)
+    fs.write(folder, ticker, {"asked": asked, "segments": segs, "boundaries": bounds, "first": traded[0], "last": traded[-1]}, now)
     return segs, bounds
 
 
@@ -262,16 +345,14 @@ def _quiet(days, closes, k, ci):
 
 
 def _stood(rec, traded, closes, ci):
-    """WHO A TICKER IS THROUGH ITS NEWEST SESSION, DERIVED from what the ledger holds of it (`rec`, held) and the sessions it traded -> (segments, boundaries):
-    the file's own, the last segment carried on through the sessions after the last it covers where they continue it quietly (_quiet). None where
+    """WHO A TICKER IS THROUGH ITS NEWEST SESSION, DERIVED from what the ledger holds of it (`rec`, held) and the sessions it traded -> (segments, boundaries:
+    segments), the last one carried on through the sessions after the last the file covers where they continue it quietly (_quiet). None where
     only the source can say: nothing held, a record that begins elsewhere, or an absence or a jump after it."""
     if rec is None or rec["first"] != traded[0] or rec["last"] not in traded:
         return None
-    if rec["last"] == traded[-1]:
-        return rec["segments"], rec["boundaries"]
-    if not _quiet(traded, closes, traded.index(rec["last"]), ci):
+    if rec["last"] != traded[-1] and not _quiet(traded, closes, traded.index(rec["last"]), ci):
         return None
-    return rec["segments"][:-1] + [dict(rec["segments"][-1], to=traded[-1])], rec["boundaries"]
+    return segments(traded, rec["runs"], rec["gaps"], ci)
 
 
 def _ask(work, tickers, fetch, calendar, folder, progress=None, now=None, until=None):
@@ -435,34 +516,90 @@ def traded_through(candles, price):
     return min(ls) <= price <= max(hs)
 
 
-def _identity(x):
-    """THE IDENTITY A LINE IS KNOWN BY, in same()'s order: ("figi", its instrument id) where it has one, else ("cik", its company
-    number), else None. An instrument id names the line; a company number names the REGISTRANT, every line it has (a fund trust's
-    funds, an issuer's common beside its preferred) - the vendor's number as of the line's own day (ingest.Polygon.identity asks the
+def _carried(seg, kind, traded):
+    """THE ID OF ONE KIND ("figi": the instrument's, "cik": the company's number) A SEGMENT CARRIES AS OF EACH OF ITS SESSIONS -> [(its id, from, to)]: on any session the one
+    its nearest answer gave, of two as near the earlier's. An answer that does not name that kind says nothing of it. `traded`: the ticker's sessions."""
+    at = 2 if kind == "figi" else 3
+    named = [x for x in seg["ids"] if x[at]]
+    out, start = [], seg["from"]
+    for x, then in zip(named, named[1:] + [None]):
+        k = None if then is None else (bisect.bisect_right(traded, x[1]) - 1 + bisect.bisect_left(traded, then[0])) // 2
+        to = seg["to"] if k is None else traded[k]
+        if out and out[-1][0] == x[at]:
+            out[-1] = (x[at], out[-1][1], to)
+        else:
+            out.append((x[at], start, to))
+        start = None if k is None else traded[k + 1]
+    return out
+
+
+def _known_by(seg, newest):
+    """THE IDENTITY A LINE IS KNOWN BY at one end of its segment (`newest`: its last day, else its first): ("figi", its instrument id) where any answer inside it
+    names one, the nearest; else ("cik", its company number), the nearest; else None. An instrument id names the line; a company number names the
+    REGISTRANT, every line it has (a fund trust's funds, an issuer's common beside its preferred) - the vendor's number as of the line's own day (ingest.Polygon.identity asks the
     reference as of that date; seen on STE and BG, where each side carries its own registrant's number - not proven for every line)."""
-    x = x or {}
-    return ("figi", x["figi"]) if x.get("figi") else (("cik", x["cik"]) if x.get("cik") else None)
+    for kind, at in (("figi", 2), ("cik", 3)):
+        named = [x[at] for x in seg["ids"] if x[at]]
+        if named:
+            return kind, named[-1 if newest else 0]
+    return None
 
 
-def _alone(lines, fixes):
+def _alone(tickers, fixes):
     """-> alone(ticker, boundary): is each line of the boundary SHOWN to be under no other ticker on the far side, by the identity it
-    is known by (_identity): the old line not found under another ticker at or after the first session after, the new one not found
-    under another before it (`lines`: {an id: [(ticker, from, to)]} - every segment under its instrument id and under its registrant's number -
-    the ledger's own segments, a when-issued line never counting),
-    and no confirmed fact saying the old line continues under another ticker from that session. By an instrument id, a line found
-    under another ticker is that line living elsewhere. By a company number alone, another line of the registrant on the far side
-    means the line cannot be told from its registrant's other lines - not witnessed either way. A side known by no id of any kind is
-    not witnessed. Judged on the lines as the ledger holds them, before any join is made."""
+    is known by (_known_by)? `tickers`: every ticker's segments (records); a when-issued line never counts. By an instrument id, a line found under another ticker at any time
+    on the far side - the old one from the first session after, the new one until the last before - is that line living elsewhere. By a company number alone, a line
+    under another ticker that carries the number ON THE FAR SIDE'S OWN DAY - by that ticker's nearest answer (_carried), never an older one (BAM, which carried BN's number until
+    2022; WKEY, WQEY itself until its rename) - cannot be told from it: not witnessed either way. A side known by no id of any kind
+    is not witnessed, nor a boundary where a confirmed fact says the old line continues under another ticker. Judged on the lines as the ledger holds them, before any join is made."""
     continued = {(fx["of"], fx["first"]) for fx in fixes.values() if fx["action"] == "continues"}
+    lines, old_of, new_of = {}, {}, {}                            # {an identity: [(ticker, from, to)]}; what a segment ending / beginning on a day is known by
+    for t, (traded, segs, _b) in tickers.items():
+        for sg in segs:
+            if not when_issued(t, sg["id"]):
+                for kind in ("figi", "cik"):
+                    for i, fr, to in _carried(sg, kind, traded):
+                        lines.setdefault((kind, i), []).append((t, fr, to))
+        for a, b in zip(segs, segs[1:]):
+            old_of[(t, a["to"])], new_of[(t, b["from"])] = _known_by(a, True), _known_by(b, False)
 
     def alone(ticker, b):
-        old, new = _identity(b.get("before")), _identity(b.get("after"))
+        old, new = old_of.get((ticker, b["last"])), new_of.get((ticker, b["first"]))
         if old is None or new is None or (ticker, b["first"]) in continued:
             return False
-        if any(t != ticker and to >= b["first"] for t, _f, to in lines.get(old, ())):
+        if any(t != ticker and to >= b["first"] and (old[0] == "figi" or fr <= b["first"]) for t, fr, to in lines.get(old, ())):
             return False
-        return not any(t != ticker and fr <= b["last"] for t, fr, _to in lines.get(new, ()))
+        return not any(t != ticker and fr <= b["last"] and (new[0] == "figi" or to >= b["last"]) for t, fr, to in lines.get(new, ()))
     return alone
+
+
+def came_back(segs, bounds):
+    """A LABEL THAT COMES BACK NEVER LEFT -> {the first session after each boundary that is no change of security}: a ticker's identity changes and then
+    changes back, and the source kept listing it all the while (no boundary between is an absence it is not shown listed through): it was one security throughout,
+    and what lies between is the source's noise about one line (CMSpB, answered with its own registrant's number and its parent's by turns). The same id
+    (same, by what each side is known by) on both sides witnesses the position more strongly than any price."""
+    edge = lambda seg, newest: _newest([{"figi": x[2], "cik": x[3]} for x in (seg["ids"] if newest else seg["ids"][::-1])])
+    absent = {b["first"] for b in bounds if b.get("absent")}
+    edges = [(edge(sg, False), edge(sg, True)) for sg in segs]
+    out = set()
+    for i in range(len(segs)):
+        for j in range(i + 1, len(segs)):
+            if segs[j]["from"] in absent:
+                break
+            if same(edges[i][1], edges[j][0]) is True:
+                out.update(x["from"] for x in segs[i + 1:j + 1])
+    return out
+
+
+def _standing(given):
+    """THE INSTRUMENT IDS ONE PIECE IS JOINED BY, of those its answers gave in the days' order: an id between two answers of another id is contradicted by the answers around it - the source's noise about
+    one line, as a label that comes back (came_back) - and joins nothing (VOLT, TACO and BID, each answered with another id for a day). An id the piece begins or ends with, or passes through for good, stands: the source changes
+    a line's id at a split, and may name its first session by an id it never gives again (COHR, LSTA), so neither being alone nor being at an edge tells noise."""
+    out, i = [], 0
+    while i < len(given):
+        out.append(given[i])
+        i = len(given) - given[::-1].index(given[i])
+    return out
 
 
 def carried_on(ticker, b, across, fx, alone):
@@ -492,21 +629,22 @@ def _no_evidence(ticker, a, b):
     return {"missed": None, "ratio": None, "through": None}
 
 
-def pieces(ticker, days, bounds, across, fixes, alone):
+def pieces(ticker, traded, segs, bounds, across, fixes, alone):
     """One ticker's priced sessions -> its PIECES [{"ticker", "from", "to", "absorbed"}]: cut at every boundary whose position did not
-    carry on (carried_on), whole across the rest; "absorbed": the ids T@D the ticker's boundaries of another instrument inside the piece
+    carry on (carried_on) and the label did not come back from (came_back), whole across the rest; "absorbed": the ids T@D the ticker's boundaries of another instrument or another name inside the piece
     would have named had they been cut - the security that carried T on D, which the piece is."""
-    out = []; start = days[0]; absorbed = []
+    out = []; start = traded[0]; absorbed = []
+    back = came_back(segs, bounds)
     for d, b in sorted({b["first"]: b for b in bounds}.items()):
-        if d not in days:
+        if d not in traded:
             continue
         fx = fixes.get((ticker, d))
-        if carried_on(ticker, b, across, fx, alone):
-            if fx is None and b["kind"] == "different":
+        if (fx is None and d in back) or carried_on(ticker, b, across, fx, alone):
+            if fx is None and b["kind"] in ("different", "undecided"):
                 absorbed.append("%s@%s" % (ticker, max(d, ID_EPOCH)))
             continue
-        out.append({"ticker": ticker, "from": start, "to": days[days.index(d) - 1], "absorbed": absorbed}); start = d; absorbed = []
-    out.append({"ticker": ticker, "from": start, "to": days[-1], "absorbed": absorbed})
+        out.append({"ticker": ticker, "from": start, "to": traded[traded.index(d) - 1], "absorbed": absorbed}); start = d; absorbed = []
+    out.append({"ticker": ticker, "from": start, "to": traded[-1], "absorbed": absorbed})
     return out
 
 
@@ -550,24 +688,15 @@ def records(tickers, across=None, fixes=None):
     permanent id (permanent_id, unique_ids) - nothing else names a record."""
     fixes = fixes if fixes is not None else {}
     across = across or _no_evidence
-    lines = {}                                                    # every segment under each id it carries - its instrument id, and its registrant's number (a line with an instrument id is still one of its registrant's lines) - a when-issued line apart
-    for t, (_held, segs, _b) in tickers.items():
-        for sg in segs:
-            i = sg.get("id") or {}
-            if when_issued(t, i):
-                continue
-            for k in (("figi", i.get("figi")), ("cik", i.get("cik"))):
-                if k[1]:
-                    lines.setdefault(k, []).append((t, sg["from"], sg["to"]))
-    alone = _alone(lines, fixes)
+    alone = _alone(tickers, fixes)
     allp = []
     for t, (days, segs, bounds) in tickers.items():
         if not len(days):
             continue
-        ps = pieces(t, days, bounds, across, fixes, alone)
-        for pc in ps:                                             # a piece's ids: every segment id the ledger saw inside its span
+        ps = pieces(t, days, segs, bounds, across, fixes, alone)
+        for pc in ps:                                             # a piece's ids: every instrument id its answers gave that stands (_standing); its facts: its newest segment's
             ids = [sg["id"] for sg in segs if sg["from"] <= pc["to"] and sg["to"] >= pc["from"] and sg.get("id")]
-            pc["figis"] = [x["figi"] for x in ids if x.get("figi")]
+            pc["figis"] = _standing([x[2] for sg in segs for x in sg["ids"] if x[2] and sg["from"] <= pc["to"] and sg["to"] >= pc["from"]])
             pc["facts"] = ids[-1] if ids else {}
         allp += ps
     allp = _around_renames(allp, tickers)
@@ -831,13 +960,21 @@ def _selftest():
             fails.append(name)
     d0 = dt.date(2020, 1, 1); days = [(d0 + dt.timedelta(days=i)).isoformat() for i in range(1000)]
     A = {"figi": "F-A", "cik": "1", "name": "Alpha Corp"}; B = {"figi": "F-B", "cik": "2", "name": "Beta Inc"}; C = {"figi": "F-C", "cik": "3", "name": "Gamma Ltd"}
-    def run(hist, dd=days):
-        f = _FakeIdentity({"T": hist}); memo = {}
+    def learned(f, t, dd):
+        """One ticker asked from nothing and its record made, no gap of it asked about: (segments, boundaries)."""
+        asked, memo = {}, {}
         def ask(d):
             if d not in memo:
-                memo[d] = answer(f.identity("T", d))
+                memo[d] = answer(f.identity(t, d))
+                if memo[d]:
+                    asked[d] = memo[d]
             return memo[d]
-        s, b = segments(dd, ask)
+        ci = {d: i for i, d in enumerate(days)}
+        seek(dd, asked, ask, [], ci)
+        return segments(dd, runs(asked), [], ci)
+    def run(hist, dd=days):
+        f = _FakeIdentity({"T": hist})
+        s, b = learned(f, "T", dd)
         return s, b, f.calls
     s, b, n = run([(days[0], A)])
     chk("one security: one segment over the whole record, two calls", len(s) == 1 and (s[0]["from"], s[0]["to"]) == (days[0], days[-1]) and b == [] and n == 2, (s, n))
@@ -857,11 +994,55 @@ def _selftest():
     chk("a new id inside ONE company (a reverse split, a bankruptcy exchange): its own kind, same_company - cut by default, joinable once the ratio is a fact",
         len(s) == 2 and b[0]["kind"] == "same_company" and (b[0]["last"], b[0]["first"]) == (days[449], days[450]), b)
     s, b, n = run([(days[0], {}), (days[120], A)])
-    chk("the source does not know the ticker for its first 120 sessions: ONE undecided boundary where the knowing begins - recorded, never a cut, one segment, and the search does not crawl the unknown stretch (calls stay logarithmic)",
-        len(s) == 1 and len(b) == 1 and b[0]["kind"] == "undecided" and (b[0]["last"], b[0]["first"]) == (days[119], days[120]) and n <= 2 + 2 * 11, (b, n))
-    chk("same(): ids decide; without an id on one side the company number; without that the name, boilerplate set aside; nothing to compare = undecided",
-        same(A, dict(A)) is True and same(A, B) is False and same(late, A) is True and same({"name": "Whiting Petroleum Corporation"}, {"name": "WHITING PETROLEUM CORP."}) is True
-        and same({"name": "Alpha"}, {"name": "Beta"}) is False and same({}, A) is None and same({"type": "CS"}, {}) is True)
+    chk("the source does not know the ticker for its first 120 sessions: nothing known is not another security - one segment, no boundary, named by what was answered, and the unknown stretch is not searched",
+        len(s) == 1 and b == [] and s[0]["id"]["figi"] == "F-A" and n == 2, (s, b, n))
+    chk("same(): ids decide; without an id on one side the company number; nothing both name = undecided, whatever the names say",
+        same(A, dict(A)) is True and same(A, B) is False and same(late, A) is True and same({"name": "Alpha"}, {"name": "Beta"}) is None and same({"name": "Alpha"}, dict(A)) is None and same({}, A) is None)
+    # THE RECORD IS A FUNCTION OF THE ANSWERS HELD: whatever order they came in, and through whatever was made of fewer of them
+    Dn, D1, D2 = {"name": "Dept Cap Tr 7.5Pfd"}, {"cik": "7", "name": "Dept Capital Trust I"}, {"cik": "8", "name": "Other Trust"}
+    import itertools as _it
+    with scratch.block() as td:
+        ci_, seen_ = {d: i for i, d in enumerate(days)}, {}
+        for what, hist_ in (("a day named without its number between two with it (DDT)", [(days[0], D1), (days[600], Dn), (days[601], D1)]),
+                            ("another security for forty sessions, then the first again", [(days[0], A), (days[500], B), (days[540], A)]),
+                            ("three securities, the middle one for a day", [(days[0], A), (days[700], B), (days[701], C)]),
+                            ("a name alone over a change of number", [(days[0], D1), (days[600], Dn), (days[620], D2)])):
+            at_ = [days[k_] for k_ in (0, 300, 599, 600, 601, 999)]
+            says_, made_ = {d: answer(_FakeIdentity({"T": hist_}).identity("T", d)) for d in at_}, []
+            for n_, order in enumerate(_it.islice(_it.permutations(at_), 0, None, 7)):       # one day after another, the record made and written after each as the ledger's file is
+                held_, root = {}, Path(td) / ("%d-%d" % (len(seen_), n_))
+                for d in order:
+                    held_[d] = says_[d]
+                    sg_, bd_ = segments(days, runs(held_), [], ci_)
+                    fs.write(root, "T", {"asked": dict(held_), "segments": sg_, "boundaries": bd_, "first": days[0], "last": days[-1]}) if n_ < 3 else None
+                made_.append((sg_, bd_))
+                if n_ < 3:
+                    made_.append(_stood(held(root)["T"], days, [10.0] * len(days), ci_))
+            seen_[what] = all(x_ == made_[0] for x_ in made_) and len(made_) > 100
+        chk("THE RECORD IS A FUNCTION OF THE ANSWERS HELD: six answers taken in over a hundred orders, each kept as the ledger keeps it, give one record", all(seen_.values()) and len(seen_) == 4, seen_)
+        # an updated ledger is the one derived anew over the same answers: asked at three ends as the sessions came, each time by the walk
+        root, f_ = Path(td) / "grown", _FakeIdentity({"T": [(days[0], D1), (days[601], Dn), (days[602], D1), (days[800], D2)]})
+        for end_ in (602, 700, 1000):
+            resolve("T", days[:end_], f_, days, root)
+        rec_ = fs.read(root, "T")
+        fs.write(Path(td) / "anew", "T", dict(rec_, segments=[{}], boundaries=[]))
+        grown_, anew_ = (_stood(held(r_)["T"], days, [10.0] * len(days), ci_) for r_ in (root, Path(td) / "anew"))
+        chk("...AN UPDATED LEDGER EQUALS ONE DERIVED ANEW OVER THE SAME ANSWERS, what its file says was made of fewer of them unread: the day without a number cuts nothing, the new number is cut at its day",
+            grown_ == anew_ == (rec_["segments"], rec_["boundaries"]) and days[601] in rec_["asked"] and [(x["from"], x["to"]) for x in grown_[0]] == [(days[0], days[799]), (days[800], days[999])], (grown_, anew_))
+        sg_, bd_ = segments(days, runs({days[0]: A, days[500]: B, days[999]: A}), [], ci_)
+        chk("...and a held answer is never passed over: another security answered between two that agree is in the record", [x["first"] for x in bd_] == [days[500], days[999]], bd_)
+        far = days[:600] + days[620:]
+        through = (days[599], days[620])
+        kept_ = segments(far, runs({days[0]: A, days[999]: A}, [through]), [through], ci_)
+        one_, hole = {days[0]: D1, days[999]: D1}, lambda dd: [(x["last"], x["first"]) for x in segments(dd, runs(one_, [through]), [through], ci_)[1]]
+        chk("AN ABSENCE THE SOURCE SPOKE OF IS NOT FORGOTTEN WHEN THE STORE'S SESSIONS MOVE: one taken in inside it, or one beside it gone, and it still ends the stretch where the sessions are missing; filled whole, there is none",
+            (hole(far), hole(days[:600] + [days[610]] + days[620:]), hole(days[:599] + days[620:]), hole(days[:600] + days[621:]), hole(days[:600] + days[615:]), hole(days))
+            == ([through], [(days[610], days[620])], [(days[598], days[620])], [(days[599], days[621])], [(days[599], days[615])], []), (hole(days[:600] + [days[610]] + days[620:]), hole(days)))
+        chk("...and that the source did not list it through a gap stays said where one id on both sides ends nothing: the record written and read back tells the same",
+            len(kept_[0]) == 1 and _evidence({"boundaries": kept_[1]})[1] == [through], kept_)
+        name_at = lambda dd, k_, y_: [x["kind"] for x in segments(dd, runs({days[0]: D1, days[k_]: y_}), [], ci_)[1]]
+        chk("A SIDE THAT NAMES NO ID AND NO NUMBER DECIDES NOTHING while the ticker trades every session: another name alone is recorded and cuts nothing; after an absence another name is another security",
+            name_at(days, 600, Dn) == ["undecided"] and name_at(days, 600, {"name": "Dept Capital Trust I"}) == [] and name_at(far, 620, Dn) == ["different"], (name_at(days, 600, Dn), name_at(far, 620, Dn)))
     with scratch.block() as td:
         root = Path(td); f = _FakeIdentity({"T": [(days[0], A), (days[613], B)], "U": [(days[0], C)]})
         flat = lambda dd: [10.0] * len(dd)
@@ -927,7 +1108,7 @@ def _selftest():
         sync({"N": (days[:50], flat(days[:50]))}, f3 := _FakeIdentity({"N": [(days[1], C)]}), days[:50], root=root)
         n0_, files_n = f3.calls, files_()
         sync({"N": (days[:60], flat(days[:60]))}, f3, days[:60], root=root)
-        chk("A STRETCH THE SOURCE NAMED IS NAMED, though it could not name its first day: the next quiet session asks nothing of it and writes nothing", f3.calls == n0_ and files_() == files_n and not held(root)["N"]["segments"][-1]["id"], (n0_, f3.calls))
+        chk("A STRETCH THE SOURCE NAMED IS NAMED, though it could not name its first day: the next quiet session asks nothing of it and writes nothing", f3.calls == n0_ and files_() == files_n and held(root)["N"]["answered"] == days[49], (n0_, f3.calls))
         first_, opened = held(root), []
         _TOLD.clear(); _HELD.clear()
         time.sleep(2 * fileio.TICK / 1e9)                                     # a file of the disk's tick is told, never kept
@@ -959,9 +1140,7 @@ def _selftest():
     td = {"GP": days[:100] + days[200:], "AA": days[:150] + days[300:], "AX0": days[:300], "BK": days, "WL": days, "TR": days}
     f = _FakeIdentity(hist); led = {}
     for t_, dd in td.items():
-        memo = {}
-        sg, bd = segments(dd, lambda d, t_=t_, memo=memo: memo.setdefault(d, answer(f.identity(t_, d))))
-        led[t_] = (dd, sg, bd)
+        led[t_] = (dd,) + learned(f, t_, dd)
     ratio = {"BK": 1.02, "WL": 34.0, "TR": 13.0}
     fixes = {("TR", days[500]): {"ticker": "TR", "first": days[500], "action": "join", "factor": 13, "source": "rig"}}
     by_ratio = lambda t, a, b: {"missed": 0, "ratio": ratio.get(t), "through": None}
@@ -999,9 +1178,7 @@ def _selftest():
            "XX": days[:401], "YY": days[401:]}
     f2 = _FakeIdentity(hist2); led2 = {}
     for t_, dd in td2.items():
-        memo = {}
-        sg, bd = segments(dd, lambda d, t_=t_, memo=memo: memo.setdefault(d, answer(f2.identity(t_, d))))
-        led2[t_] = (dd, sg, bd)
+        led2[t_] = (dd,) + learned(f2, t_, dd)
     rs2 = records(led2)
     shape2 = {r["id"]: [pc["ticker"] for pc in r["pieces"]] for r in rs2}
     holds2 = {r["id"]: r["holder"] for r in rs2}
@@ -1017,7 +1194,7 @@ def _selftest():
     chk("the holder of a ticker is the record that carried it last, by any piece it holds: Quest carried XX until day 400 (then renamed YY), so Quill, which carried XX before, does not hold it",
         shape2.get("XX@" + days[100]) == ["XX", "YY"] and holds2["XX@" + days[100]] and shape2.get("XX@" + days[0]) == ["XX"] and not holds2["XX@" + days[0]], (shape2, holds2))
     chk("every priced session of every label lands in exactly one record, and the ids are unique",
-        sorted((pc["ticker"], pc["from"], pc["to"]) for r in rs for pc in r["pieces"]) == sorted(x for t_ in td for x in [(pc["ticker"], pc["from"], pc["to"]) for pc in pieces(t_, td[t_], led[t_][2], by_ratio, fixes, lambda t, b: True)])
+        sorted((pc["ticker"], pc["from"], pc["to"]) for r in rs for pc in r["pieces"]) == sorted(x for t_ in td for x in [(pc["ticker"], pc["from"], pc["to"]) for pc in pieces(t_, td[t_], led[t_][1], led[t_][2], by_ratio, fixes, lambda t, b: True)])
         and len({r["id"] for r in rs}) == len(rs), [r["id"] for r in rs])
     # A CUT IS A POSITION THAT DID NOT CARRY ON, by construction - each ticker another instrument from day 500, the store's evidence across it by hand:
     #   HC: a holding company's new shares (another id, another company number), no session missed, the first session after traded through the last close -> one record
@@ -1029,7 +1206,7 @@ def _selftest():
     #   GP: a session of the calendar missed across it, the price traded through                                                                    -> two records
     #   SC: one company's new instrument (the same number) with the price x1.2 across it, the first session not trading through                      -> one record, as before
     #   FX: the evidence would join, a confirmed fact says it continues another ticker's line (FXO's)                                                -> FX's two pieces apart, the later FXO's
-    #   NF / NO: the evidence would join, the new line (NF) or the old one (NO) known by no id of any kind (a name alone) - not witnessed           -> two records each
+    #   NF / NO: no session missed, the new line (NF) or the old one (NO) known by a name alone - nothing decides, and a guess is not a fact          -> one record each
     #   RF: a re-formed registrant, the old line known by its company number alone, the new by its instrument id, the ticker trading through       -> one record
     #   RP: the old line known by its company number alone, and the registrant has another line (RPS, a preferred with an instrument id of its own) trading on after it -> two records
     #   CH: the ticker handed to another company: the new line known by its number alone, which traded before as CHX                             -> two records
@@ -1054,12 +1231,10 @@ def _selftest():
     hist3["WIw"] = [(days[0], dict(other("WI2"), name="Company WI2 When Issued"))]
     td3 = {t_: days[:600] for t_ in ("HC", "SP", "BM", "NW", "EX", "HR", "SC", "FX", "NF", "NO", "WI", "RF", "RP", "CH")}
     td3["GP"] = days[:499] + days[500:600]                         # GP's day 499 not priced: the calendar's session between its last before and first after
-    td3.update({"BN": days[500:600], "NWX": days[300:500], "FXO": days[:500], "WIw": days[450:500], "RPS": days[300:600], "CHX": days[300:480]})
+    td3.update({"BN": days[500:600], "NWX": days[300:500], "FXO": days[:500], "WIw": days[450:500], "RPS": days[300:600], "CHX": days[300:500]})
     f3 = _FakeIdentity(hist3); led3 = {}
     for t_, dd in td3.items():
-        memo = {}
-        sg, bd = segments(dd, lambda d, t_=t_, memo=memo: memo.setdefault(d, answer(f3.identity(t_, d))))
-        led3[t_] = (dd, sg, bd)
+        led3[t_] = (dd,) + learned(f3, t_, dd)
     cal3 = {d: i for i, d in enumerate(days)}
     before3, ranges3 = 10.0, {"HC": [(10.4, 9.8)], "SP": [(10.0, 9.9)], "BM": [(10.2, 9.7)], "NW": [(10.3, 9.9)], "EX": [(4.2, 3.9)], "HR": [(10.0 * (1 - 1e-4), 9.6)], "GP": [(10.5, 9.5)], "SC": [(12.4, 11.8)], "FX": [(10.5, 9.5)], "NF": [(10.4, 9.8)], "NO": [(10.4, 9.8)], "WI": [(10.4, 9.8)], "RF": [(10.4, 9.8)], "RP": [(10.4, 9.8)], "CH": [(10.4, 9.8)]}
 
@@ -1082,8 +1257,8 @@ def _selftest():
     chk("ONE COMPANY'S NEW INSTRUMENT IS JOINED AS BEFORE: the same company number, the price x1.2 across it - whole though its first session never traded at the old close", whole("SC") and not traded_through(ranges3["SC"], before3), shape3)
     chk("A CONFIRMED FACT OUTRANKS THE WITNESS: FX's evidence would join, its fact says it continues FXO's line - FX's later piece is FXO's",
         apart("FX") is False and shape3.get("FX@" + days[0]) == [("FX", days[0], days[499])] and of3["FX@" + days[500]] == "FXO@" + days[0], shape3)
-    chk("A SIDE KNOWN BY NO ID OF ANY KIND IS NOT WITNESSED: the session traded through, none missed, but the new line (NF) or the old one (NO) has neither an instrument id nor a company number - cut",
-        apart("NF") and apart("NO"), {k: v for k, v in shape3.items() if k[:2] in ("NF", "NO")})
+    chk("A SIDE THAT NAMES NO ID AND NO NUMBER CUTS NOTHING: none missed, and the new line (NF) or the old one (NO) has a name alone - one record each",
+        whole("NF") and whole("NO"), {k: v for k, v in shape3.items() if k[:2] in ("NF", "NO")})
     chk("A RE-FORMED REGISTRANT JOINS BY ITS NUMBER: the old line known by its company number alone, the new by its instrument id, no other line of either on the far side, the ticker trading through - one record",
         whole("RF"), {k: v for k, v in shape3.items() if k[:2] == "RF"})
     chk("A LINE KNOWN BY ITS NUMBER ALONE CANNOT BE TOLD FROM ITS REGISTRANT'S OTHER LINES: the registrant's preferred RPS trades on after the boundary, so RP's old line is not shown to be RP's - cut, RPS its own",
@@ -1092,6 +1267,38 @@ def _selftest():
         apart("CH"), {k: v for k, v in shape3.items() if k[:2] == "CH"})
     chk("A WHEN-ISSUED LINE IS NOT THE INSTRUMENT LIVING ELSEWHERE: WI's new instrument traded before only as WIw, contracts for shares not yet issued - one record, WIw its own",
         whole("WI") and shape3.get("WIw@" + days[450]) == [("WIw", days[450], days[499])], {k: v for k, v in shape3.items() if k[:2] == "WI"})
+    # ANOTHER TICKER IS READ AS OF THE BOUNDARY, by its answers nearest that day; A LABEL THAT COMES BACK NEVER LEFT
+    def ledger(hist, span):
+        ci_ = {d: i for i, d in enumerate(days)}
+        return {t_: (span[t_],) + segments(span[t_], runs({days[k_]: x_ for k_, x_ in h_.items()}), [], ci_) for t_, h_ in hist.items()}
+    N1, N2, N3 = ({"cik": n_, "name": "Registrant"} for n_ in ("r1", "r2", "r3"))
+    thru = lambda t, a, b: {"missed": 0, "ratio": 1.0, "through": True}
+    ids_of = lambda led_, **k_: sorted(r["id"] for r in records(led_, across=thru, **k_))
+    two = {"RA": days[:600], "RB": days[:600]}
+    was_ = ledger({"RA": {0: N1, 499: N1, 500: N2, 599: N2}, "RB": {0: N1, 100: N1, 110: N3, 599: N3}}, two)
+    still = ledger({"RA": {0: N1, 499: N1, 500: N2, 599: N2}, "RB": {0: N1, 510: N1, 520: N3, 599: N3}}, two)
+    chk("A WITNESS IS READ AS OF THE BOUNDARY: another ticker that carried the old number by an answer of long before, and another since, is no line beside it (BAM beside BN) - one record; one that carries it on the day itself is",
+        [x for x in ids_of(was_) if x[:2] == "RA"] == ["RA@" + days[0]] and [x for x in ids_of(still) if x[:2] == "RA"] == ["RA@" + days[0], "RA@" + days[500]], (ids_of(was_), ids_of(still)))
+    RA_, one_ = {0: N1, 499: N1, 500: N2, 599: N2}, lambda n_: dict(n_, figi="F-RB")
+    beside = {"its number changed long before, its instrument the same": {0: one_(N1), 100: one_(N1), 110: one_(N3), 599: one_(N3)}, "the old number taken only after": {0: one_(N3), 540: one_(N3), 550: one_(N1), 599: one_(N1)},
+              "the new number given up before": {0: one_(N2), 400: one_(N2), 410: one_(N3), 599: one_(N3)}}
+    got_ = {w_: [x for x in ids_of(ledger({"RA": RA_, "RB": h_}, two)) if x[:2] == "RA"] for w_, h_ in beside.items()}
+    chk("...by the other's own nearest answer, where one instrument's number changed while it traded on: before the boundary, after it, either number - none of them is a line beside it on the day", all(x == ["RA@" + days[0]] for x in got_.values()), got_)
+    came_ = lambda shown, span: ids_of(ledger({"CB": {0: N1, 499: N1, 500: N2, **shown, 511: N1, 599: N1}, "CO": {0: N1, 599: N1}, "CP": {0: N2, 599: N2}}, {"CB": span, "CO": days[:600], "CP": days[:600]}))
+    thin = days[:510] + days[511:600]
+    chk("A LABEL THAT COMES BACK NEVER LEFT: a number that changes and changes back is one security though other lines carry both numbers, a session the thin line did not trade changing nothing (CMSpB); "
+        "an absence no answer shows it listed through (NEWTI's notes of 2023 and of 2028, one company's), and it is another", [x for x in came_({510: N2}, thin) if x[:2] == "CB"] == ["CB@" + days[0]] and [x for x in came_({}, thin) if x[:2] == "CB"] == ["CB@" + days[0], "CB@" + days[500], "CB@" + days[511]],
+        (came_({510: N2}, thin), came_({}, thin)))
+    fact_ = {("CB", days[500]): {"ticker": "CB", "first": days[500], "action": "cut", "source": "the rig"}}
+    told_ = ids_of(ledger({"CB": {0: N1, 499: N1, 500: N2, 510: N2, 511: N1, 599: N1}}, {"CB": days[:600]}), fixes=fact_)
+    chk("A CONFIRMED FACT OUTRANKS A LABEL THAT CAME BACK: a cut inside the stretch stays cut, the boundary no fact speaks of is joined", told_ == ["CB@" + days[0], "CB@" + days[500]], told_)
+    O_, V_, Z_ = {"figi": "F-O", "name": "Other"}, {"figi": "F-V", "name": "Volt"}, {"figi": "F-Z", "name": "Volt"}
+    joins_ = lambda h_: sorted([pc["ticker"] for pc in r["pieces"]] for r in records(ledger({"OT": {0: O_, 99: O_}, "VO": h_}, {"OT": days[:100], "VO": days[100:600]}), across=thru))
+    chk("AN ID THE ANSWERS AROUND IT CONTRADICT JOINS NOTHING: another company's id answered for a day between two of the line's own glues no company to it; an id it begins with, changed for good later, joins",
+        joins_({100: V_, 299: V_, 300: O_, 301: V_, 599: V_}) == [["OT"], ["VO"]] and joins_({100: O_, 299: O_, 300: Z_, 599: Z_}) == [["OT", "VO"]], (joins_({100: V_, 299: V_, 300: O_, 301: V_, 599: V_}), joins_({100: O_, 299: O_, 300: Z_, 599: Z_})))
+    late_ = ledger({"LA": {0: {"name": "Larch"}, 299: dict(A, name="Larch")}, "LB": {300: {"name": "Larch"}, 599: dict(A, name="Larch")}}, {"LA": days[:300], "LB": days[300:600]})
+    chk("A PIECE HOLDS EVERY ID ITS ANSWERS GAVE, not its first answer's alone: a rename is joined by an id the source gave later, and the record is what its newest answers say",
+        [[pc["ticker"] for pc in r["pieces"]] for r in records(late_)] == [["LA", "LB"]] and records(late_)[0]["facts"]["figi"] == "F-A", [(r["id"], r["facts"]) for r in records(late_)])
     cut = [(10.1, 10.02), (10.04, 9.97), (9.99, 9.95), (10.0, 9.96)]      # one session cut into four candles; the session's one candle (10.1, 9.95)
     one = [(max(h for h, _l in cut), min(l for _h, l in cut))]
     chk("ONE RULE FOR EVERY CANDLE: a session judged from the session's one candle or from the candles it is cut into gives the same answer at every price - inside, at its high, at its low, a hair outside either end",
@@ -1205,7 +1412,7 @@ def _selftest():
         f.hist["SATS"] = [(days[0], EC), (days[100], {}), (days[182], ST)]
         c0, known_ = f.calls, set(fs.read(root, "SATS")["asked"])
         r2, e2 = sync({"SATS": (gapped, [10.0] * len(gapped))}, f, days[:220], root=root)
-        chk("...and a ticker trading now whose newest stretch the source could not name is asked again at the next pass, the new answer standing, with no other question repeated that had an answer", not e2 and r2["SATS"][1][1]["id"].get("cik") == "1920406" and f.calls - c0 <= 2 + math.ceil(math.log2(len(gapped) - 99)) and not any(d_ in known_ for _t, d_ in f.asked[c0:]) and [b["kind"] for b in r2["SATS"][2]] == ["different"], (f.calls - c0, r2["SATS"]))
+        chk("...and a ticker trading now whose newest stretch the source could not name is asked again at the next pass, the new answer standing, with no other question repeated that had an answer", not e2 and r2["SATS"][1][1]["id"].get("cik") == "1920406" and f.calls - c0 <= 2 + math.ceil(math.log2(len(gapped) - 99)) and not any(d_ in known_ for _t, d_ in f.asked[c0:]) and [b["kind"] for b in r2["SATS"][2]] == ["unlisted"], (f.calls - c0, r2["SATS"]))
     FR = {"figi": "F-SM", "cik": "1375365", "name": "Super Micro"}
     led_, calls_, _ = resolved({"SMCI": [(days[0], FR), (days[50], {}), (days[150], FR)]}, {"SMCI": days[:50] + days[150:200]})
     chk("A GAP THE REFERENCE DOES NOT LIST, THE SAME ID ON BOTH SIDES: one security, off the exchange and back (SMCI), and it asks nothing beyond the walk's two", len(led_["SMCI"][1]) == 1 and led_["SMCI"][2] == [] and calls_ == 2, (led_["SMCI"][1], calls_))
@@ -1215,6 +1422,8 @@ def _selftest():
     chk("ANOTHER ID ACROSS A GAP THE REFERENCE DOES NOT LIST, THE SAME STICKY NUMBER: a new record, never one company's new shares (BCOR's ETF on Blucora's, the price within x1.5 by chance)", [b["kind"] for b in led_["BCOR"][2]] == ["unlisted"], led_["BCOR"][2])
     led_, _c, _r = resolved({"IIVI": [(days[0], IV), (days[50], {}), (days[150], PF)]}, {"IIVI": days[:50] + days[150:200]})
     chk("A GAP THE REFERENCE DOES NOT LIST, NO ID TO PROVE IT, THE SAME COMPANY NUMBER: a new record (II-VI's common and its preferred; the number names a company, and sticks to a ticker: CAPA's ETF answers with its SPAC's)", [b["kind"] for b in led_["IIVI"][2]] == ["unlisted"] and [x["from"] for x in led_["IIVI"][1]] == [days[0], days[150]], led_["IIVI"])
+    led_, _c, _r = resolved({"BACK": [(days[0], D1), (days[50], {}), (days[150], D2), (days[170], D1)]}, {"BACK": days[:50] + days[150:250]})
+    chk("WHAT A GAP'S ANSWERS SHOWED IS PLACED TOO: the first and the newest session name one security, the session after the gap another - where that one ended is asked until its own day", [x["first"] for x in led_["BACK"][2]] == [days[150], days[170]], led_["BACK"][2])
     TH = {"figi": None, "cik": "77", "name": "Thin Warrant"}
     led_, calls_, _r = resolved({"THIN": [(days[0], TH)]}, {"THIN": days[:50] + days[53:90] + days[91:100]})
     chk("A GAP THE TICKER STAYED LISTED THROUGH ends nothing, with or without an id (a halt, a thin name): one segment; one question at each end of a gap, one for a gap of one", len(led_["THIN"][1]) == 1 and led_["THIN"][2] == [] and calls_ == 2 + 2 + 1, (led_["THIN"], calls_))

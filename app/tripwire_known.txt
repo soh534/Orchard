@@ -79,7 +79,7 @@ library/group_line.py                    size-arg          11
 library/groups.py                        size-arg          23
 library/identity.py                      day-key            1
 library/identity.py                      day-list           3
-library/identity.py                      day-word          48
+library/identity.py                      day-word          20
 library/indicators.py                    day-api            1
 library/indicators.py                    day-key            3
 library/indicators.py                    day-word           2
