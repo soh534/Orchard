@@ -51,10 +51,12 @@ and how far the pack was read. (Every frame was listed until then: nine of ten w
 INDEX_BUDGET, and the refresh's pass over every pack read nearly every index from the disk again, every pass.) It is a pure function of the
 pack's bytes up to the end of its last whole frame and of the calendar's sessions settled by the newest ask among them, which it names
 (_calendar_word): under a calendar that says those sessions otherwise the pack is read again. Kept in memory as arrays, bounded by their
-bytes, every pack's at once; and as one raw file of the machine's derived folder (paths.archive_index; a rig's archive: {root}~index), read
-back in one read: the pack is not opened while it is the size and of the moment the file names, else its last frame is checked to be the one
-named and the frames after it are folded on. Written whenever frames were added - never by a frozen instance. The index is derived: a pack
-whose index is missing is read whole at its first ask, that one pack alone.
+bytes, every pack's at once; and for every process after this one, all the packs' of a size in one table of the machine's derived folder (told.py;
+paths.archive_index; a rig's archive: {root}~index): no pack is opened while its folder's word of it stands, else its last frame is checked to be
+the one named and the frames after it are folded on. (Each pack's index was a file of its own until 2027-01-02: a new process opened 24,812 of
+them to learn that nothing had moved, 13 ms each where the virus scanner had not seen them.) Left there by who asks the vendor for what
+the packs lack, never by a read (keep). The index is derived: a
+pack of which nothing is known is read whole at its first ask, that one pack alone.
 
 Run: python candles_archive.py (rigs on a temporary archive)."""
 import contextlib
@@ -65,6 +67,7 @@ import json
 import os
 import struct
 import threading
+import time
 import zlib
 from pathlib import Path
 
@@ -79,6 +82,7 @@ FEED_SIZE = "1m"                                         # the size of the candl
 FEED_LEN = XT.size_of(FEED_SIZE)[0] * XT.size_of(FEED_SIZE)[1].length   # its length (nanoseconds): a reply older than this may lack the feed's next candle
 import fileio
 import paths
+import told
 
 MAGIC = b"OCA1"
 WHOLE_MARKET = ("1day",)   # the sizes Polygon serves for the whole market in one reply (grouped daily): the archive keeps them so, every security's taken from there
@@ -158,97 +162,111 @@ class _Index:
         return sum(int(getattr(self, f).nbytes) for f, _t in _Index.ARRAYS)
 
 
-_IDX_MAGIC = b"OCAIDX02"
-_IDX_HEAD = struct.Struct("<8sqqqqqddqqqq")             # magic, the bytes covered, the pack's moment then (ns), frames, the last one's offset, check and ask, the newest ask, the calendar's word, k0, how many bodies, how many sessions
+_IDX_FORM = "<qqqqddqqqq"                       # the bytes covered, frames, the last one's offset, check and ask, the newest ask, the calendar's word, k0, how many bodies, how many sessions
 
 
-def _index_path(path):
-    """Where a pack's index is kept: the machine's derived folder for the machine's archive, beside a rig's archive for a rig's."""
-    root = path.parent.parent
-    base = paths.archive_index() if root == paths.ARCHIVE else Path(str(root) + "~index")
-    return base / path.parent.name / (path.name[:-5] + ".idx")
+def _packed(ix):
+    """A pack's index as bytes: its numbers, then its arrays end to end, compressed."""
+    return zlib.compress(struct.pack(_IDX_FORM, ix.to, ix.frames, *ix.last, ix.newest, ix.word, ix.k0, len(ix.off), len(ix.held))
+                         + b"".join(np.ascontiguousarray(getattr(ix, f), dtype=t).tobytes() for f, t in _Index.ARRAYS), 1)
 
 
-def _read_index(path, size, mtime):
-    """The index kept for the pack, when it covers no more than the pack holds and, the pack having grown or been written since, the
-    pack's last frame it covers is the one it names; else None."""
+def _unpacked(raw):
+    """_packed()'s inverse."""
+    raw = zlib.decompress(raw)
+    to, frames, off, crc, at, newest, word, k0, bodies_, sessions_ = struct.unpack_from(_IDX_FORM, raw, 0)
+    pos, arrays = struct.calcsize(_IDX_FORM), {}
+    for (f, t), n in zip(_Index.ARRAYS, (bodies_, sessions_, bodies_, sessions_)):
+        arrays[f] = np.frombuffer(raw, dtype=t, count=n, offset=pos)
+        pos += arrays[f].nbytes
+    return _Index(to, frames, (off, crc, at), newest, word, k0, **arrays)
+
+
+_TOLD = {}                                       # str(a size's folder of packs) -> what is known of them (told.Told), this process's one table of it
+
+
+def _told(folder):
+    """WHAT IS KNOWN OF THE PACKS OF A FOLDER, by this process and by those before it (told.py): each one's index, under its folder's word of it,
+    in one table a size: in the machine's derived folder for the machine's archive, beside a rig's archive for a rig's."""
+    t = _TOLD.get(str(folder))
+    if t is None:
+        import kept                                      # the one identity of code; imported here - it stands above this layer
+        home = paths.archive_index() if folder.parent == paths.ARCHIVE else Path(str(folder.parent) + "~index")
+        t = _TOLD.setdefault(str(folder), told.Told(home, folder.name, folder, kept.code_id(_scan, _read_on, _head_at, _is_of, _packed, _unpacked, _Index, _fold, _held_span, _sessions, _calendar_word), _packed, _unpacked))   # one, whichever thread is first
+    return t
+
+
+def keep(root=None):
+    """WHAT THIS PROCESS LEARNED OF THE ARCHIVE'S PACKS, LEFT FOR THE NEXT (told.Told.keep): by who looks for what the packs
+    lack and asks the vendor for it (ingest.sync_candles), never by a read, nor by a frozen instance."""
+    if not XT.frozen():
+        for folder, t in list(_TOLD.items()):
+            if Path(folder).parent == _root(root):
+                t.keep()
+
+
+def _is_of(path, ix):
+    """WHETHER AN INDEX IS OF THE PACK THERE, asked of the pack itself: the last frame it covers is the one it names."""
     try:
-        with fileio.open_read(_index_path(path)) as fh:
-            raw = fh.read()
-        magic, to, at_mt, frames, off, crc, at, newest, word, k0, bodies_, sessions_ = _IDX_HEAD.unpack_from(raw, 0)
-        if magic != _IDX_MAGIC:
-            return None
-        pos, arrays = _IDX_HEAD.size, {}
-        for (f, t), n in zip(_Index.ARRAYS, (bodies_, sessions_, bodies_, sessions_)):
-            arrays[f] = np.frombuffer(raw, dtype=t, count=n, offset=pos)
-            pos += arrays[f].nbytes
-        ix = _Index(to, frames, (off, crc, at), newest, word, k0, **arrays)
+        head, end = _head_at(path, ix.last[0])
     except (OSError, ValueError, struct.error):
-        return None
-    if ix.to > size:
-        return None
-    if (size, mtime) != (ix.to, at_mt) and ix.frames:                    # the pack grew or was written since: the last frame covered must be the one named
-        try:
-            head, end = _head_at(path, off)
-        except (OSError, ValueError, struct.error):
-            return None
-        if float(head.get("asked_at", -1)) != at or int(head.get("crc", -1)) != crc or end != ix.to:
-            return None                                                  # another pack under this name: its index is not this one
-    return ix
-
-
-def _write_index(path, ix, mtime):
-    """The pack's index written beside the archive, its arrays end to end (a frozen instance writes nothing)."""
-    if XT.frozen():
-        return
-    p = _index_path(path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = fileio.tmp_of(p)
-    with open(tmp, "wb") as fh:
-        fh.write(_IDX_HEAD.pack(_IDX_MAGIC, ix.to, int(mtime), ix.frames, *ix.last, ix.newest, ix.word, ix.k0, len(ix.off), len(ix.held)))
-        for f, t in _Index.ARRAYS:
-            fh.write(np.ascontiguousarray(getattr(ix, f), dtype=t).tobytes())
-    fileio.replace(tmp, p)
+        return False
+    return float(head.get("asked_at", -1)) == ix.last[2] and int(head.get("crc", -1)) == ix.last[1] and end == ix.to
 
 
 def _scan(path, cal=None):
-    """THE PACK'S INDEX (_Index) of its whole frames, over the calendar `cal`; a torn tail ends it. Kept in memory and beside the archive
-    (one read); only what was added since is read from the pack."""
+    """THE PACK'S INDEX (_Index) of its whole frames, over the calendar `cal`; a torn tail ends it. Kept in memory, and among what is known of the
+    packs (_told) under the disk's word of it: the pack is not opened while that stands (fileio.under_word). Under another word (it grew, or the
+    system was started again) what was known is checked against its last frame, and only what was added since is read."""
     cal = cal or XT.Calendar.xnys()
     k = str(path)
     try:
         st = os.stat(path)
     except OSError:
         return _Index()
-    size = st.st_size
+    size, word = st.st_size, (st.st_mtime_ns, st.st_size)
     stands = lambda x: x is not None and x.to <= size and (not x.frames or x.word == _calendar_word(cal, x.newest))   # folded over the sessions this calendar says
-    ix = _SCAN.get(k)
-    if not stands(ix):
-        ix = _read_index(path, size, st.st_mtime_ns)
-        if not stands(ix):
-            ix = _Index()
-    pos, found = ix.to, []
-    if pos < size:
-        with fileio.open_read(path) as fh:
-            while pos + _HEAD.size <= size:
-                fh.seek(pos)
-                magic, hl, bl = _HEAD.unpack(fh.read(_HEAD.size))
-                end = pos + _HEAD.size + hl + bl
-                if magic != MAGIC or end > size:
-                    break
-                try:
-                    head = json.loads(fh.read(hl).decode("utf-8"))
-                except ValueError:
-                    break
-                if end == size and zlib.crc32(fh.read(bl)) != head.get("crc"):   # only the last frame can be torn (each was whole when added): its body is checked; every body is checked again when read
-                    break
-                found.append((head, pos))
-                pos = end
-    if found:
-        ix = ix.with_frames(found, pos, cal)
-        _write_index(path, ix, st.st_mtime_ns if pos == size else 0)   # the pack's moment named only when the index covers it whole
-    _SCAN.put(k, ix)
-    return ix
+    ix, known = _SCAN.get(k), _told(path.parent)
+    if stands(ix) and ix.to == size:
+        return ix
+
+    def read():
+        if stands(ix):
+            return _read_on(path, size, ix, cal)
+        was = known.was(path.name)
+        return _read_on(path, size, was if stands(was) and _is_of(path, was) else _Index(), cal)
+    got = fileio.under_word(known, path.name, word, read)
+    if not stands(got):                                   # kept over another calendar: the pack did not move, what its sessions are did
+        known.drop(path.name)
+        got = fileio.under_word(known, path.name, word, read)
+    _SCAN.put(k, got)
+    return got
+
+
+def _read_on(path, size, ix, cal):
+    """The index `ix` followed by the whole frames the pack holds past it, taken in one read: a pack holds some thousand frames, most of them
+    a few hundred bytes, so a read a frame is what a pack never read would cost."""
+    start, found = ix.to, []
+    if start >= size:
+        return ix
+    with fileio.open_read(path) as fh:
+        fh.seek(start)
+        raw = fh.read(size - start)
+    pos = 0
+    while pos + _HEAD.size <= len(raw):
+        magic, hl, bl = _HEAD.unpack_from(raw, pos)
+        body, end = pos + _HEAD.size + hl, pos + _HEAD.size + hl + bl
+        if magic != MAGIC or end > len(raw):
+            break
+        try:
+            head = json.loads(raw[pos + _HEAD.size:body].decode("utf-8"))
+        except ValueError:
+            break
+        if end == len(raw) and zlib.crc32(raw[body:end]) != head.get("crc"):   # only the last frame can be torn (each was whole when added): its body is checked; every body is checked again when read
+            break
+        found.append((head, start + pos))
+        pos = end
+    return ix.with_frames(found, start + pos, cal) if found else ix
 
 
 def _head_at(path, off):
@@ -565,6 +583,232 @@ def scopes(size, root=None):
     return sorted(scope_of(p.name[:-5]) for p in d.glob("s~*.pack"))
 
 
+def _told_selftest(chk):
+    """WHAT FILES SAID, LEFT FOR THE NEXT PROCESS (told.py), on hand tables and on hand packs: when a word is believed, and what a table costs."""
+    import scratch
+    import subprocess
+    import sys
+    d = Path(scratch.folder(prefix="orchard-told-"))
+    T = lambda of="files", code="c": told.Told(d, "t", d / of, code, bytes, bytes)
+    says = lambda t_, name, word: (t_.was(name), word is not None and (t_.get(name) or (None,))[0] == word)   # what it said, and whether it is believed under `word`
+    w = lambda k: (1_000_000_000 * k, 10 + k)
+    one = T()
+    for k in range(3):
+        one["f%d" % k] = w(k), b"v%d" % k
+    early = says(T(), "f0", w(0))
+    one.keep()
+    chk("WHAT A FILE SAID IS KNOWN UNDER ITS FOLDER'S WORD OF IT, AND TO THE NEXT PROCESS ONCE KEPT: another moment, another length or no file is not sure",
+        early == (None, False) and [says(T(), "f0", x) for x in (w(0), (w(0)[0] + 1, 10), (w(0)[0], 11), None)] == [(b"v0", True)] + [(b"v0", False)] * 3 and says(T(), "no", w(0)) == (None, False))
+    T("bare").keep()
+    chk("...a process that learned nothing leaves no table", not T("bare").path.exists())
+    chk("...a table of another folder, or of what other code read, is another table: nothing known, and this one untouched by it", says(T("other"), "f0", w(0)) == says(T(code="d"), "f0", w(0)) == (None, False) and len({T("other").path, T(code="d").path, one.path}) == 3)
+    run_was = told.procs.system_started
+    try:
+        told.procs.system_started = lambda: 1
+        before = says(T(), "f0", w(0))
+        told.procs.system_started = lambda: None
+        mute = T()
+        mute["m"] = w(7), b"m"
+        mute.keep()
+        none_ = [says(T(), n, x) for n, x in (("f0", w(0)), ("m", w(7)))] + [says(mute, "m", w(7))]
+    finally:
+        told.procs.system_started = run_was
+    chk("...a word noted in another run of the system is no word now, and where the system does not say its run none is, one noted there among them", before == (b"v0", False) and none_ == [(b"v0", False), (b"m", False), (b"m", False)] and says(T(), "m", w(7)) == (b"m", False), (before, none_))
+    chk("...the system's run is one number, the same in another process", run_was() is not None and subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import procs; print(procs.system_started())" % str(Path(__file__).resolve().parent)], capture_output=True, text=True).stdout.split() == [str(run_was())])
+    # ONLY EVER ADDED TO
+    size, two, reads, read_was = lambda: one.path.stat().st_size, T(), [], fileio.open_read
+    says(two, "f0", w(0))
+    s0 = size()
+    one["f1"] = w(1), b"v1"
+    one.keep()
+    s1 = size()
+    one["f1"] = w(9), b"new"
+    one.keep()
+    s2 = size()
+    chk("A TABLE COSTS WHAT MOVED: nothing learned writes nothing, one file's word one record at its end", s1 == s0 and s2 - s1 == len(told._record("f1", w(9), one.run, b"new")), (s0, s1, s2))
+
+    def counted(p_, *a):
+        reads.append(str(p_))
+        return read_was(p_, *a)
+    fileio.open_read = counted
+    try:
+        met = [says(two, "f0", w(0)), says(two, "f1", w(9)), says(two, "f1", w(9)), says(two, "f1", w(1))]
+    finally:
+        fileio.open_read = read_was
+    raw = one.path.read_bytes()
+    two["mine"] = w(6), b"mine"
+    two.keep()
+    chk("...read once by a process, at its first ask; what others added since it meets when it keeps, the newest of a name the one that counts", met == [(b"v0", True), (b"v1", False), (b"v1", False), (b"v1", True)] and reads == [] and says(two, "f1", w(9)) == (b"new", True) and says(T(), "mine", w(6)) == (b"mine", True), (met, reads))
+    last = len(told._record("f1", w(9), one.run, b"new"))
+    torn = {}
+    for what, b in {"cut short": raw[:-3], "its last bytes other ones": raw[:-3] + b"???", "zeros after it": raw[:-last] + bytes(last)}.items():
+        one.path.write_bytes(b)
+        t_ = T()
+        was = says(t_, "f1", w(9)), says(t_, "f1", w(1)), says(t_, "f2", w(2))
+        t_["f5"] = w(5), b"v5"
+        t_.keep()
+        torn[what] = (was == ((b"v1", False), (b"v1", True), (b"v2", True)) and says(T(), "f5", w(5)) == (b"v5", True) and says(T(), "f2", w(2)) == (b"v2", True), was)
+    chk("...a record not whole ends the table: what it said is not known, what stands before it is, and what is kept next is read", all(x[0] for x in torn.values()), torn)
+    one.path.write_bytes(b"no table at all" * 9)
+    t_ = T()
+    reads.clear()
+    fileio.open_read = counted
+    try:
+        was = [says(t_, "f%d" % k, w(k)) for k in range(3)][0]
+    finally:
+        fileio.open_read = read_was
+    chk("...and is read once, not at every ask", len(reads) == 1, reads)
+    t_["f0"] = w(0), b"v0"
+    t_.keep()
+    chk("...a file that is no table is nothing known, and is one after the next keeping", was == (None, False) and says(T(), "f0", w(0)) == (b"v0", True))
+    a_, b_ = T(), T()
+    for t_, n in ((a_, "a"), (b_, "b")):
+        t_[n] = w(3), n.encode()
+    a_.keep(), b_.keep()
+    c_, which = T(), one.path.stat().st_ino
+    says(c_, "a", w(3))
+    a_["a2"] = w(4), b"a2"
+    spare, told.SPARE = told.SPARE, -(1 << 40)                 # one of them writes it whole again
+    a_.keep()
+    told.SPARE = spare
+    anew = one.path.stat().st_ino
+    for t_, n in ((b_, "b2"), (c_, "c2"), (a_, "a3")):
+        t_[n] = w(4), n.encode()
+        t_.keep()
+    chk("...one of them having written it whole again, the others add to it and do not write it whole in their turn", which != anew == one.path.stat().st_ino and [says(T(), n, w(4)) for n in ("a2", "b2", "c2", "a3")] == [(n.encode(), True) for n in ("a2", "b2", "c2", "a3")])
+    chk("...two processes keep what each learned: both are known", [says(T(), n, w(3)) for n in "ab"] == [(b"a", True), (b"b", True)] and says(a_, "b", w(3)) == (b"b", True))
+    old, spare = T("gone").path, told.SPARE
+    old.write_bytes(b"x")
+    os.utime(old, (0, 0))
+    lately = T("lately").path
+    lately.write_bytes(b"x")
+    try:
+        told.SPARE, most = 200, 0
+        for k in range(40):
+            a_["a"] = w(3 + k), b"%d" % k
+            a_.keep()
+            most = max(most, size())
+    finally:
+        told.SPARE = spare
+    fresh = T()
+    says(fresh, "a", w(42))
+    b_["b3"] = w(5), b"b3"
+    b_.keep()
+    chk("...once more than half of it is records a newer one took the place of it is written again whole: never past twice what counts and the spare", size() <= most <= 2 * sum(e[3] for e in fresh._known.values()) + 200, most)
+    chk("...every name still known, to a process that read the file before too; a table no program has written for a month went with it, a later one stays", [says(t_, n, x) for t_ in (fresh, b_) for n, x in (("a", w(42)), ("b", w(3)), ("f0", w(0)))] == [(b"39", True), (b"b", True), (b"v0", True)] * 2 and not old.exists() and lately.exists())
+    one.path.unlink()
+    b_["z"] = w(4), b"z"
+    b_.keep()
+    chk("...a table taken away is left again whole by a process that knew it", says(T(), "f0", w(0)) == (b"v0", True) and says(T(), "z", w(4)) == (b"z", True))
+    # THE PACKS: each way one moves while no process watches, met by one just born
+    root = d / "archive"
+    cal = XT.Calendar.xnys()
+    day, later = "2025-03-03", "2025-03-04"
+    at = settled_at(later, cal) // XT.NS + 60
+    rep = lambda scope, c, t, day_=day: {"size": "1minute", "scope": scope, "url": "u", "asked": {"from": day_, "to": day_}, "asked_at": t, "got_at": t,
+                                         "pages": [json.dumps({"results": [{"t": XT.et(day_, "09:30") // 1_000_000, "c": c}]}).encode()]}
+    names = ["A", "B", "C"]
+    for n in names:
+        add(rep(n, 1.5, at), root)
+        add(rep(n, 2.5, at + 1), root)
+    P = {n: path_of("1minute", n, root) for n in names}
+
+    def aged():
+        for p_ in P.values():
+            st_ = os.stat(p_)
+            os.utime(p_, ns=(st_.st_atime_ns, st_.st_mtime_ns - 10 * fileio.TICK))
+
+    taken = {}                                                 # name -> the bytes read of its pack by the last looked()
+
+    def looked():
+        """A process just born looks at every pack and keeps what it learned: (what it says of each, the packs it opened)."""
+        _SCAN.clear(), _TOLD.clear(), taken.clear()
+        opened_ = []
+
+        def counted_(p_, *a):
+            opened_.append(Path(p_))
+            fh, name = read_was(p_, *a), scope_of(Path(p_).stem)
+
+            class Counted:
+                __enter__, __exit__, seek = lambda self: self, lambda self, *_: fh.close(), lambda self, *at_: fh.seek(*at_)
+
+                def read(self, *n):
+                    b_ = fh.read(*n)
+                    taken[name] = taken.get(name, 0) + len(b_)
+                    return b_
+            return Counted()
+        fileio.open_read = counted_
+        try:
+            out = {n: (count("1minute", n, root), held("1minute", n, root), asked("1minute", n, root)) for n in names}
+        finally:
+            fileio.open_read = read_was
+        keep(root)
+        return out, sorted(scope_of(p_.stem) for p_ in opened_ if p_.suffix == ".pack")
+
+    def truth():
+        """What the packs say read whole, nothing known of them."""
+        _SCAN.clear(), _TOLD.clear()
+        t_, hid = _told(P["A"].parent).path, d / "hidden"
+        os.replace(t_, hid)
+        try:
+            return {n: (count("1minute", n, root), held("1minute", n, root), asked("1minute", n, root)) for n in names}
+        finally:
+            os.replace(hid, t_)
+    aged()
+    first, again = looked(), looked()
+    chk("A NEW PROCESS OPENS NO PACK THAT DID NOT MOVE: the first look opens each, the next process's none, the same said of every one", first[1] == names and again == (first[0], []), (first, again))
+    there = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r); import candles_archive as a, fileio\nn, was = [], fileio.open_read\ndef c(p, *k):\n    n.append(str(p).endswith('.pack')); return was(p, *k)\nfileio.open_read = c\n"
+                            "print([a.count('1minute', x, sys.argv[1]) for x in 'ABC'], sum(n), len(n))" % str(Path(__file__).resolve().parent), str(root)], capture_output=True, text=True)
+    chk("...another process, truly: no pack opened, the one table read once", there.stdout.strip() == "[2, 2, 2] 0 1", (there.stdout, there.stderr[-300:]))
+    ways = {}
+    b_raw = P["B"].read_bytes()
+    add(rep("B", 9.5, at + 2, later), root)
+    got, whole = looked(), P["B"].stat().st_size
+    ways["grown, read from where it ended"] = (whole - len(b_raw) <= taken["B"] < whole, (taken, len(b_raw), whole))
+    ways["grown"] = (got[1] and set(got[1]) == {"B"} and got[0]["B"][0] == 3 and got[0] == truth(), got)
+    aged()
+    looked()
+    P["C"].write_bytes(P["C"].read_bytes()[:-5])
+    got = looked()
+    ways["its last frame torn"] = (set(got[1]) == {"C"} and got[0]["C"][0] == 1 and got[0] == truth(), got)
+    fileio.remove(P["C"])
+    got = looked()
+    ways["deleted"] = (got[1] == [] and got[0]["C"] == (0, {}, {}) and got[0]["A"] == first[0]["A"], got)
+    P["C"].write_bytes(P["B"].read_bytes())
+    got = looked()
+    ways["another pack at its name"] = (set(got[1]) == {"C"} and got[0]["C"] == got[0]["B"] and got[0] == truth(), got)
+    chk("...a pack grown, torn, deleted or replaced while no process watched is met by one just born, no other pack opened", all(x[0] for x in ways.values()), ways)
+    p_ = path_of("1minute", "D", root)
+    p_.write_bytes(b_raw[:-5] + b"?????")
+    chk("...a pack never read whose last frame's candles are not the ones its check names ends before it", count("1minute", "D", root) == 1)
+    fileio.remove(p_)
+    # THE SAME MOMENT, THE SAME LENGTH: inside one tick of the disk's clock, and over a power cut
+    P["B"].write_bytes(b_raw)
+    swapped = b_raw.replace(b"%d" % (at + 1), b"%d" % (at + 4)).replace(b"%d" % at, b"%d" % (at + 3))   # the same frames, asked three seconds later
+    same_length = len(swapped) == len(b_raw) and swapped != b_raw
+    now_ = time.time_ns()
+    os.utime(P["B"], ns=(now_, now_))
+    looked()
+    P["B"].write_bytes(swapped)
+    os.utime(P["B"], ns=(now_, now_))
+    got = looked()
+    chk("...a pack written again at the very moment its folder said, its length the same, is met by one just born", same_length and got[0] == truth() and max(got[0]["B"][2].values()) == at + 4, (same_length, got))
+    aged()
+    looked()
+    st_ = os.stat(P["B"])
+    sound = looked()
+    P["B"].write_bytes(b_raw)                                  # what a power cut can leave: the folder's word as it was, the bytes other ones
+    os.utime(P["B"], ns=(st_.st_atime_ns, st_.st_mtime_ns))
+    try:
+        told.procs.system_started = lambda: 1
+        cut = looked()
+        settled = looked()
+    finally:
+        told.procs.system_started = run_was
+    chk("...THE SYSTEM STARTED AGAIN: each pack is asked whether it still is the one known - its last frame, no more of it - and one that is not is read whole; the next process opens none",
+        sound[1] == [] and set(cut[1]) == set(names) and cut[1].count("A") == 1 and cut[0] == truth() and max(cut[0]["B"][2].values()) == at + 1 and settled == (cut[0], []), (sound, cut, settled))
+
+
 def _selftest():
     """A temporary archive; replies built by hand (no network); the calendar's real sessions."""
     import scratch
@@ -685,12 +929,26 @@ def _selftest():
         chk("a scope no file can carry is refused", True)
     chk("case kept in a file name Windows reads without case: DDw and DDW, SACHpA and SACHPA are four files; every name read back",
         len({stem(x).lower() for x in ("DDw", "DDW", "SACHpA", "SACHPA")}) == 4 and all(scope_of(stem(x)) == x for x in ("DDw", "DDW", "SACHpA", "BRK.B", "@market")))
-    # KEPT BESIDE IT, ONE READ (2026-11-01): a process that never scanned the pack reads its index back in one read, the pack unopened
-    # while unchanged; a pack grown since: the frames after the index read; another pack under the name: scanned whole; frozen: none written
+    _told_selftest(chk)
+    # KEPT FOR THE NEXT PROCESS: one that never scanned the pack has its index from the table, the pack unopened while unchanged; a pack grown
+    # since: the frames after the index read; another pack under the name: scanned whole; frozen: none left
     pr = path_of("1minute", "RIG", root)
     says = lambda scope_: (count("1minute", scope_, root), _scan(path_of("1minute", scope_, root)).place.tolist(), held("1minute", scope_, root), asked("1minute", scope_, root))
+
+    def born():                                               # a process just born: nothing of the packs in its memory
+        _SCAN.clear(), _TOLD.clear()
+
+    def stood():                                              # the packs as they stand once a while has passed since they were written
+        for p_ in (root / "1minute").glob("*.pack"):
+            st_ = os.stat(p_)
+            os.utime(p_, ns=(st_.st_atime_ns, st_.st_mtime_ns - 10 * fileio.TICK))
+    stood()
+    born()
     want = says("RIG")
-    _SCAN.clear()
+    tp = _told(pr.parent).path
+    chk("A READ LEAVES NOTHING: no table until what was learned is kept", not tp.exists())
+    keep(root)
+    born()
     opened = []
     open_was = fileio.open_read
 
@@ -702,21 +960,25 @@ def _selftest():
         got = says("RIG")
     finally:
         fileio.open_read = open_was
-    chk("KEPT BESIDE IT, ONE READ: a process that never scanned the pack reads its index back - the same count, bodies, sessions and moments, the index file read once, the pack never opened",
-        got == want and opened == [str(_index_path(pr))], (opened, got, want))
+    chk("KEPT FOR THE NEXT PROCESS: one that never scanned the pack has its index from the one table - the same count, bodies, sessions and moments, the table read once, the pack never opened",
+        got == want and opened == [str(tp)], (opened, got, want))
     add(reply("RIG", d3, d3, [page([bar(d3, "09:31", 12.5)])], after + 400), root)
-    _SCAN.clear()
+    born()
     grown = says("RIG")
-    chk("...a pack grown since its index was written: the frames after it read, the new one among them", grown[0] == want[0] + 1 == len(every(pr)) and grown[2][d3] == grown[0] - 1)
-    ip = _index_path(pr)
+    chk("...a pack grown since its index was kept: the frames after it read, the new one among them", grown[0] == want[0] + 1 == len(every(pr)) and grown[2][d3] == grown[0] - 1)
+    b_was = _scan(pr).nbytes
     add(reply("RIG", d3, d3, [page([bar(d3, "09:31", 12.5)])], after + 500), root)
-    _SCAN.clear()
-    more, bytes_more = says("RIG"), ip.stat().st_size
+    born()
+    more, b_more = says("RIG"), _scan(pr).nbytes
     chk("...grown by a confirmation: counted, no body more, the session's last ask moved and no other's, the index no longer by a byte",
-        more == (grown[0] + 1, grown[1], grown[2], dict(grown[3], **{d3: after + 500})) and bytes_more == _IDX_HEAD.size + 12 * (len(grown[1]) + len(grown[3])), (more, grown, bytes_more))
-    ip.unlink()
-    _SCAN.clear()
-    chk("...the index missing: the pack read whole gives the same, and the index is there again", says("RIG") == more and ip.exists() and ip.stat().st_size == bytes_more)
+        more == (grown[0] + 1, grown[1], grown[2], dict(grown[3], **{d3: after + 500})) and b_more == b_was == 12 * (len(grown[1]) + len(grown[3])), (more, grown, b_more))
+    stood()
+    keep(root)
+    tp.unlink()
+    born()
+    gone = says("RIG")
+    keep(root)
+    chk("...the table missing: the pack read whole gives the same, and the table is there again", gone == more and tp.exists())
 
     class Moved:                                              # a calendar that says one settled session closed an hour later than the reply that holds it was asked
         dates = list(cal.dates)
@@ -725,10 +987,15 @@ def _selftest():
     Moved.closes[cal.index(d3)] += 3600 * XT.NS
     one = {"size": "1minute", "scope": "CAL", "url": "u", "asked": {"from": d2, "to": d3}, "asked_at": after, "got_at": after, "pages": [page([bar(d2, "09:30", 1.0), bar(d3, "09:30", 1.0)])]}
     add(one, root)
+    stood()
+    _SCAN.clear()
     by_cal = [held("1minute", "CAL", root), held("1minute", "CAL", root, Moved)]
     _SCAN.clear()
     by_cal += [held("1minute", "CAL", root), held("1minute", "CAL", root, Moved)]
-    chk("...folded over a calendar that says a settled session otherwise: never read under this one, in memory or from the disk", by_cal == [{d2: 0, d3: 0}, {d2: 0}] * 2, by_cal)
+    keep(root)
+    born()
+    by_cal += [held("1minute", "CAL", root), held("1minute", "CAL", root, Moved)]
+    chk("...folded over a calendar that says a settled session otherwise: never read under this one, in memory or from the disk", by_cal == [{d2: 0, d3: 0}, {d2: 0}] * 3, by_cal)
     # A READ INSIDE still() WAITS FOR AN ADD IN FLIGHT: a frame written and not yet kept by the disk is seen by a plain read, never by one in there
     fsync_was, in_flight, let_go, got_still = os.fsync, threading.Event(), threading.Event(), []
 
@@ -758,17 +1025,19 @@ def _selftest():
         let_go.set()
     chk("A READ INSIDE still() WAITS FOR AN ADD IN FLIGHT: the frame not yet on the disk is seen by a plain read and not counted in there until add is done", plain == 2 and waited and got_still == [(True, 2)], (plain, waited, got_still))
     pr.write_bytes(path_of("1minute", "MANY", root).read_bytes())     # another pack under the name (an archive written again)
-    _SCAN.clear()
+    born()
     chk("...another pack under the same name: the index naming another frame set aside, the pack scanned whole", count("1minute", "RIG", root) == 12)
     was_pin = XT._PINNED
-    ip.unlink()
-    _SCAN.clear()
+    tp.unlink()
+    stood()
+    born()
     try:
         XT._PINNED = str(int(after * 1000))
         n_frozen = count("1minute", "RIG", root)
+        keep(root)
     finally:
         XT._PINNED = was_pin
-    chk("...a frozen instance reads the pack and writes no index", n_frozen == 12 and not ip.exists())
+    chk("...a frozen instance reads the pack and leaves no index", n_frozen == 12 and not tp.exists())
     # THE INDEX IS ARRAYS, BOUNDED BY ITS BYTES (2026-10-31): twelve bytes a body and twelve a session; the sessions held, arrays over the calendar
     ix_m = _scan(path_of("1minute", "MANY", root))
     _k0_m, held_m, asked_m = by_session("1minute", "MANY", root, cal)

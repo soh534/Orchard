@@ -65,7 +65,7 @@ Header: {"size", "scope", "fields", "scales", "null", "rows", "first", "last", "
   read_rows(path, t0, t1)         (the header, the rows in the stretch) of one generation: a write where the file stands is never half seen (_steady, _in_place)
   refresh_market(size)            every security's file of `size` brought up to the whole-market pack (returns its state)
   version(size, scope, t0, t1)    what a read of the stretch is answered from, looked at: the same words, the same rows (no row read)
-  {size}/@said.json               what the last bring-up learned of each file of the size, under its folder's word of it: the next process opens what moved since (_told)
+  {size}/@said~..told             what the last bring-up learned of each file of the size, under its folder's word of it: the next process opens what moved since (_told)
   Look()                          the store as one look finds it: version's words of any number of names, no file opened
   asked(size, scope)              when each session's data was last seen: the moment the archive last asked it, by trading day
   fix_seq() / fixes_since(seq)    THE FIX LOG, until its last reader goes: every write that changes what a file holds of a session, from
@@ -93,6 +93,7 @@ import exchange_time as XT
 import fileio
 import paths
 import polygon_fetch as pf
+import told
 
 MAGIC = b"OCS2"
 HEADER = 4096                                     # bytes: the header is rewritten in place (same length) when rows are appended
@@ -1403,74 +1404,35 @@ def scopes(size, root=None):
     return list(_listed(size, root))
 
 
-_SAID = {}                                        # str(a size's folder) -> [what is known of its files: {scope: (its folder's word of it, what its header and table said then)}, the same as the disk's table holds it] (_told)
+_SAID = {}                                        # str(a size's folder) -> what is known of its files (told.Told), this process's one table of it (_told)
 _COMPARED = ("frames", "src", "src_id", "id")     # what a bring-up compares of a header (_behind_pack, _current)
-_TICK = 1_000_000_000                             # ns: a file written this lately may be written again inside one tick of the disk's clock, its length the same - its word is not yet its own
 
 
-def _system_started():
-    """WHICH RUN OF THE SYSTEM THIS IS: the moment it started as its clock said it then, the clock's corrections since taken out (Windows: BootTime
-    less BootTimeBias), or the run's own id elsewhere; None where the system does not say."""
-    if os.name != "nt":
-        try:
-            return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-        except OSError:
-            return None
-    import ctypes
-    got = (ctypes.c_longlong * 6)()                          # SYSTEM_TIMEOFDAY_INFORMATION: BootTime, CurrentTime, TimeZoneBias, TimeZoneId, BootTimeBias, SleepTimeBias
-    return int(got[0] - got[4]) if ctypes.WinDLL("ntdll").NtQuerySystemInformation(3, got, ctypes.sizeof(got), None) == 0 else None
-
-
-def _said_under(size, root):
-    """WHAT A TABLE OF A SIZE'S FILES IS TRUE UNDER: the folder it speaks of, the code that reads a file's header and table, and the run of the
-    system - a file is written without waiting for the disk, so after a power cut its folder may say the one and its bytes be another: what was
-    read before the system started again is not known."""
+def _said_code():
+    """The identity of the code that reads what _said keeps."""
     import kept                                              # the one identity of code; imported here - it reads this store
-    return [str((_root(root) / size).resolve()), kept.code_id(_said, _table_at, _steady, _head_at, _bound, _generation, _file_version, _listed), _system_started()]
+    return kept.code_id(_said, _told, _table_at, _steady, _head_at, _bound, _generation, _file_version, _listed)
 
 
 def _told(size, root):
-    """WHAT IS KNOWN OF A SIZE'S FILES, {scope: (its folder's word, what it said)}: this process's, begun at its first look from the table the bring-up
-    before it left beside them ({size}/@said.json, _keep_told). A table that is not there, cannot be read, or was made under anything else
-    (_said_under) is nothing known: every file is opened."""
-    d = str(_root(root) / size)
-    if d not in _SAID:
-        known, under = {}, _said_under(size, root)
-        try:
-            got = fileio.read_json(_root(root) / size / "@said.json")
-            if None not in under and got["under"] == under:
-                known = {scope: ((at, length), (h, bound)) for scope, (at, length, h, bound) in got["files"].items()}
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            known = {}
-        _SAID[d] = [known, dict(known)]
-    return _SAID[d][0]
-
-
-def _keep_told(size, root, listed):
-    """What is known of the files `listed` left beside them for the next process, by the bring-up alone and only where it is not what the table there
-    holds: the file written whole (fileio), one a size."""
-    known = _told(size, root)
-    now = {scope: known[scope] for scope in listed if scope in known}
-    if now != _SAID[str(_root(root) / size)][1]:
-        fileio.write_json(_root(root) / size / "@said.json", {"under": _said_under(size, root), "files": {scope: [*word, *said] for scope, (word, said) in now.items()}}, separators=(",", ":"))
-        _SAID[str(_root(root) / size)] = [now, dict(now)]
+    """WHAT IS KNOWN OF A SIZE'S FILES, by this process and by those before it (told.py): what each one's header and table said (_said), under its
+    folder's word of it, in a table beside them ({size}/@said~..told) that the bring-up alone leaves."""
+    d = _root(root) / size
+    if str(d) not in _SAID:
+        _SAID[str(d)] = told.Told(d, "@said", d, _said_code(), lambda said: json.dumps(said, separators=(",", ":")).encode("utf-8"), lambda raw: tuple(json.loads(raw)))
+    return _SAID[str(d)]
 
 
 def _said(size, scope, root, listed):
     """WHAT A FILE'S HEADER AND TABLE SAY (_table_at, the table bound and unread; of the header what is compared), THE FILE OPENED ONLY WHEN ITS
     FOLDER SAYS IT IS ANOTHER THAN THE ONE LAST OPENED, by this process or one before it (`listed`: _listed's word, taken before; _told). Kept
     under what was looked at, so no writer has to say that it wrote. The folder's word is the part of a file's version (_file_version)
-    that can be read without opening it: the generation cannot, and _TICK stands in for it."""
-    known, word = _told(size, root), listed.get(scope)
-    hit = known.get(scope)
-    if hit is not None and hit[0] == word:
-        return hit[1]
-    at = time.time_ns()
-    h, bound = _table_at(path_of(size, scope, root), False)
-    said = (None if h is None else {k: h[k] for k in _COMPARED if k in h}), bound
-    if word is not None and at - word[0] > _TICK:
-        known[scope] = (word, said)
-    return said
+    that can be read without opening it: the generation cannot, and fileio.TICK stands in for it."""
+    def read():
+        h, bound = _table_at(path_of(size, scope, root), False)
+        return (None if h is None else {k: h[k] for k in _COMPARED if k in h}), bound
+    word = listed.get(scope)
+    return read() if word is None else fileio.under_word(_told(size, root), scope, word, read)   # no file when its folder was listed: nothing to keep under
 
 
 def _start_at(fh, k):
@@ -1593,7 +1555,7 @@ class _BeingWritten(Exception):
 class Look:
     """THE STORE AS ONE LOOK FINDS IT: what reads of any number of names are answered from (version), each fact found once and no file opened - a
     file by its folder's word (_listed), the whole folder in one listing. The folder's word is the part of a file's version that can be read
-    without opening it (_said's rule): a file written within the last _TICK may be written again inside one tick of the disk's clock, its
+    without opening it (_said's rule): a file written within the last fileio.TICK may be written again inside one tick of the disk's clock, its
     length the same, so its word here carries the look's own moment and equals no other look's. What is written after a look is the next
     look's to find, so a look is made for one piece of work and let go: what is kept under its words was read after they were found."""
 
@@ -1610,7 +1572,7 @@ class Look:
     def file(self, size, scope):
         """The word of a name's file of `size`, None where there is none."""
         word = self.once(("files", size), lambda: _listed(size, self.root)).get(scope)
-        return word if word is None or self.at - word[0] > _TICK else word + (self.at,)
+        return word if word is None or self.at - word[0] > fileio.TICK else word + (self.at,)
 
     def source(self, size):
         """The published size a file of `size` is made of: itself, or the one it is built from."""
@@ -1837,10 +1799,10 @@ def bring_up(log=print, arch=None, root=None, asked=()):
             t_said = time.time()
             log("the store: %s (%.0f s)" % (done, time.time() - t0))
 
-    def keep(size, files):
+    def keep(size):
         """What was learned of a size's files left for the next process, size by size: a pass stopped part done leaves the sizes it finished."""
         try:
-            _keep_told(size, root, files)
+            _told(size, root).keep()
         except Exception as ex:
             failed(size, "@said", ex)
     done["tails"] = take_down_tails(arch, root, failed)       # first, by looking at the tails: the log told before the files are brought up
@@ -1853,14 +1815,13 @@ def bring_up(log=print, arch=None, root=None, asked=()):
             return h is None or bound is None or (not mk and _behind_pack(h, _pack(size, scope, arch, root)))
         for scope in files:
             up(size, scope, "files", behind)
-        keep(size, files)
+        keep(size)
     for size in kept_sizes(root, arch):
         src = source_of(size, None, arch)
         files, sources = _listed(size, root), _listed(src, root)   # the sources as they stand now: an earlier size's bring-up may have written one
         for scope in files:
             up(size, scope, "kept", lambda: not _current(*_said(size, scope, root, files), src, *_said(src, scope, root, sources)))
-        keep(size, files)
-        keep(src, sources)
+        keep(size)
     wanted = {}
     for size, scope in asked:
         wanted.setdefault(size, []).append(scope)
@@ -2009,10 +1970,10 @@ def _holder_selftest(chk):
 
 
 def rig_aged(root):
-    """A rig's store files under `root` as they stand once a while has passed since they were written: a file just written has no word of its own yet (_TICK)."""
+    """A rig's store files under `root` as they stand once a while has passed since they were written: a file just written has no word of its own yet (fileio.TICK)."""
     for p_ in Path(root).rglob("s~*.bin"):
         st = os.stat(p_)
-        os.utime(p_, ns=(st.st_atime_ns, st.st_mtime_ns - 10 * _TICK))
+        os.utime(p_, ns=(st.st_atime_ns, st.st_mtime_ns - 10 * fileio.TICK))
 
 
 def _pass_selftest(chk):
@@ -2058,7 +2019,7 @@ def _pass_selftest(chk):
 
     def born():
         """passed() with nothing in this process's memory of the store or the archive: what a process just born knows, without its two seconds of making the calendar."""
-        for memory in (_SAID, _HEADS, _SIZES, _KEPT, _MARKET, _TAILS, _LACKS, _BEHIND, _MSTATE, arc._SCAN):
+        for memory in (_SAID, _HEADS, _SIZES, _KEPT, _MARKET, _TAILS, _LACKS, _BEHIND, _MSTATE, arc._SCAN, arc._TOLD):
             memory.clear()
         return passed()
 
@@ -2144,30 +2105,64 @@ def _pass_selftest(chk):
     elsewhere(flip + "\nimport os; os.utime(sys.argv[1], ns=(int(sys.argv[2]), int(sys.argv[2])))", p_, now_)
     same, did = _listed(src, S)["B"] == was, born()
     chk("...a file written again at the very moment its folder told the process before, its length the same, is met by one just born", same and did[0] == dict(none, files=1) and _table_at(p_)[1] is not None, (same, did))
-    # A TABLE OF WHAT IS KNOWN THAT MAY NOT BE BELIEVED IS NOTHING KNOWN: every file of its size opened, and it is made again
+    # WHAT IS KNOWN THAT MAY NOT BE BELIEVED IS NOTHING KNOWN: every file of its size opened, and it is known again
     aged()
     passed(), passed()
-    t_ = S / src / "@said.json"
-    sound = json.loads(t_.read_text())
-    lies = {n: [*x[:2], None, None] for n, x in sound["files"].items()}      # what every file said, told wrong: believed, each would be made again
-    under = lambda k, v: json.dumps({"under": [v if i == k else u for i, u in enumerate(sound["under"])], "files": lies})
-    told = {}
-    for what, text in {"torn": json.dumps(sound)[:-40], "empty": "", "of another shape": json.dumps({"under": sound["under"], "files": {"A": 1}}), "another folder's": under(0, str(S / "other")), "other code's": under(1, "0" * 32), "another run of the system's": under(2, 1), "no run of the system named": under(2, None)}.items():
-        t_.write_text(text)
+    t_, run_was = _told(src, S).path, told.procs.system_started
+    lie = None, None                                          # what every file said, told wrong: believed, each would be brought up again
+
+    def lied(of=S / src, code=None, run=run_was):
+        """A table that says it, for the files of `of`, read by `code`, in `run` of the system; the sound one taken away."""
+        t_.unlink(missing_ok=True)
+        told.procs.system_started = run
+        try:
+            x = told.Told(S / src, "@said", of, code or _said_code(), _told(src, S).pack, _told(src, S).unpack)
+        finally:
+            told.procs.system_started = run_was
+        for n, word in _listed(src, S).items():
+            x[n] = word, lie
+        x.keep()
+        return x.path
+    whole_look = (none, ["%s %s" % (src, n) for n in names])
+    mute, seen = lambda: None, {}
+    for what, kw in {"another folder's": {"of": S / "other"}, "other code's": {"code": "0" * 32}, "another run of the system's": {"run": lambda: 1}, "of a system that did not say its run": {"run": mute}}.items():
+        at_path = lied(**kw)
         did = another() if what == "other code's" else born()
-        told[what] = (did == (none, ["%s %s" % (src, n) for n in names]) and json.loads(t_.read_text()) == sound, did)
+        seen[what] = (did == whole_look and born() == (none, []), did)
+        if at_path != t_:
+            at_path.unlink()
+    lied(run=mute)
+    told.procs.system_started = mute
+    try:
+        did = born(), born()
+    finally:
+        told.procs.system_started = run_was
+    seen["this system not saying its run"] = ([x[0] for x in did] == [none, none] and [[y for y in x[1] if y.startswith(src + " ")] for x in did] == [whole_look[1]] * 2, did)
+    born()
     t_.unlink()
     did = born()
-    told["missing"] = (did == (none, ["%s %s" % (src, n) for n in names]) and json.loads(t_.read_text()) == sound, did)
-    chk("...a table of what is known that is torn, missing, another folder's, other code's or of another run of the system is nothing known: that size's files are opened, and it is made again", len(told) == 8 and all(x[0] for x in told.values()), told)
-    t_.write_text(json.dumps(dict(sound, files=lies)))
+    seen["missing"] = (did == whole_look and t_.exists(), did)
+    t_.write_bytes(b"?" + t_.read_bytes()[1:])
+    did = born()
+    seen["torn"] = (did == whole_look and born() == (none, []), did)
+    chk("...what is known that is torn, missing, another folder's, other code's, of another run of the system or of one that did not say which it was is nothing known: that size's files are opened, and it is known again", len(seen) == 7 and all(x[0] for x in seen.values()), seen)
+    lied()
     did = born()
     chk("...the rig's own check: the same words under the right name are believed", did[0]["files"] == len(names) and did[0]["failed"] == 0, did)
     t_.unlink()
     born()
-    at_ = {z: os.stat(S / z / "@said.json").st_mtime_ns for z in every + [whole]}
+    at_ = {z: os.stat(_told(z, S).path).st_mtime_ns for z in every + [whole]}
     passed(), born()
-    chk("...a pass that learned nothing writes no table", at_ == {z: os.stat(S / z / "@said.json").st_mtime_ns for z in every + [whole]}, at_)
+    chk("...a pass that learned nothing writes no table", at_ == {z: os.stat(_told(z, S).path).st_mtime_ns for z in every + [whole]}, at_)
+    # THE PACKS ARE THE ARCHIVE'S TO KNOW (candles_archive.keep): what it left, the store's pass asks there
+    arc.keep(A)
+    packs, open_was = [], fileio.open_read
+    fileio.open_read = lambda p_, *a: (packs.append(Path(p_).suffix), open_was(p_, *a))[1]
+    try:
+        born()
+    finally:
+        fileio.open_read = open_was
+    chk("...no pack is opened either, once the archive's own pass left what it learned of them: a table a size and one of the packs, read once each", ".pack" not in packs and packs.count(".told") == len(every) + 1 + 1, packs)
     # A TABLE THAT CANNOT BE WRITTEN: that failure said, the files brought up all the same
     t_.unlink()
     t_.mkdir()

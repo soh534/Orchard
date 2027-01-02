@@ -26,6 +26,7 @@ nothing outside this module can: every fact below takes or gives a Proc, carried
                        the gate's suite, killed at the cap, left its servers in the worktree folder, and the next gate could not make its
                        worktree); A PROCESS STOPPED IS STOPPED WHOLE: judged by its whole tree, never its root
   head(root)           the checkout's HEAD commit, or None where git is not at hand
+  system_started()     which run of the system this is: a number that stands until it starts again, None where the system does not say
   free_memory()        what the machine can still hold now, in bytes: the least of its free physical memory and its free commit
   peak_private(p)      the most private memory the process has held, in bytes (its peak commit), only while it is that process; None otherwise
   held(procs)          the private memory those processes hold now, in bytes, summed - held(tree(p)) is what a process holds WHOLE
@@ -409,6 +410,19 @@ def program(p):
         return buf.value or None
     finally:
         k.CloseHandle(wintypes.HANDLE(h))
+
+
+def system_started():
+    """WHICH RUN OF THE SYSTEM THIS IS, as a number: the moment it started as its clock said it then, the clock's corrections since taken out
+    (Windows: BootTime less BootTimeBias), or the run's own id elsewhere; None where the system does not say."""
+    if os.name != "nt":
+        try:
+            with open("/proc/sys/kernel/random/boot_id") as fh:
+                return int(fh.read().strip().replace("-", "")[:15], 16)
+        except (OSError, ValueError):
+            return None
+    got = (ctypes.c_longlong * 6)()                               # SYSTEM_TIMEOFDAY_INFORMATION: BootTime, CurrentTime, TimeZoneBias, TimeZoneId, BootTimeBias, SleepTimeBias
+    return int(got[0] - got[4]) if ctypes.WinDLL("ntdll").NtQuerySystemInformation(3, got, ctypes.sizeof(got), None) == 0 else None
 
 
 def free_memory():

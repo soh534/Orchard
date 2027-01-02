@@ -789,6 +789,10 @@ def sync_candles(size, stretches, progress=None, arch=None, fetch=None, budget=C
     arch = Path(arch) if arch is not None else ARCHIVE
     work = candle_work(size, stretches, arch, now_t, now_s=now_s, kinds=kinds)
     rep = {"size": size, "work": len(work), "asked": 0, "kept": 0, "errors": [], "aborted": False, "budget_spent": False}
+    try:
+        arc.keep(arch)                                                      # the packs of these stretches were looked at: what was learned is left for the next process
+    except Exception as e:                                                  # no ask waits for it: said, and left by the next pass
+        rep["errors"].append("what is known of the packs was not kept: %s: %s" % (type(e).__name__, str(e)[:120]))
     phase = "months of %s candles" % XT.words(XT.size_named(*pf.SIZES[size]))
     if progress is not None and work:
         progress(0, len(work), phase)
@@ -1201,6 +1205,30 @@ def _selftest():
         rep = sync_candles("1minute", stretches, arch=arch2, fetch=fk)
         if [c for c in fk.calls if c[0] == "candles"] or rep["work"] != 0:
             fails.append("a second pass asked for candles the archive holds")
+        # THE PASS THAT LOOKS AT EVERY PACK LEAVES WHAT IT LEARNED: a process just born opens no pack to find there is nothing to ask; a table that
+        # cannot be written is said, and the asks are made
+        opened_l, open_l = [], fileio.open_read
+        for p_ in (arch2 / rep["size"]).glob("*.pack"):
+            st_ = os.stat(p_)
+            os.utime(p_, ns=(st_.st_atime_ns, st_.st_mtime_ns - 10 * fileio.TICK))
+        arc._SCAN.clear(), arc._TOLD.clear()
+        sync_candles(rep["size"], stretches, arch=arch2, fetch=fk)
+        arc._SCAN.clear(), arc._TOLD.clear()
+        fileio.open_read = lambda p_, *a: (opened_l.append(Path(p_).suffix), open_l(p_, *a))[1]
+        try:
+            rep = sync_candles(rep["size"], stretches, arch=arch2, fetch=fk)
+        finally:
+            fileio.open_read = open_l
+        if opened_l != [".told"] or rep["work"] != 0:
+            fails.append(f"a process just born opened files to learn that no pack had moved: {opened_l}")
+        keep_was, arc.keep = arc.keep, lambda root=None: (_ for _ in ()).throw(OSError("no room"))
+        fk.calls.clear()
+        try:
+            rep = sync_candles(rep["size"], [("KEP", S[3], S[5])], arch=arch2, fetch=fk)
+        finally:
+            arc.keep = keep_was
+        if rep["kept"] != 1 or not any("no room" in e for e in rep["errors"]):
+            fails.append(f"what is known of the packs could not be kept: the asks are made and it is said ({rep})")
         cal_l = XT.Calendar.xnys()
         mid = cal_l.open(S2[-1]) // XT.NS + 3600                          # asked (epoch seconds) an hour into the last session
         fk.asked_at = mid
