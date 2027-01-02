@@ -4,10 +4,10 @@ suite in the gate): a VERIFY instance of the app server on a spare port - its ow
 no data worker - and Playwright's Chromium at 1600 x 1000 on /?selftest=1 (app/selftest.js drives the real controls). The suite's
 own record is read back: one line per step, the exit code the verdict.
 
-  python app/suite.py                      a check before a push: its server on a port the system gives, its state its own (under .local/verify,
+  python app/suite.py --run                a check before a push: its server on a port the system gives, its state its own (under .local/verify,
                                            named by its process, removed with its server or by a later run once that process
                                            has ended: own_state), the machine's price data
-  python app/suite.py --port 8805          the gate's run, on the gate's own port (the supervisor sets ORCHARD_LOCAL
+  python app/suite.py --run --port 8805    the gate's run, on the gate's own port (the supervisor sets ORCHARD_LOCAL
                                            to the live data and ORCHARD_STATE to its suites' own, where their logs are kept across gates; the
                                            minute store locks its writes across processes)
 THE SUITE TESTS ONLY THE SERVER IT STARTS (2026-10-02, after a red gate): a server already there would answer the readiness check in its
@@ -22,7 +22,8 @@ THE SUITE STANDS ON THE FROZEN WORLD (2026-10-31): its server is a proving insta
 end of the world's last candle, every read cut there, nothing asked of the archive or a feed, its kept derivations in the proving home -
 and the page reads its now from it (instanceNow: the instance's now, standing at that moment). Nothing it reads changes under it and nothing of the live
 server's is held: it waits for nothing, warms nothing from the feed, and runs beside a live session.
-  options: --port N (default: a port the system gives; the gate's own, 8805)  --keep (leave the server and its state up afterwards)
+  a word it does not know, or none, is refused with the words it knows, and nothing is started (MODES, modes.py)
+  options of --run: --port N (default: a port the system gives; the gate's own, 8805)  --keep (leave the server and its state up afterwards)
            --only "<a>||<b>" (the steps whose name holds any of the parts)
            --timeout S (the suite's budget, default its cap: suite_cap)
 EVERY RUN KEEPS ITS LOGS (2026-11-04: language met two once-reds and could hand over nothing but the step's note, the suite logging only wire failures and the next run taking the server's log with it; a once-red without its log never gets a mechanism): each run's result, every line it said, and its server's whole log with the wire lines among them, under one name in the suite's own state's logs/suite (paths.STATE: the supervisor gives the gate's and the nightly's one folder of its own, suite_state): <moment>-<code>.result.txt and .server.log, the gate's and the nightly's as any other. The last RUNS_KEPT runs stay.
@@ -52,9 +53,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "library"))   # THE one hop: app -> library (the key step and the warm-up both import from it)
+import modes  # noqa: E402
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 import scratch  # noqa: E402
 KNOWN = HERE / "suite_known.txt"
+MODES = {"--run": {"--port": int, "--only": str, "--timeout": int, "--keep": None}, "--selftest": {}}   # every word this program knows (modes.py)
 SUITE_UNMEASURED = 3600                                  # seconds: the budget of a machine whose nightly has not finished a whole suite yet
 RUNS_KEPT = 64                                           # the runs whose logs stay: a day and more of gates, the suites beside them and the nightly
 
@@ -610,16 +613,30 @@ def _selftest():
         print(("PASS " if worded else "FAIL ") + "THE RUN'S VERDICT, ITS EXIT AND ITS LINE FROM ONE FUNCTION: ok with nothing failed (a step in quarantine alone stays ok), not ok with a failed step or a warm-up ask that answered an error, which the line names; the line says ALL PASS only when ok with nothing in quarantine", list(zip(oks_, lines_)))
         real = quarantine()
         print(("PASS " if all(q["owner"] and q["why"] for q in real) else "FAIL ") + "the list as it stands reads: %d in quarantine" % len(real))
-        ok = ok and in_force and len(last[0]) == 1 and not last[1] and all(refused) and worded
+        machine = Path(scratch.folder("orchard-suite-words-"))
+        of_it = dict(os.environ, **{"ORCHARD_" + d.upper(): str(machine / d) for d in ("local", "state", "computer", "data")})   # a run it did not refuse would stand on this, and leave its log there
+        worded_all = True
+        for words in (["--help"], ["--only", "a step"], [], ["--run", "--prot", "1"]):
+            r = subprocess.run([sys.executable, str(Path(__file__).resolve()), *words], capture_output=True, text=True, timeout=120, env=of_it)
+            made_ = [p_.name for p_ in machine.rglob("*") if p_.is_file()]
+            good = r.returncode == 2 and not r.stdout and "refused, nothing started" in r.stderr and "--run [--port N] [--only X]" in r.stderr and not made_
+            worded_all &= good
+            print(("PASS " if good else "FAIL ") + "asked %s the suite refuses, says the words it knows, and starts nothing" % (" ".join(words) or "nothing") + ("" if good else "  %s" % ((r.returncode, r.stdout[-300:], r.stderr[-300:], made_),)))
+        taken = socket.socket()
+        taken.bind(("127.0.0.1", 0))
+        taken.listen(1)
+        at_ = taken.getsockname()[1]
+        r = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--run", "--port", str(at_), "--only", "a step || another", "--timeout", "60", "--keep"], capture_output=True, text=True, timeout=120, env=of_it)
+        taken.close()
+        reached = r.returncode == 1 and "FAIL port %d is held by" % at_ in r.stdout and not r.stderr
+        print(("PASS " if reached else "FAIL ") + "...and the gate's own words reach the run: asked a port another holds, with every option, it says so and starts nothing" + ("" if reached else "  %s" % ((r.returncode, r.stdout[-300:], r.stderr[-300:]),)))
+        ok = ok and in_force and len(last[0]) == 1 and not last[1] and all(refused) and worded and worded_all and reached
     print("RESULT:", "ALL PASS" if ok else "FAIL")
     return ok
 
 
 if __name__ == "__main__":
-    a = sys.argv
-    if "--selftest" in a:
+    _mode, _opt = modes.asked(sys.argv[1:], MODES, "app/suite.py")
+    if _mode == "--selftest":
         sys.exit(0 if _selftest() else 1)
-    port = int(a[a.index("--port") + 1]) if "--port" in a else None
-    tmo = int(a[a.index("--timeout") + 1]) if "--timeout" in a else None
-    only = a[a.index("--only") + 1] if "--only" in a else None
-    sys.exit(0 if run(port=port, keep="--keep" in a, timeout=tmo, only=only) else 1)
+    sys.exit(0 if run(**{k[2:]: v for k, v in _opt.items()}) else 1)

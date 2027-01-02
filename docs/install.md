@@ -167,7 +167,7 @@ How a change is proven here:
 1. **A rig.** Most modules test themselves when run as a script, on made-up data in a folder of their own:
    `.venv\Scripts\python.exe library\settings.py`, `.venv\Scripts\python.exe app\provision.py --selftest`. Each ends with a line
    `RESULT: ALL PASS` or the failures. The full list is `GATE_RIGS` in [`app/supervisor.py`](../app/supervisor.py).
-2. **The suite.** `.venv\Scripts\python.exe app\suite.py --only "a||b"` starts its own server on a frozen copy of the machine's data
+2. **The suite.** `.venv\Scripts\python.exe app\suite.py --run --only "a||b"` starts its own server on a frozen copy of the machine's data
    and drives the real page in a headless browser, running only the steps whose names hold `a` or `b`. It needs the data the first
    launch downloads.
 3. **The gate.** With `UPDATES_FROM` set, push to the remote's `candidate` branch or a `queue/<name>` branch. Each commit names the

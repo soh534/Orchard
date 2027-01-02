@@ -21,6 +21,8 @@ Incident registry -> check:
   a cold start: build read a missing session (2026-08-18) -> store (the day store is complete)
 
 Exit code 1 on any FAIL. Writes paths.STATE / data_audit.json for /datastatus surfacing.
+
+Run: python audit_data.py --run (the audit of the data this process stands on); --selftest (what its command line refuses).
 """
 
 import json
@@ -28,11 +30,13 @@ import sys
 from pathlib import Path
 
 import fileio
+import modes
 import paths
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+MODES = {"--run": {}, "--selftest": {}}                     # every word this program knows (modes.py)
 
 
 def out():
@@ -198,7 +202,25 @@ def run():
     return fails, warns, lines
 
 
+def _selftest():
+    """Its command line, asked for real on a machine of the rig's own (rig_runs.hand_machine): no audit of the machine's data can come of it."""
+    import subprocess
+    import rig_runs
+    home = rig_runs.hand_machine("library/audit_data.py", "--selftest")
+    ok = True
+    for words in (["--help"], ["anything"], [], ["--run", "--selftest"]):
+        r = subprocess.run([sys.executable, str(Path(__file__).resolve()), *words], capture_output=True, text=True, timeout=120)
+        made = [p.relative_to(home).as_posix() for p in home.rglob("*") if p.is_file()]
+        good = r.returncode == 2 and not r.stdout and "refused, nothing started" in r.stderr and "--run" in r.stderr.split("The words it knows:")[-1] and not made
+        ok &= good
+        print(("PASS " if good else "FAIL ") + "asked %s the audit refuses, says the words it knows, and reads and writes nothing" % (" ".join(words) or "nothing") + ("" if good else "  %s" % ((r.returncode, r.stdout[-300:], r.stderr[-300:], made),)))
+    print("RESULT:", "ALL PASS" if ok else "FAIL")
+    return ok
+
+
 def main():
+    if modes.asked(sys.argv[1:], MODES, "library/audit_data.py")[0] == "--selftest":
+        sys.exit(0 if _selftest() else 1)
     print("data audit:")
     fails, warns, _ = run()
     print(f"audit: {fails} FAIL, {warns} WARN")
