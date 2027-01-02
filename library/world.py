@@ -18,7 +18,7 @@ without a date - today's: name, type, SIC, CIK, GICS, shares, the latest TTM EPS
   market cap is NOT a field (shares x close, computed where it is read); the display sector is derived at load (dataset_meta.display_sector).
 Built from the identity ledger brought current over every ticker's priced sessions in the candle store (the whole-market read:
 candle_store.read_ints by scope - before a security exists, only tickers do), the split feed, the index's change list and the fact
-caches; written atomically; rebuilt when any of them moved past it (stale).
+caches; written atomically, and beside them what they were built from (reads_path): built again when one of those is not what it was (stale).
 
 THE MATRIX OF A SET AT A SIZE ({size}/{set}.json naming its cube, {set}~<built>.bin): names x THE SLOTS OF THE ONE CUT over the set's stretch, each cell what the one
 accessor returns (candles.rows: real units, every known split applied by moment, NaN where there is no candle) - built name by name
@@ -136,7 +136,7 @@ def _facts_roots():
     import identity as idn
     import sp500_universe as spu
     import index_list as ixl
-    return (build_facts, _priced, _across, _earn_moments, _said, idn, spu, ixl)
+    return (build_facts, _priced, _across, _earn_moments, _said, _spans, _write_facts, _reads, _sources, _words, idn, spu, ixl)   # what the facts say, and the form in which they name what they were built from
 
 
 def _cube_code():
@@ -147,6 +147,11 @@ def _cube_code():
 
 def facts_path():
     return location() / "facts.json"
+
+
+def reads_path():
+    """WHAT THE NEWEST FACTS WERE BUILT FROM, beside them: {facts: the stamp of the facts it speaks of, read: _reads as the build found it}."""
+    return location() / "facts.read"
 
 
 def facts_file(built):
@@ -529,33 +534,43 @@ def restating(json_p):
 
 
 # ---------------------------------------------------------------- the facts ---------------------------------------------------------
+PRICED = ("h", "l", "c")                                  # WHAT THE FACTS READ OF A SESSION'S CANDLE: its close and what it traded through. _priced takes these columns and no other, and stale() asks the store of these alone
+
+
+def _spans(sessions):
+    """Each session's trading day as moments: (where it begins, where it ends)."""
+    return XT.stretches(XT.Calendar.xnys(), [(d, d) for d in sessions])
+
+
 def _priced(sessions, root, log, holds=lambda *names: True):
     """Every ticker's priced sessions in the candle store (the whole-market read, by scope): {ticker (dash form): (session indexes, closes
     $)} - what the identity ledger is asked over, and the split guard's evidence - and beside it {ticker: (highs $, lows $)} on the same
-    sessions: what each session traded through, the witness of a position carried across a boundary (identity.carried_on). The store's files
+    sessions: what each session traded through, the witness of a position carried across a boundary (identity.carried_on) - and the sessions as
+    the store held them before the first was read ({session: the frame it was taken in from}: candle_store.market_state). The store's files
     brought up to the archive's pack first where this process writes the store (holds: paths.holds); where it does not, files short of the
     pack are its writer's to lay - paths.Behind."""
     import candle_store as cstore
     import ingest
     t0 = time.time()
     arch, store = ingest.places(root)[:2]
-    if not cstore.market_laid("1D", arch, store, lays=holds("store")):
+    size, cols = CUT[0], [cstore.FIELDS.index(f) for f in ("start",) + PRICED]
+    if not cstore.market_laid(size, arch, store, lays=holds("store")):
         raise paths.Behind("store", "the store's files do not hold every reply the archive holds: the store's writer has not laid them yet")
-    cal = XT.Calendar.xnys()
-    starts = np.array([a for a, _b in XT.stretches(cal, [(d, d) for d in sessions])], dtype=np.int64)   # each session's start: where its 1-day candle begins
+    starts = np.array([a for a, _b in _spans(sessions)], dtype=np.int64)   # each session's start: where its 1-day candle begins
     out, ranges = {}, {}
-    scopes = cstore.scopes("1D", store)
+    held = dict(cstore.market_state(size, store)["held"])                      # before any file is read: a session taken in while they are read is one these facts did not see
+    scopes = cstore.scopes(size, store)
     for i, scope in enumerate(scopes):
-        rows = cstore.read_ints("1D", scope, store)
-        j = np.searchsorted(starts, rows[:, 0])
-        ok = (j < len(starts)) & (starts[np.minimum(j, len(starts) - 1)] == rows[:, 0]) & (rows[:, 5] != cstore.NULL)
+        start, high, low, close = cstore.read_ints(size, scope, store)[:, cols].T
+        j = np.searchsorted(starts, start)
+        ok = (j < len(starts)) & (starts[np.minimum(j, len(starts) - 1)] == start) & (close != cstore.NULL)
         if ok.any():
-            out[scope.replace(".", "-")] = (j[ok], rows[ok][:, 5].astype(np.float64) / cstore.SCALES["c"])
-            ranges[scope.replace(".", "-")] = (rows[ok][:, 3].astype(np.float64) / cstore.SCALES["h"], rows[ok][:, 4].astype(np.float64) / cstore.SCALES["l"])
+            out[scope.replace(".", "-")] = (j[ok], close[ok].astype(np.float64) / cstore.SCALES["c"])
+            ranges[scope.replace(".", "-")] = (high[ok].astype(np.float64) / cstore.SCALES["h"], low[ok].astype(np.float64) / cstore.SCALES["l"])
         if i % 5000 == 0:
             log(f"  store {i}/{len(scopes)} ({time.time() - t0:.0f}s)")
     log(f"  store read: {len(out)} priced tickers over {len(sessions)} sessions in {time.time() - t0:.0f}s")
-    return out, ranges
+    return out, ranges, held
 
 
 def _earn_moments(ticker, cal):
@@ -593,38 +608,41 @@ def _coverage(out, prior):
                 sic=sum(1 for r in out if r["sic"] is not None), eps=sum(1 for r in out if r["eps"] is not None))
 
 
-def _write_facts(facts, asked_at):
-    """The facts as the newest and under their stamp, each atomically. Their time is the moment before they were read from the caches, so a cache moved while they were built is still newer than they are."""
+def _write_facts(facts, read):
+    """THE FACTS AS THE NEWEST, UNDER THEIR STAMP, AND WHAT THEY WERE BUILT FROM (`read`: _reads, taken before any of it was read), each atomically.
+    THE STAMP IS GIVEN HERE ALONE and says what the facts are: when they were first built, and an id of everything they say - so two that differ
+    never share one, and FACTS THAT SAY WHAT THE STANDING ONES SAY ARE THE STANDING ONES: they keep their stamp, whatever names them (the matrix,
+    the cubes, a reader's units) has nothing to follow, and only what they were built from is written. -> the facts as they stand."""
     location().mkdir(parents=True, exist_ok=True)
-    tmp = facts_path().with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(facts))
-    fileio.replace(tmp, facts_path())
-    tmp.write_text(json.dumps(facts))
-    fileio.replace(tmp, facts_file(facts["built"]))                            # the same facts under their stamp: the pair a cube built from them names
-    os.utime(facts_path(), (asked_at, asked_at))
+    says = hashlib.sha256(json.dumps({k: v for k, v in facts.items() if k != "built"}, sort_keys=True).encode()).hexdigest()[:16]
+    try:
+        was = load_facts()
+    except (FileNotFoundError, ValueError):
+        was = None
+    if was is not None and was["built"].endswith("~" + says) and facts_file(was["built"]).exists():
+        facts = was
+    else:
+        facts = {"built": time.strftime("%Y-%m-%dT%H:%M:%S") + "~" + says, **{k: v for k, v in facts.items() if k != "built"}}
+        for p in (facts_file(facts["built"]), facts_path()):                       # the same facts under their stamp first (the pair a cube built from them names), so the newest never stand without it; stopped after the newest, what stands beside them speaks of others: not known (_moved)
+            fileio.write_json(p, facts)
+    fileio.write_json(reads_path(), {"facts": facts["built"], "read": read})
+    return facts
 
 
-def _cache_moved(fm):
-    """The tickers whose filings, releases or reference statement moved after the moment fm."""
-    moved = set()
-    for folder in (paths.EARN, paths.QUARTERS, paths.REF):
-        if not folder.is_dir():                    # a cache no source has written yet holds nothing that moved (paths makes no folder: its writer does)
-            continue
-        with os.scandir(folder) as it:
-            for e in it:
-                if e.name.endswith(".json") and not e.name.startswith("_") and e.stat().st_mtime > fm:
-                    moved.add(paths.fact_ticker(e.name))
-    return moved
-
-
-def restate(log=print):
+def restate(log=print, root=None):
     """A FACT CACHE MOVED (2026-11-04): one facts.json holds two kinds of fact moving at two rates, a name's candles and identity and what the sources say of it, and a filing about one company ran the
     whole build (every ticker's store read, the identity sync, 24,875 records: 90 s of the 54 rebuilds' 31). Now the records of the tickers that moved are stated again and nothing else is read. A statement
-    that came back the same writes nothing, so nothing goes cold. -> the records restated; None when one of them says its listing ended or came back (its life's end is read from the store: the whole build's)."""
-    asked_at = time.time()
-    fm = fileio.stat(facts_path()).st_mtime
-    moved = _cache_moved(fm)
-    facts = load_facts()
+    that came back the same moves no version, so nothing goes cold. -> the records restated; None when it is the whole build's: something else the facts were built from moved too (a split feed's new split is
+    in no statement), or a statement says its listing ended or came back (its life's end is read from the store)."""
+    t0 = time.time()
+    try:
+        facts, read = load_facts(), _reads(root, settled=True)
+    except (FileNotFoundError, ValueError):
+        return None
+    what = _moved(facts, read, root) if facts.get("code") == _facts_code() else None
+    if what is None or not set(what) <= set(_sources()):
+        return None
+    moved = {paths.fact_ticker(name) for names in what.values() for name in names}
     cal = XT.Calendar.xnys()
     changed = 0
     for rec in facts["securities"]:
@@ -638,13 +656,11 @@ def restate(log=print):
         if any(rec.get(k) != v for k, v in said.items()):
             rec.update(said)
             changed += 1
-    if not changed:
-        os.utime(facts_path(), (asked_at, asked_at))             # looked at: the caches are no newer than the facts, and no version moved
-        return 0
-    facts["built"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-    facts["coverage"] = _coverage(facts["securities"], facts["coverage"])
-    _write_facts(facts, asked_at)
-    log(f"facts restated: {changed} of {len(moved)} names that moved ({time.time() - asked_at:.2f}s)")
+    if changed:
+        facts["coverage"] = _coverage(facts["securities"], facts["coverage"])
+    _write_facts(facts, read)
+    if changed:
+        log(f"facts restated: {changed} of {len(moved)} names that moved ({time.time() - t0:.2f}s)")
     return changed
 
 
@@ -681,14 +697,14 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
     import ingest
     import sp500_universe as spu
     cal = XT.Calendar.xnys()
-    asked_at = time.time()
+    read = _reads(root, settled=True)                                          # what this build reads, as it stands before any of it is read: what moves while it runs is not what it read
     try:
         sessions = ingest.sessions(root)                                       # complete by construction, or StoreIncomplete
     except ingest.StoreIncomplete as e:
         if holds("archive"):
             raise
         raise paths.Behind("archive", "%s: the archive's writer asks them" % e)   # a session closed and not yet asked is its writer's, never this pass's fault
-    closes_by, ranges_by = _priced(sessions, root, log, holds)
+    closes_by, ranges_by, read[SESSIONS] = _priced(sessions, root, log, holds)
     priced = {t: ([sessions[int(j)] for j in jx], cl.tolist()) for t, (jx, cl) in closes_by.items()}
     t0 = time.time()
     asks = holds("cache")                                                      # the ledger asked and kept current where this process holds it; elsewhere read as its holder keeps it
@@ -721,7 +737,7 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
             carried.setdefault(pc["ticker"], []).append((span[0], span[1], R["id"]))
             began[R["id"]] = span[0]
     the_set = spu.set_over(carried, cal, number_of={R["id"]: (R.get("facts") or {}).get("cik") for R in records})   # THE SET FOLLOWS THE SECURITY (2026-11-04): membership is a fact about a security at a moment, the list only spells it with a ticker
-    session_spans = XT.stretches(cal, [(d, d) for d in sessions])              # each session's trading day as moments
+    session_spans = _spans(sessions)
     out = []
     missing_ref = 0
     t0 = time.time()
@@ -758,14 +774,12 @@ def build_facts(root=None, log=print, fetch=None, ident_root=None, fixes=None, p
                     "life": [session_spans[lo_all][0], None if alive else session_spans[hi_all][1]]})
         if n % 4000 == 0:
             log(f"  {n}/{len(records)} ({time.time() - t0:.0f}s)")
-    import candle_store as cstore
-    facts = {"built": time.strftime("%Y-%m-%dT%H:%M:%S"), "code": _facts_code(), "through": sessions[-1], "sessions_n": len(sessions),
+    facts = {"code": _facts_code(), "through": sessions[-1], "sessions_n": len(sessions),
              "span": [session_spans[0][0], session_spans[-1][1]],              # the stretch of moments the facts cover: the trading days priced in the store
-             "from": {"store_changed_at": cstore.market_state("1D", ingest.places(root)[1]).get("changed_at") or 0.0},
              "coverage": _coverage(out, {"missing_ref": missing_ref, "splits_rejected": [[t, d, f, r] for t, d, f, r in rej], "splits_unpriced": [[t, d, fs] for t, d, fs in unpriced], "set_unresolved": the_set["unresolved"], "set_unheld": the_set["unheld"], "set_other_number": the_set["other_number"]}),
              "securities": out}
-    _write_facts(facts, asked_at)
-    log(f"wrote {facts_path().name}: {len(out)} securities through {sessions[-1]} (ref missing {missing_ref}, shares {facts['coverage']['shares']}, gics {facts['coverage']['gics']}, eps {facts['coverage']['eps']})")
+    facts = _write_facts(facts, read)
+    log(f"the facts of {facts['built']}: {len(out)} securities through {sessions[-1]} (ref missing {missing_ref}, shares {facts['coverage']['shares']}, gics {facts['coverage']['gics']}, eps {facts['coverage']['eps']})")
     return facts
 
 
@@ -1001,7 +1015,7 @@ def build_matrix(size="1D", set_name=SET, parts=EVERY_PART, log=print, progress=
 
 def _build_matrix(size, set_name, parts, log, progress, R):
     import candle_store as cs
-    look = cs.Look()                                                           # the store as this build finds it, before anything of it is read
+    look, held = cs.Look(), _sessions_held()                                    # the store as this build finds it, before anything of it is read
     import dataset_query as dq
     cal = XT.Calendar.xnys()
     facts = load_facts()
@@ -1028,6 +1042,8 @@ def _build_matrix(size, set_name, parts, log, progress, R):
     elif len(cur["ids"]) + sum(1 for f in secs if f["t"] not in cur["laid"]) > cur["shape"][0]:
         why = "its rows are full"
     t_start = time.time()
+    if cur is not None:
+        cur = dict(cur, sessions=_sessions_laid(held, ends))                   # what its cells say once this lay ends: the sessions as they stood before it read one
     if why is None:
         return _continue_matrix(cur, json_p, facts, inputs, ident, b, starts, ends, parts, log, progress, R, look)
     n = len(secs)
@@ -1075,7 +1091,7 @@ def _build_matrix(size, set_name, parts, log, progress, R):
     if cur is not None:
         R.began()                                                              # the cube laid anew over the one that served: readers move to it with the json
     fileio.write_json(json_p, {"size": size, "set": set_name, "parts": list(parts), "shape": list(room), "ids": ids_kept, "starts": starts.tolist(), "ends": ends.tolist(), "first": first[keep].tolist(), "last": last[keep].tolist(),
-                               "file": cube_p.name, "facts_built": facts["built"], "built": built, "laid_from": {"code": code}, "read_from": int(base), "laid": {t: inputs[t] for t in ids_kept}})   # the json is read whole, never mapped: replaced under its readers
+                               "file": cube_p.name, "facts_built": facts["built"], "built": built, "laid_from": {"code": code}, "sessions": _sessions_laid(held, ends), "read_from": int(base), "laid": {t: inputs[t] for t in ids_kept}})   # the json is read whole, never mapped: replaced under its readers
     gone = sweep_cubes(json_p)
     log(f"wrote {json_p.parent.name}/{cube_p.name} ({np.prod(room) * 8 / 1e9:.2f} GB: {laid_n} securities x {m} slots, room for {room[0] - laid_n} and {room[1] - m}) in {time.time() - t_start:.0f}s" + (f"; swept {', '.join(gone)}" if gone else ""))
     return {"securities": laid_n, "slots": m, "bytes": int(np.prod(room)) * 8, "laid": why}
@@ -2881,25 +2897,103 @@ def floor_mask(cal, starts, ends, close, shares, floor, look=LOOK, min_obs=MIN_O
 
 
 # ---------------------------------------------------------------- staleness and the build -------------------------------------------
-def _newest_mtime(folder, keep):
+SESSIONS = "the store's sessions"
+YOUNG = "written within the disk's tick"
+
+
+def _sources():
+    """The stores whose statements about one company the records carry (_said), by the words a person reads of them -> {words: folder}. Asked, never kept: a rig names other folders."""
+    return {"the releases": paths.EARN, "the filings": paths.QUARTERS, "the reference statements": paths.REF}
+
+
+def _words(folder, of=lambda name: name.endswith(".json") and not name.startswith("_")):
+    """THE DISK'S WORD OF EACH FILE `of` names in a folder (fileio.under_word's: the moment it was last written and its length) -> {name: [moment,
+    length]}, no file opened. A file written within the disk's tick may be written again under the same word, so its word says so (YOUNG beside it): it
+    is another word than the one it settles to, and who read the file while it was young is owed a look again. A folder no source has written yet
+    holds none."""
+    now, out = time.time_ns(), {}
     try:
-        return max((p.stat().st_mtime for p in Path(folder).iterdir() if keep(p.name)), default=0.0)
+        with os.scandir(folder) as it:
+            for e in it:
+                if of(e.name):
+                    st = e.stat()
+                    out[e.name] = [st.st_mtime_ns, st.st_size] + ([] if now - st.st_mtime_ns > fileio.TICK else [YOUNG])
     except FileNotFoundError:
-        return 0.0
+        pass
+    return out
 
 
-CACHE_MOVED = "a fact cache moved"
-
-
-def _moved(root=None):
-    """WHEN EACH SHARED THING THE FACTS' BUILD READS LAST MOVED, by the words stale() says when one moved past the facts -> {why: seconds}: the
-    index's list as the store mirrors it, the store's sessions (candle_store.market_state's changed_at), the split feed and the fact caches."""
+def _sessions_held(root=None):
+    """The whole market's sessions as the store holds them now -> {session: the frame it was taken in from} (candle_store.market_state)."""
     import candle_store
     import ingest
-    is_fact = lambda name: name.endswith(".json") and not name.startswith("_")
-    return {"the index's list moved": _newest_mtime(paths.INDEX_LIST, lambda n: n.endswith(".json")),
-            "the store's sessions moved": candle_store.market_state("1D", ingest.places(root)[1]).get("changed_at") or 0.0,
-            CACHE_MOVED: max(_newest_mtime(paths.INGEST, lambda n: n == "splits_feed.json"), _newest_mtime(paths.EARN, is_fact), _newest_mtime(paths.QUARTERS, is_fact), _newest_mtime(paths.REF, is_fact))}
+    return dict(candle_store.market_state(CUT[0], ingest.places(root)[1])["held"])
+
+
+def _reads(root=None, settled=False):
+    """WHAT THE FACTS' BUILD READS, AS IT STANDS NOW, one form for every source -> {the source in words: {a name in it: which version of it stands}}:
+    the index's list, the split feed and the sources' statements by the disk's word of each file (_words: each is written only when what it
+    says moved), the store's sessions by the frame each was taken in from. The code and the curated facts in git are the location's own name
+    (builder), and in the facts (`code`). THE IDENTITY LEDGER IS NOT HERE: the build itself asks it and writes it. `settled`: who reads the files next
+    lets the disk's tick pass once where one was written within it, so what it reads is under the word it keeps."""
+    files = {"the index's list": (paths.INDEX_LIST, lambda n: n.endswith(".json")), "the split feed": (root or paths.INGEST, lambda n: n == "splits_feed.json"), **{w: (folder,) for w, folder in _sources().items()}}
+    out = {w: _words(*x) for w, x in files.items()}
+    if settled and any(YOUNG in word for names in out.values() for word in names.values()):
+        time.sleep(fileio.TICK / 1e9)
+        out = {w: _words(*x) for w, x in files.items()}
+    return {**out, SESSIONS: _sessions_held(root)}
+
+
+def _moved(facts, now, root=None):
+    """WHAT MOVED OF WHAT THESE FACTS WERE BUILT FROM: what stands beside them (reads_path) against `now` (_reads) -> {source: {name: what is known
+    of its move}}, {} when nothing did; None when what they were built from is not known (nothing beside them, or it speaks of other facts). A file
+    moved when its word did; a session when what the facts read of it (PRICED) is not what its frame said then (candle_store.market_restated)."""
+    import candle_store
+    import ingest
+    try:
+        said = fileio.read_json(reads_path())
+    except (FileNotFoundError, ValueError):
+        return None
+    if said["facts"] != facts["built"]:
+        return None
+    was, out = said["read"], {}
+    for source, names in now.items():
+        if source == SESSIONS:
+            arch, store = ingest.places(root)[:2]
+            out[source] = candle_store.market_restated(CUT[0], was[source], PRICED, arch, store)
+        else:
+            out[source] = {n: None for n in sorted(set(names) | set(was[source])) if names.get(n) != was[source].get(n)}
+    return {source: names for source, names in out.items() if names}
+
+
+FIELD_WORDS = {"o": "open", "h": "high", "l": "low", "c": "close", "v": "volume", "vw": "average price", "n": "trade count"}
+
+
+def _sessions_said(moved):
+    """A store's sessions that moved (candle_store.market_restated) in words: which, in what, for how many names."""
+    def one(d, x):
+        if isinstance(x, str):
+            return "%s %s" % (d, x)
+        parts = ["the %s of %s restated for %d name%s" % (", ".join(FIELD_WORDS[f] for f in x["fields"]), d, x["names"] - x["came"] - x["gone"], "" if x["names"] - x["came"] - x["gone"] == 1 else "s")] if x["fields"] else []
+        return ", ".join(parts + ["%d name%s %s %s" % (x[k], "" if x[k] == 1 else "s", w, d) for k, w in (("came", "came into"), ("gone", "left")) if x[k]])
+    return _first([one(d, x) for d, x in sorted(moved.items(), reverse=True)], "; ")
+
+
+def _first(said, between, most=3):
+    return between.join(said[:most]) + (" and %d more" % (len(said) - most) if len(said) > most else "")
+
+
+def _moved_said(what):
+    """What moved of what the facts were built from (_moved) in the words a person reads."""
+    out = []
+    for source, names in what.items():
+        if source == SESSIONS:
+            out.append(_sessions_said(names))
+        elif source in _sources():
+            out.append("%s of %d name%s moved (%s)" % (source, len(names), "" if len(names) == 1 else "s", _first([paths.fact_ticker(n) for n in names], ", ")))
+        else:
+            out.append("%s moved" % source)
+    return "; ".join(out)
 
 
 def _world_matrix():
@@ -2908,39 +3002,68 @@ def _world_matrix():
 
 
 def read_now(root=None):
-    """WHAT stale() COMPARES, AS IT STANDS NOW -> a value equal at two moments exactly when nothing it compares moved between them: each shared
-    thing's last move (_moved), the newest session the archive holds (a reply laid into no file yet moves nothing else), and the clock at the cut
+    """WHAT stale() COMPARES, AS IT STANDS NOW -> a value equal at two moments exactly when nothing it compares moved between them: each source the
+    facts are built from as an id of what stands in it (_reads), the newest session the archive holds (a reply laid into no file yet moves nothing else), and the clock at the cut
     this code lays its matrix at (CUT) - the end of the last candle ended by now (candles.last_ended: what the records reach moves when that
     passes, with no file moved), whether a matrix stands or not. A process that made a world from what it read compares this before and after."""
     import candles
     import ingest
-    return dict(_moved(root), archive=ingest.store_status(root)["through"], clock=candles.last_ended(*CUT))
+    return dict({source: hashlib.sha256(json.dumps(names, sort_keys=True).encode()).hexdigest()[:16] for source, names in _reads(root).items()},
+                archive=ingest.store_status(root)["through"], clock=candles.last_ended(*CUT))
+
+
+def _sessions_laid(held, ends):
+    """THE SESSIONS A MATRIX'S CELLS ARE LAID FROM: of the store's (`held`: _sessions_held), those through the last of its slots (`ends`)."""
+    return {d: i for (d, i), (a, _b) in zip(held.items(), _spans(held)) if len(ends) and a < int(ends[-1])}
 
 
 def stale(root=None):
-    """What must be rebuilt: ('facts', why) when the facts are missing, the code that builds them changed (with the curated facts in git it reads: a confirmed correction, a succession), the index's list as the store mirrors it, the store's
-    sessions (candle_store.market_state's changed_at), the split feed or a fact cache (earnings, EPS, reference) moved past them;
-    ('matrix', why) when the world matrix is missing, belongs to other facts, or its last candle is no longer where its records reach (_laid_end:
+    """What must be rebuilt, the first of the two that is owed: the facts (_facts_owed), else the world matrix (_matrix_owed); None when current."""
+    return _facts_owed(root) or _matrix_owed()
+
+
+def _facts_owed(root=None):
+    """('facts', why) when the facts are missing or cannot be read, the code that builds them changed (with the curated facts in git it reads: a confirmed correction, a succession), what
+    they were built from is not known, or any of it is not what it was (_moved: the index's list, the split feed, a source's statements, the prices the store holds of a session); None when current."""
+    try:
+        facts = load_facts()
+    except FileNotFoundError:
+        return ("facts", "no facts yet")
+    except ValueError as e:
+        return ("facts", "the facts file cannot be read (%s)" % e)
+    if facts.get("code") != _facts_code():
+        return ("facts", "the builder changed")
+    what = _moved(facts, _reads(root), root)
+    if what is None:
+        return ("facts", "what they were built from is not known")
+    if what:
+        return ("facts", _moved_said(what))
+    return None
+
+
+def _matrix_owed():
+    """('matrix', why), against the facts that stand, when the world matrix is missing, belongs to other facts, a session it is laid from was restated in any field (a volume moves a cell and no
+    fact), or its last candle is no longer where its records reach (_laid_end:
     a candle seen through since, or a reach stepped back), or a laying of it stopped after it began restating (stopped: the clock says under
     way until its next laying); None when current."""
-    f = facts_path()
-    if not f.exists():
-        return ("facts", "no facts yet")
-    fm = fileio.stat(f).st_mtime
-    if load_facts().get("code") != _facts_code():
-        return ("facts", "the builder changed")
-    for why, at in _moved(root).items():
-        if at > fm:
-            return ("facts", why)
+    import candle_store
+    import ingest
+    facts = load_facts()
     j = _world_matrix()
     if not j.exists():
         return ("matrix", "no world matrix yet")
-    cur, facts = fileio.read_json(j), load_facts()
+    cur = fileio.read_json(j)
     if cur.get("facts_built") != facts["built"]:
         return ("matrix", "the matrix belongs to older facts")
     import dataset_query as dq
     if int(cur["ends"][-1]) != _laid_end(facts, dq.identity_of(cube_inputs(facts)), cur["size"], tuple(cur["parts"])):
         return ("matrix", "its records reach moved from its last candle")
+    now, laid = _sessions_laid(_sessions_held(), cur["ends"]), cur["sessions"]
+    if now != laid:
+        arch, store = ingest.places()[:2]
+        again = {d: x for d, x in candle_store.market_restated(CUT[0], laid, FIELDS, arch, store).items() if d in now or d in laid}
+        if again:
+            return ("matrix", _sessions_said(again))
     if stopped(j):
         return ("matrix", "a laying that restated it stopped before it said it ended")   # its next laying ends the mark (the clock's: restated)
     return None
@@ -2953,19 +3076,20 @@ def build(log=print, progress=None, fetch=None, root=None, holds=lambda *names: 
     out = {}
     location().mkdir(parents=True, exist_ok=True)
     with fileio.FileLock(location() / "build.lock", wait=None):                     # ONE WRITER, wherever this runs: a reader needs none (it finds a new world by the json's stat on its next ask)
-        s = stale(root)
-        if s is not None and s[0] == "facts" and s[1] == CACHE_MOVED:
-            r = restate(log)
-            out["restated"] = r
-            s = stale(root) if r is not None else s
-        if s is not None and s[0] == "facts":
+        s = _facts_owed(root)
+        if s is not None:
+            r = restate(log, root)
+            if r is not None:
+                out["restated"] = r
+                s = _facts_owed(root)
+        if s is not None:
             log(f"facts: {s[1]} - building")
             f = build_facts(root=root, log=log, fetch=fetch, progress=progress, holds=holds)
             out["built_facts"] = True
-            s = stale(root)
         f = load_facts()
         out.update(names=len(f["securities"]), through=f["through"], coverage=f["coverage"])
-        if s is not None and s[0] == "matrix":
+        s = _matrix_owed()                                                     # asked by itself: a source that moved again while the facts were built owes them their next pass, and the matrix follows the ones that stand now
+        if s is not None:
             log(f"matrix: {s[1]} - building")
             out["matrix"] = build_matrix(CUT[0], SET, parts=CUT[1], log=log, progress=progress)
         gone = sweep_unnamed(f["built"])
@@ -4167,6 +4291,145 @@ def _location_selftest(chk):
         at.parent == paths.WORLDS and at.name == hashlib.sha256(builder().encode("utf-8")).hexdigest()[:16] and paths.locations()["world"][0] == at, (str(at), builder()[:40]))
 
 
+def _built_from_selftest(chk):
+    """NOTHING IS BUILT WHEN NOTHING THE BUILD READS MOVED, the whole path for real on a hand machine: the market's replies kept, the store brought
+    up, the identity ledger asked of a hand source, the facts built, the matrix laid - then one thing moved at a time, and what stale() says, what
+    build() did and what the world then holds."""
+    import scratch
+    import candles
+    import candle_store as cs
+    import candles_archive as arc
+    import identity as idn
+    import ingest
+    import pandas as pd
+    import sp500_universe as spu
+    G, cal = globals(), XT.Calendar.xnys()
+    S = [d for d in cal.dates if d >= "2020-01-02"][:8]
+    fk = ingest._Fake(S)
+    when = {}
+    out = {}
+    td = Path(scratch.folder(prefix="orchard-built-from-"))
+    P_ = ("ARCHIVE", "DERIVED", "REF", "EARN", "QUARTERS", "INDEX_LIST", "INGEST")
+    was_p, was_i = {n: getattr(paths, n) for n in P_}, {n: getattr(ingest, n) for n in P_ if hasattr(ingest, n)}
+    was = (G["WORLD"], ingest.START, ingest.latest_expected_session, XT.now, XT.frozen, idn.IDENT, reference.record, spu._load, G["build_facts"], candles._held, ingest.live_tail)
+    built = []
+
+    def say(d, edit=None):
+        """One session of the whole market answered once it settled, `edit`ed, and taken in by the store."""
+        at = XT.et(cal.dates[cal.index(d) + 1], "02:00") // XT.NS
+        bars = [fk.bar(t, d) for t in fk.tickers]
+        arc.add(dict(fk.grouped(d), asked_at=at, got_at=at, pages=[json.dumps({"results": edit(bars) if edit else bars}).encode()]))
+        cs.refresh_market(CUT[0])
+
+    def bar_of(t, **k):
+        return lambda bars: [dict(b, **{f: b[f] + x for f, x in k.items()}) if b["T"] == t else b for b in bars]
+
+    def feed(rows, at):
+        f = paths.INGEST / "splits_feed.json"
+        fileio.write_json(f, {"rows": rows})
+        os.utime(f, (at, at))
+
+    def step(k):
+        """What stale() says, what one build then did, and what stands after it."""
+        said, n0, t0 = stale(), len(built), max((fileio.read_json(p)["built"] for p in location().glob("facts~*.json")), default=None)
+        lines = []
+        r = build(log=lines.append, fetch=fk)
+        f, mx = load_world(CUT[0])
+        C = {x: np.array(mx["cube"][:len(mx["ids"]), :len(mx["starts"]), FIELDS.index(x)]) for x in ("h", "v")}
+        out[k] = {"said": said, "whole": len(built) - n0, "r": r, "kept": load_facts()["built"] == t0, "after": stale(), "v": {t: C["v"][i] for t, i in mx["row"].items()}, "h": {t: C["h"][i] for t, i in mx["row"].items()}, "lines": lines,
+                  "splits": {x["t"].split("@")[0]: len(x["split_moments"]) for x in f["securities"]}, "agree": (load_facts()["built"], mx["facts_built"], f["built"], fileio.read_json(reads_path())["facts"]),
+                  "sessions": (fileio.read_json(_world_matrix())["sessions"], fileio.read_json(reads_path())["read"][SESSIONS], _sessions_held())}
+    try:
+        for n in P_:
+            setattr(paths, n, td / n.lower())
+            if n in was_i:
+                setattr(ingest, n, td / n.lower())
+        for n in ("REF", "EARN", "QUARTERS", "INDEX_LIST", "INGEST"):
+            getattr(paths, n).mkdir()
+        cs._MARKET.clear()
+        G["WORLD"], ingest.START, idn.IDENT = td / "world", S[0], td / "ident"
+        ingest.latest_expected_session = lambda now_utc=None: when["d"]
+        XT.frozen, XT.now = (lambda: False), (lambda: XT.moment(when["t"]))
+
+        def refuses(*a, **k):
+            raise RuntimeError("the rig asked the archive or the feed: %r" % (a,))
+        candles._held, ingest.live_tail = refuses, refuses
+        reference.record = lambda t, since=None: {"name": t + " Inc.", "type": "CS", "sic": "1", "cik": "1", "active": True, "exchange": "XNYS", "weighted_shares": 1e6, "class_shares": None}
+        spu._load = lambda: {"written": int(XT.stretch(cal, S[0], S[0])[1]), "members": pd.DataFrame([("AAA", "AAA Inc.", "Energy", 1)], columns=["sym", "Security", "GICS Sector", "CIK"]), "changes": []}
+        whole = G["build_facts"]
+        landing = []                                                           # what lands while the facts are built
+        G["build_facts"] = lambda **k: (built.append(1), whole(**k), [f() for f in landing])[1]
+
+        def clock(k):
+            when.update(t=XT.et(cal.dates[cal.index(S[k]) + 1], "03:00"), d=S[k])
+        clock(5)
+        for d in S[:6]:
+            say(d)
+        feed({}, 1000.0)
+        for t in ("AAA", "BBB"):
+            (paths.REF / (t + ".json")).write_text("{}", encoding="utf-8")
+            os.utime(paths.REF / (t + ".json"), (1000.0, 1000.0))
+        step("first")
+        step("still")
+        say(S[5], bar_of("AAA", v=500.0))                                     # late prints: the newest session's volume, as the vendor says it again each hour
+        step("volume")
+        say(S[2], bar_of("BBB", h=0.25))                                      # a high of an old session, at no boundary: read, and no fact made of it
+        step("high")
+        feed({"BBB": [[S[4], 1.0, 2.0, "s1"]]}, 900.0)                        # a 2-for-1 the prices do not show yet: read, and applied to nothing
+        step("feed")
+        fk.post_split["BBB"] = {"from": S[4], "factor": 0.5}
+        say(S[4])                                                              # the close across it restated: the split now shows
+        say(S[5], bar_of("AAA", v=500.0))
+        step("close")
+        feed({"BBB": [[S[4], 1.0, 2.0, "s1"]], "CCC": [[S[3], 1.0, 1.0001, "s2"]]}, 800.0)
+        os.utime(paths.REF / "AAA.json", (1100.0, 1100.0))                     # a statement moved in the same pass as the feed
+        step("both")
+        clock(6)
+        say(S[6])
+        step("session")
+        facts_path().write_text("{torn", encoding="utf-8")
+        step("torn")
+        reads_path().unlink()
+        step("unnamed")
+        clock(7)
+        say(S[7])
+        landing.append(lambda: os.utime(paths.REF / "BBB.json", (1200.0, 1200.0)))
+        step("during")
+    except Exception as ex:
+        import traceback
+        out["error"] = "%s: %s %s" % (type(ex).__name__, ex, traceback.format_exc()[-2500:])
+    finally:
+        for n, v in was_p.items():
+            setattr(paths, n, v)
+        for n, v in was_i.items():
+            setattr(ingest, n, v)
+        G["WORLD"], ingest.START, ingest.latest_expected_session, XT.now, XT.frozen, idn.IDENT, reference.record, spu._load, G["build_facts"], candles._held, ingest.live_tail = was
+        cs._MARKET.clear()
+    if "error" in out:
+        chk("NOTHING IS BUILT WHEN NOTHING THE BUILD READS MOVED: the rig ran", False, out["error"])
+        return
+    does = lambda k: (out[k]["said"], out[k]["whole"], out[k]["kept"], out[k]["after"], out[k]["r"].get("matrix") is not None)
+    chk("THE FACTS NAME WHAT THEY WERE BUILT FROM: a first build stands, and asked again with nothing moved it is owed nothing and builds nothing, no line said",
+        does("first")[0] == ("facts", "no facts yet") and out["first"]["after"] is None and does("still") == (None, 0, True, None, False) and out["still"]["lines"] == [], (does("first"), does("still"), out["still"]["lines"]))
+    chk("A VOLUME RESTATED BUILDS NO FACTS, AND THE MATRIX ITS CELL IS IN FOLLOWS: what moved said in words, the facts' stamp as it was, the cell the store's new number",
+        does("volume") == (("matrix", "the volume of %s restated for 1 name" % S[5]), 0, True, None, True) and out["volume"]["v"]["AAA@" + S[0]][5] == out["still"]["v"]["AAA@" + S[0]][5] + 500.0, (does("volume"), out["volume"]["lines"]))
+    chk("A HIGH RESTATED IS READ BY THE FACTS: they are built, and since they say what they said they are the same facts - the stamp every view names is not moved; the matrix's cell follows",
+        does("high") == (("facts", "the high of %s restated for 1 name" % S[2]), 1, True, None, True) and out["high"]["h"]["BBB@" + S[0]][2] == out["still"]["h"]["BBB@" + S[0]][2] + 0.25, does("high"))
+    chk("A NEW SPLIT RECORD IS THE WHOLE BUILD'S: it is in no source's statement, so it is never restated away - one the prices do not show is applied to nothing",
+        out["feed"]["said"] == ("facts", "the split feed moved") and out["feed"]["whole"] == 1 and out["feed"]["after"] is None and "restated" not in out["feed"]["r"] and out["feed"]["splits"]["BBB"] == 0, (does("feed"), out["feed"]["splits"]))
+    chk("A CLOSE RESTATED REACHES THE SPLITS: the closes across its day restated, the split the feed held is applied, by a whole build",
+        out["close"]["said"][0] == "facts" and "close of %s restated for 1 name" % S[4] in out["close"]["said"][1] and out["close"]["whole"] == 1 and not out["close"]["kept"] and out["close"]["splits"]["BBB"] == 1 and out["close"]["after"] is None, (does("close"), out["close"]["splits"]))
+    chk("...the feed and a statement moved in one pass: the whole build, both said", out["both"]["whole"] == 1 and out["both"]["said"] == ("facts", "the split feed moved; the reference statements of 1 name moved (AAA)") and out["both"]["after"] is None, does("both"))
+    chk("A NEW SESSION IS BUILT, by its name", out["session"]["said"] == ("facts", "%s taken in" % S[6]) and out["session"]["whole"] == 1 and not out["session"]["kept"] and out["session"]["after"] is None, does("session"))
+    chk("A FACTS FILE THAT CANNOT BE READ IS BUILT AGAIN, and facts beside which nothing says what they were built from are built again, the same facts",
+        out["torn"]["said"][0] == "facts" and "cannot be read" in out["torn"]["said"][1] and out["torn"]["whole"] == 1 and out["torn"]["after"] is None
+        and does("unnamed")[:4] == (("facts", "what they were built from is not known"), 1, True, None), (does("torn"), does("unnamed")))
+    chk("A SOURCE THAT MOVES WHILE THE FACTS ARE BUILT HIDES NO MATRIX: the matrix is laid for the facts that stand, in the same pass, and the move is owed to the next",
+        out["during"]["whole"] == 1 and out["during"]["r"].get("matrix") is not None and out["during"]["after"] == ("facts", "the reference statements of 1 name moved (BBB)"), does("during"))
+    chk("WHO NAMES THE FACTS AGREES: after every step the newest facts, the matrix's json, the facts a reader loads with it and what stands beside them name one version, and the matrix and the facts name each session by one frame, the store's",
+        all(len(set(o["agree"])) == 1 and o["sessions"][0] == o["sessions"][2] for o in out.values()) and all(o["sessions"][1] == o["sessions"][2] for k, o in out.items() if o["whole"]), {k: (o["agree"], [len(x) for x in o["sessions"]]) for k, o in out.items()})
+
+
 def _clock_selftest(chk):
     """THE CLOCK read_now SAYS IS THIS CODE'S OWN CUT'S, never a file's word: over a folder holding no matrix, with nothing shared moved, the
     clock a nanosecond before a trading day's candle at CUT ends and at its end - given both times, moved by the end's passing alone, the end
@@ -4178,11 +4441,11 @@ def _clock_selftest(chk):
     cal = XT.Calendar.xnys()
     day = [d for d in cal.dates if d >= "2024-03-05"][0]
     end = int(XT.span(cal, int(XT.parts_ns(cal, day)[1]), CUT[0])[1])          # the end of the candle at CUT that the day's session lies in
-    saved = (g["matrix_json"], g["_moved"], ingest.store_status, XT.now, XT.frozen)
+    saved = (g["matrix_json"], g["_reads"], ingest.store_status, XT.now, XT.frozen)
     got = {}
     with scratch.block() as d_:
         g["matrix_json"] = lambda size, set_name=SET: Path(d_) / (set_name + ".json")
-        g["_moved"] = lambda root=None: {}
+        g["_reads"] = lambda root=None: {}
         ingest.store_status = lambda root=None: {"through": "the rig's"}
         XT.frozen = lambda: False
         try:
@@ -4193,7 +4456,7 @@ def _clock_selftest(chk):
         except Exception as ex:
             got["error"] = "%s: %s" % (type(ex).__name__, ex)
         finally:
-            g["matrix_json"], g["_moved"], ingest.store_status, XT.now, XT.frozen = saved
+            g["matrix_json"], g["_reads"], ingest.store_status, XT.now, XT.frozen = saved
     chk("THE CLOCK IS THE CODE'S OWN CUT'S: with no matrix on disk and nothing shared moved, read_now's clock is given a nanosecond before a candle at CUT ends and "
         "at its end, moved by that end's passing alone (the end itself at it), and is candles.last_ended at CUT",
         "error" not in got and got["before"] is not None and got["at"] == end and got["before"] != got["at"]
@@ -4627,8 +4890,10 @@ def _rig_selftest():
             chk("...A READER HOLDING THE OLD MAP reads the slots its json listed, unchanged", np.array_equal(np.asarray(held_map["cube"])[:len(j5["ids"]), :len(j5["starts"])], held_c, equal_nan=True))
             del held_map
             # THE SLOTS END WHERE THE RECORDS REACH (2026-11-07): the records' reach steps back a slot, then moves on
+            reads_was, g["_reads"] = g["_reads"], lambda root=None: {}                 # what the facts are built from stands still here: the matrix alone is judged (before the code is named: _reads is part of it)
             fv7["code"] = _facts_code()
             facts_path().write_text(json.dumps(fv7)); facts_file(fv7["built"]).write_text(json.dumps(fv7))
+            fileio.write_json(reads_path(), {"facts": fv7["built"], "read": {}})
             reach_was = _cn.reached_through
             reach_to = [int(more_slots[new_j - 1][1])]
             got8 = {}
@@ -4678,6 +4943,7 @@ def _rig_selftest():
                 if not had_json:
                     cube_json(CUT[0]).unlink()
             finally:
+                g["_reads"] = reads_was
                 _cn.reached_through = reach_was
             moved_ = ("matrix", "its records reach moved from its last candle")
             chk("THE SLOTS END WHERE THE RECORDS REACH (2026-11-07): the reach steps back a slot -> stale, the same file, its json listing the slots before it, A's candles "
@@ -4741,6 +5007,7 @@ def _rig_selftest():
             spec_.loader.exec_module(mod_)
             return mod_._cube_code(), mod_._facts_code()
     # A FACT CACHE'S MOVE RESTATES ITS NAMES ALONE (2026-11-04)
+    import candle_store as _cs5
     import dataset_meta as _dm5
     import scratch
     td5 = Path(scratch.folder(prefix="orchard-world-restate-"))
@@ -4764,8 +5031,9 @@ def _rig_selftest():
     gone5 = {"t": "C", "holder": False, "name": "A co", "type": "CS", "sic": None, "cik": None, "gics": None, "kind": "stock", "shares": 5.0, "class_shares": None, "sec": None, "stretches": [["A", 0, 3]], "split_moments": [], "sp": [], "eps": None, "earn": [], "life": [0, 3]}
     f5 = {"built": "2024-01-01T00:00:00", "code": _facts_code(), "through": "x", "span": [0, 10], "coverage": {"missing_ref": 0, "splits_rejected": []}, "securities": [rec5("A", 1e6), rec5("B", 2e6), gone5]}
     try:
-        facts_path().write_text(json.dumps(f5), encoding="utf-8")
-        os.utime(facts_path(), (5000.0, 5000.0))
+        store5 = (globals()["_sessions_held"], _cs5.market_restated)
+        globals()["_sessions_held"], _cs5.market_restated = (lambda root=None: {}), (lambda *a, **k: {})   # no store in this rig: its sessions are _built_from_selftest's
+        f5 = _write_facts(f5, _reads())
         members_was5, corrections_was5 = paths.INDEX_LIST, paths.CORRECTIONS
         try:
             paths.INDEX_LIST, paths.CORRECTIONS = td5 / "members", td5 / "no corrections"
@@ -4775,55 +5043,94 @@ def _rig_selftest():
             paths.INDEX_LIST.mkdir()
             (paths.INDEX_LIST / "members~1.json").write_text("{}", encoding="utf-8")
             os.utime(paths.INDEX_LIST / "members~1.json", (4000.0, 4000.0))
+            _write_facts(f5, _reads())
             listed_before = stale()
-            os.utime(paths.INDEX_LIST / "members~1.json", (6000.0, 6000.0))
+            os.utime(paths.INDEX_LIST / "members~1.json", (3000.0, 3000.0))       # another version, older by its time: no time is compared with another file's
             listed_after = stale()
         finally:
             paths.INDEX_LIST, paths.CORRECTIONS = members_was5, corrections_was5
             spu5.SUCCESSIONS = succ_was5
-        chk("THE INDEX'S LIST MOVED, a new reply of the public tables: the facts are stale by that reason (a set's rows are what they read); older than the facts, it is no reason",
-            listed_after == ("facts", "the index's list moved") and listed_before != listed_after, (listed_before, listed_after))
+        chk("THE INDEX'S LIST MOVED, a new reply of the public tables: the facts are stale by that reason (a set's rows are what they read), whatever its time; the version they were built from is no reason",
+            listed_after == ("facts", "the index's list moved") and listed_before is not None and listed_before[0] == "matrix", (listed_before, listed_after))
+        _write_facts(f5, _reads())
+        (paths.REF / "NEW.json").write_text("{}", encoding="utf-8")
+        young5 = (_reads()["the reference statements"]["NEW.json"], stale())
+        _write_facts(f5, _reads())                                                 # as who read it while it was young names it
+        os.utime(paths.REF / "NEW.json", (1000.0, 1000.0))
+        settled5 = (_reads()["the reference statements"]["NEW.json"], stale())
+        os.utime(paths.REF / "NEW.json")
+        waited5 = _reads(settled=True)["the reference statements"]["NEW.json"]
+        owed_new5 = ("facts", "the reference statements of 1 name moved (NEW)")
+        chk("A FILE WRITTEN WITHIN THE DISK'S TICK IS OWED AT ONCE, under a word that is not the one it settles to: who read it while it was young is owed a look again, and a build lets the tick pass before it reads",
+            young5[0][2:] == [YOUNG] and young5[1] == owed_new5 and len(settled5[0]) == 2 and settled5[1] == owed_new5 and len(waited5) == 2, (young5, settled5, waited5))
+        (paths.REF / "NEW.json").unlink()
+        _write_facts(f5, _reads())
+        write5, stops5 = fileio.write_json, []
+        other5 = dict(f5, securities=[dict(f5["securities"][0], shares=7e6)] + f5["securities"][1:])
+        for k5 in range(4):
+            left5 = [k5]
+
+            def stopping(path, x, **k):
+                if not left5[0]:
+                    raise KeyboardInterrupt
+                left5[0] -= 1
+                return write5(path, x, **k)
+            fileio.write_json = stopping
+            try:
+                _write_facts(other5, _reads())
+            except KeyboardInterrupt:
+                pass
+            finally:
+                fileio.write_json = write5
+            stops5.append((load_facts()["securities"] == other5["securities"], _facts_owed()))
+            f5 = _write_facts(f5, _reads())
+        unknown5 = ("facts", "what they were built from is not known")
+        chk("FACTS BESIDE WHAT OTHER FACTS WERE BUILT FROM ARE NOT KNOWN, AND BUILT AGAIN: a build stopped after each of its writes leaves the old facts with what they were built from, or the new ones judged not known, never the new ones by the old ones' reading",
+            stops5 == [(False, None), (False, None), (True, unknown5), (True, None)], stops5)
         none_moved = restate(lambda *_: None)
         built0 = load_facts()["built"]
-        os.utime(paths.REF / "A.json", (6000.0, 6000.0))
-        os.utime(facts_path(), (5000.0, 5000.0))
+        os.utime(paths.REF / "A.json", (900.0, 900.0))
+        moved5 = stale()
         said5["A"]["weighted_shares"] = 3e6
         read5.clear()
         n5 = restate(lambda *_: None)
         f6 = load_facts()
         chk("A FACT CACHE'S MOVE RESTATES ITS NAMES ALONE: nothing moved, nothing written; one company's statement moved: its record alone says so, a security that no longer holds that ticker and the other names as they were, a new stamp and its file, no whole build",
             none_moved == 0 and built0 == f5["built"] and n5 == 1 and read5 == ["A"] and f6["securities"][0]["shares"] == 3e6 and f6["securities"][1] == f5["securities"][1] and f6["securities"][2] == gone5
-            and f6["built"] != f5["built"] and facts_file(f6["built"]).exists() and f6["coverage"]["shares"] == 3 and not full5, (none_moved, n5, read5, f6["securities"][0]["shares"]))
+            and f6["built"] != f5["built"] and facts_file(f6["built"]).exists() and f6["coverage"]["shares"] == 3 and not full5 and moved5 == ("facts", "the reference statements of 1 name moved (A)"), (none_moved, n5, read5, f6["securities"][0]["shares"], moved5))
         os.utime(paths.EARN / "A.json", (7000.0, 7000.0))
-        os.utime(facts_path(), (5000.0, 5000.0))
         built1 = load_facts()["built"]
+        wrote1, owed5 = fileio.stat(facts_path()).st_mtime_ns, stale()
         same5 = restate(lambda *_: None)
-        chk("...A STATEMENT THAT CAME BACK THE SAME writes nothing and moves no version: the facts' time alone moves on, past the cache", same5 == 0 and load_facts()["built"] == built1 and facts_path().stat().st_mtime > 7000.0, same5)
-        os.utime(paths.REF / "B.json", (fileio.stat(facts_path()).st_mtime + 100, fileio.stat(facts_path()).st_mtime + 100))
+        chk("...A STATEMENT THAT CAME BACK THE SAME moves no version and writes no facts: it is named as read, and owes nothing again", same5 == 0 and load_facts()["built"] == built1 and fileio.stat(facts_path()).st_mtime_ns == wrote1
+            and owed5[0] == "facts" and _moved(load_facts(), _reads()) == {}, (same5, owed5))
+        os.utime(paths.REF / "B.json", (7000.0, 7000.0))
         said5["B"]["active"] = False
         ended5 = restate(lambda *_: None)
         chk("...A LISTING THAT ENDED says so and the whole build reads its last session from the store", ended5 is None)
         said5["B"]["active"] = True
-        stale_was = globals()["stale"]
-        seq5 = [("facts", CACHE_MOVED), None]
-        globals()["stale"] = lambda root=None: seq5.pop(0) if seq5 else None
+        owed_was5 = (globals()["_facts_owed"], globals()["_matrix_owed"])
+        os.utime(paths.REF / "B.json", (7100.0, 7100.0))
+        seq5 = [("facts", "the rig's"), None]
+        globals()["_facts_owed"], globals()["_matrix_owed"] = (lambda root=None: seq5.pop(0) if seq5 else None), (lambda: None)
         try:
             r5 = build(log=lambda *_: None)
         finally:
-            globals()["stale"] = stale_was
+            globals()["_facts_owed"], globals()["_matrix_owed"] = owed_was5
         chk("...THE BUILD RESTATES INSTEAD OF BUILDING: no whole build, the one lock taken and let go, what it restated said", not full5 and "restated" in r5 and "built_facts" not in r5 and (td5 / "build.lock").exists(), r5)
         asked5 = []
 
         def moving_record(t5, since=None):
             asked5.append(t5)
-            os.utime(paths.REF / "B.json", (time.time() + 50, time.time() + 50))           # a statement lands while the facts are being stated
+            os.utime(paths.REF / "B.json", (8000.0, 8000.0))                           # a statement lands while the facts are being stated
             return said5.get(t5)
         reference.record = moving_record
         said5["A"]["weighted_shares"] = 9e6
-        os.utime(paths.REF / "A.json", (fileio.stat(facts_path()).st_mtime + 200, fileio.stat(facts_path()).st_mtime + 200))
+        os.utime(paths.REF / "A.json", (7200.0, 7200.0))
         restate(lambda *_: None)
-        chk("...A CACHE THAT MOVES WHILE THE FACTS ARE STATED IS NOT LOST: the facts' time is the moment before they read, so it is still newer than they are", (paths.REF / "B.json").stat().st_mtime > facts_path().stat().st_mtime and bool(asked5))
+        chk("...A CACHE THAT MOVES WHILE THE FACTS ARE STATED IS NOT LOST: the facts name what stood before they read, so it is owed still", stale() == ("facts", "the reference statements of 1 name moved (B)") and bool(asked5), (stale(), asked5))
     finally:
+        globals()["_sessions_held"], _cs5.market_restated = store5
         globals()["WORLD"], paths.EARN, paths.QUARTERS, paths.REF, reference.record, _dm5._eps_ttm, _dm5.company_shares, globals()["build_facts"], globals()["_earn_moments"] = was5
     st_d = np.array([100, 200, 300, 400, 500, 600], dtype=np.int64)
     cells_d = np.arange(3 * 6 * len(FIELDS), dtype=np.float64).reshape(3, 6, len(FIELDS)) + 0.5
@@ -5651,6 +5958,7 @@ def _rig_selftest():
     chk("WHO A CALCULATION COUNTS (counted, the one owner): in the group by its own rule AND with information at the slot - a gap, before a first candle and after leaving the group are one case, never counted as unchanged",
         counted(g_, r_).tolist() == [[True, False, True, False], [False, True, False, True]], counted(g_, r_).tolist())
     _newest_selftest(chk)
+    _built_from_selftest(chk)
     _no_world_selftest(chk)
     _location_selftest(chk)
     _clock_selftest(chk)

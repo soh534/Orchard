@@ -64,6 +64,7 @@ Header: {"size", "scope", "fields", "scales", "null", "rows", "first", "last", "
   bring_up(log, asked=...)        the refresh's: each file there brought up to its pack or source, each file the serving program's reads asked for made (want_file)
   read_rows(path, t0, t1)         (the header, the rows in the stretch) of one generation: a write where the file stands is never half seen (_steady, _in_place)
   refresh_market(size)            every security's file of `size` brought up to the whole-market pack (returns its state)
+  market_restated(size, was, fields)  the sessions of the whole market that say other values of `fields` than the frames `was` names
   version(size, scope, t0, t1)    what a read of the stretch is answered from, looked at: the same words, the same rows (no row read)
   {size}/@said~..told             what the last bring-up learned of each file of the size, under its folder's word of it: the next process opens what moved since (_told)
   Look()                          the store as one look finds it: version's words of any number of names, no file opened
@@ -1157,10 +1158,55 @@ def market_laid(size, arch=None, root=None, lays=False):
     return pb is None or _laid(_read_state(_mstate_path(size, root)), pb)
 
 
+def _market_rows(size, session, place, arch, cal):
+    """ONE SESSION OF THE WHOLE MARKET AS THE FRAME AT `place` OF ITS PACK SAYS IT: (the securities, their rows: encode), as every security's file takes them in."""
+    cands = arc.in_sessions(arc._results(arc.pages(archive_size(size), pf.MARKET, place, arch)), [session], cal)[session]
+    return [c["T"] for c in cands], encode(cands, size, "%s %s %s" % (size, pf.MARKET, session), cal)
+
+
+_RESTATED = Memo(256)                             # (the pack, size, session, the two frames, the fields) -> what differs between the two: a frame never moves, so neither does this
+
+
+def market_restated(size, was, fields, arch=None, root=None):
+    """WHICH SESSIONS OF THE WHOLE MARKET HOLD OTHER VALUES NOW THAN WHEN THEY WERE READ, in the fields that were read. A session's identity is the
+    frame of the pack it was taken in from (market_state's `held`): a pack is only ever added to, so a session still held by the frame `was`
+    names ({session: frame}) says what it said, and no frame is opened for it. One held by another frame is asked of the two frames themselves:
+    a vendor's reply says a session again for one revised volume, and a reader of closes has nothing to read again. -> {session: words where it is
+    newly held, held no more, or one of its frames cannot be read (then it is not known to say the same, and is said to have moved); else {"names": how many securities differ, "fields": the
+    fields they differ in, "came": how many the new frame alone holds, "gone": how many the old one alone holds}}, a session that says the same
+    of `fields` left out."""
+    held, cal, out = market_state(size, root)["held"], XT.Calendar.xnys(), {}
+    for d in sorted(d for d in set(held) | set(was) if held.get(d) != was.get(d)):
+        if d not in held or d not in was:
+            out[d] = "taken in" if d in held else "held no more"
+            continue
+        key = (str(arc.path_of(archive_size(size), pf.MARKET, arch)), size, d, was[d], held[d], tuple(fields))
+        said = _RESTATED.get(key)
+        if said is None:
+            try:
+                said = _RESTATED.put(key, _differs(_market_rows(size, d, was[d], arch, cal), _market_rows(size, d, held[d], arch, cal), fields))
+            except (OSError, ValueError, LookupError) as e:
+                out[d] = "taken in again, and what it said before cannot be told (%s)" % e
+                continue
+        if said["names"]:
+            out[d] = said
+    return out
+
+
+def _differs(was, now, fields):
+    """What two readings of one session ((the securities, their rows) each) say differently in `fields` (market_restated's word of it)."""
+    a, b = ({t: k for k, t in enumerate(x[0])} for x in (was, now))
+    both = [t for t in a if t in b]
+    cols = [FIELDS.index(f) for f in fields]
+    other = was[1][[a[t] for t in both]][:, cols] != now[1][[b[t] for t in both]][:, cols] if both else np.zeros((0, len(cols)), dtype=bool)
+    came, gone = len(b) - len(both), len(a) - len(both)
+    return {"names": int(other.any(axis=1).sum()) + came + gone, "fields": [f for f, x in zip(fields, other.any(axis=0)) if x], "came": came, "gone": gone}
+
+
 def refresh_market(size, arch=None, root=None, progress=None):
     """EVERY SECURITY'S FILE OF `size` BROUGHT UP TO THE WHOLE-MARKET PACK (see the module's doc): the sessions whose holding frame moved
     since the state (newly held, or corrected) are written into the files of the securities that traded in them - and of those that did
-    before a correction and no longer do (their old rows removed). Returns the state {pack_bytes, frames, held, changed_at, tickers}."""
+    before a correction and no longer do (their old rows removed). Returns the state {pack_bytes, frames, held, asked, tickers}."""
     if XT.frozen():                                          # THE FROZEN WORLD: the market's state as it is, nothing rewritten
         return _read_state(_mstate_path(size, root))
     mk, asz = pf.MARKET, archive_size(size)
@@ -1186,12 +1232,12 @@ def refresh_market(size, arch=None, root=None, progress=None):
             chunk = changed[c0:c0 + MARKET_CHUNK]
             tk_all, rows_all, old_tk = [], [], set()
             for d in chunk:
-                cands = arc.in_sessions(arc._results(arc.pages(asz, mk, held[d], arch)), [d], cal)[d]
-                tk_all += [c["T"] for c in cands]
-                rows_all.append(encode(cands, size, "%s %s %s" % (size, mk, d), cal))
+                who, its = _market_rows(size, d, held[d], arch, cal)
+                tk_all += who
+                rows_all.append(its)
                 j = st["held"].get(d)
                 if j is not None and j < count:                      # a correction: who traded in the session before (their old rows go if they no longer do)
-                    old_tk.update(c["T"] for c in arc.in_sessions(arc._results(arc.pages(asz, mk, j, arch)), [d], cal)[d])
+                    old_tk.update(_market_rows(size, d, j, arch, cal)[0])
             rows, names = _grouped(tk_all, np.concatenate(rows_all) if rows_all else np.empty((0, len(FIELDS)), dtype=np.int64))
             seen = set()
 
@@ -1208,7 +1254,7 @@ def refresh_market(size, arch=None, root=None, progress=None):
             tickers |= seen
             if progress is not None:
                 progress(min(c0 + MARKET_CHUNK, len(changed)), len(changed))
-        st = {"pack_bytes": pb, "frames": count, "held": held, "asked": asked_, "changed_at": time.time() if changed else st.get("changed_at"),
+        st = {"pack_bytes": pb, "frames": count, "held": held, "asked": asked_,
               "tickers": sorted(tickers)}
         sp.parent.mkdir(parents=True, exist_ok=True)
         fileio.write_json(sp, st)
@@ -1235,7 +1281,7 @@ def _read_state(sp):
     try:
         mt = os.path.getmtime(sp)
     except OSError:
-        return {"pack_bytes": 0, "frames": 0, "held": {}, "asked": {}, "changed_at": None, "tickers": []}
+        return {"pack_bytes": 0, "frames": 0, "held": {}, "asked": {}, "tickers": []}
     hit = _MSTATE.get(str(sp))
     if hit and hit[0] == mt:
         return hit[1]
@@ -1247,7 +1293,7 @@ def _read_state(sp):
 
 
 def market_state(size, root=None):
-    """The whole-market pack's state as last taken in (no refresh): {pack_bytes, frames, held, asked, changed_at, tickers}."""
+    """The whole-market pack's state as last taken in (no refresh): {pack_bytes, frames, held, asked, tickers}."""
     return _read_state(_mstate_path(size, root))
 
 
@@ -2541,6 +2587,32 @@ def _selftest():
     arc.add(mrep(d[3], [dbar("A", d[3], 13.0), dbar("BBw", d[3], 23.0)]), M)   # asked again, the same: a confirmation
     refresh_market("1D", M, MS)
     chk("asked again with the same answer: nothing rewritten", os.path.getmtime(path_of("1D", "A", MS)) == mt0)
+    MQ, MT, VALUES_ = td / "marchive_said", td / "mstore_said", ("h", "l", "c")   # WHAT A SESSION SAYS AGAIN, asked by who read some of its fields
+    for day in d[:3]:
+        arc.add(mrep(day, [dbar("A", day, 10.0), dbar("BBw", day, 20.0)]), MQ)
+    was_q = dict(refresh_market(sizes(MQ)[0], MQ, MT)["held"])
+    ask_q = lambda fields, was=was_q: market_restated(sizes(MQ)[0], was, fields, MQ, MT)
+    pages_q, opened_q = arc.pages, []
+    arc.pages = lambda *a, **k: (opened_q.append(a), pages_q(*a, **k))[1]
+    try:
+        none_q = (ask_q(FIELDS), list(opened_q))
+        arc.add(mrep(d[1], [dict(dbar("A", d[1], 10.0), v=7.0), dbar("BBw", d[1], 20.0)]), MQ)
+        refresh_market(sizes(MQ)[0], MQ, MT)
+        volume_q = (ask_q(VALUES_), ask_q(FIELDS))
+        opened_q.clear()
+        again_q = (ask_q(VALUES_), list(opened_q))
+        arc.add(mrep(d[0], [dict(dbar("A", d[0], 10.0), h=99.0), dbar("CC", d[0], 5.0)]), MQ)
+        arc.add(mrep(d[3], [dbar("A", d[3], 10.0)]), MQ)
+        refresh_market(sizes(MQ)[0], MQ, MT)
+        values_q = ask_q(VALUES_)
+    finally:
+        arc.pages = pages_q
+    chk("WHAT A SESSION SAYS AGAIN IS ASKED IN THE FIELDS THAT WERE READ (market_restated): nothing moved, no frame opened; a volume restated says nothing to who read high, low and close and is said to who read it, and is not read a second time; "
+        "a high restated, a security come and one gone, and a session taken in are each said",
+        none_q == ({}, []) and volume_q == ({}, {d[1]: {"names": 1, "fields": ["v"], "came": 0, "gone": 0}}) and again_q == ({}, [])
+        and values_q == {d[0]: {"names": 3, "fields": ["h"], "came": 1, "gone": 1}, d[3]: "taken in"}, (none_q, volume_q, again_q, values_q))
+    lost_q = ask_q(VALUES_, dict(was_q, **{d[2]: 99}))
+    chk("...a frame that cannot be read is not known to say the same: its session is said to have moved", "cannot be told" in str(lost_q.get(d[2])), lost_q)
     MF = td / "mstore_fresh"                                 # g. the whole market's files: each file's table is its rows', and every file is a fresh store's
     refresh_market(sizes(M)[0], M, MF)
     g_bad = []

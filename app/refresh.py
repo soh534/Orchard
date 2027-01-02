@@ -2,7 +2,7 @@
 
 The pipeline (each stage owns its own truth):
   ingest.sync()          the day store is complete START..newest session (researchv2/ingest.py)
-  world.build()  the securities' facts and the world matrix (world.location()) from the store, when the store or a fact cache moved past them
+  world.build()  the securities' facts and the world matrix (world.location()) from the store, when something they were built from is not what it was
   audit_data.run()       the data audit's verdict (audit_data.out())
 The supervisor runs this as a process of its own (--process): a pass (sync -> build -> audit) at its start,
 every RETRY_S and when a page load asks (main(), which never blocks). A cold machine and a machine one
@@ -172,41 +172,9 @@ def dataset_through():
         return None
 
 
-def _newest_mtime(d, keep=None):
-    """Newest file mtime under a fact directory (scandir: cheap even for the 24k-file ref cache); `keep(name)`
-    narrows it to the files that ARE facts (the day store's ledgers are bookkeeping, not data)."""
-    newest = 0.0
-    try:
-        with _os.scandir(d) as it:
-            for e in it:
-                if keep is not None and not keep(e.name):
-                    continue
-                try:
-                    m = e.stat().st_mtime
-                except OSError:
-                    continue
-                if m > newest:
-                    newest = m
-    except OSError:
-        pass
-    return newest
-
-
-def _is_fact_file(name):
-    """A per-name record of a fact store; the folder's _checked.json is bookkeeping (WHEN a name was last checked) and
-    must never rebuild the dataset (2026-09-08)."""
-    return name.endswith(".json") and not name.startswith("_")
-
-
-def _is_store_fact(name):
-    """The split feed: the dataset applies its splits (the store is raw), so a new split must rebuild. settle.json is bookkeeping that
-    changes on every pass — a rebuild trigger on it would rebuild every 5 minutes; the feed file is rewritten only when a split is new."""
-    return name == "splits_feed.json"
-
-
 def dataset_stale():
-    """What the world must rebuild (world.stale): the facts when the store's sessions, the split feed, a fact cache, a confirmed correction
-    or the builder moved past them; the world matrix when it is missing or belongs to older facts. None when current."""
+    """What the world must rebuild (world.stale): the facts when something they were built from is not what it was (a price the store holds of a session, the
+    split feed, a source's statement, the index's list, the builder); the world matrix when it is missing, belongs to older facts or a session it is laid from was restated. None when current."""
     import world
     return world.stale()
 
@@ -1739,7 +1707,8 @@ def _selftest():
     wf = Path(named[0]["world"][0]) / "facts.json"                     # this code's world on the hand root, as its own process named it
     wf.parent.mkdir(parents=True, exist_ok=True)
     wf.write_text(_json.dumps({"built": "2026-01-02T00:00:00", "code": _wo._facts_code(), "securities": [], "span": [0, 1]}), encoding="utf-8")
-    _os.utime(wf, (1000.0, 1000.0))
+    hand_reads = subprocess.run([sys.executable, "-c", "import json, sys; sys.path.insert(0, sys.argv[1]); import world; world._write_facts(world.load_facts(), world._reads())", str(fresh / "library")],
+                                cwd=str(fresh / "app"), capture_output=True, text=True, timeout=300, env=on)   # what they were built from, as that root holds it, by the world's own writer
 
     def fresh_stands():
         r_ = subprocess.run([sys.executable, str(fresh / "app" / "refresh.py"), "--stands"], cwd=str(fresh / "app"), capture_output=True, text=True, timeout=300, env=on)
@@ -1753,7 +1722,7 @@ def _selftest():
         and other_.get("why") == "facts: no facts yet" and Path(other_.get("world", "")) == Path(named[2]["world"][0])
     print(("PASS  " if ok else "FAIL  ") + "WHAT IS IN GIT IS THE CODE, AND A WORLD IS KEYED BY WHAT MADE IT, READ BACK FROM REAL PROCESSES: a fresh checkout of this code, its files dated now, "
           "on a hand world whose facts this code built, says its facts stand; the same checkout with other confirmed corrections names every location the same but the world - "
-          "a folder of its own under the root of every world, where no facts are yet", "" if ok else (same_, other_, named[0].get("world"), named[2].get("world")))
+          "a folder of its own under the root of every world, where no facts are yet", "" if ok else (same_, other_, named[0].get("world"), named[2].get("world"), (hand_reads.stderr or "")[-300:]))
     if not ok:
         fails.append("what is in git is the code")
     # A CANDIDATE'S WORLD STANDS ONLY WITH EVERY CUBE THE ANSWERING WORLD HOLDS LAID HERE (answering_cubes): its readers will read them; a name

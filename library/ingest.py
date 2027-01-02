@@ -426,8 +426,6 @@ def _sync_facts(fetch, root, ref, now, progress, rep, fresh):
                 done += 1
                 if progress is not None:
                     progress(done, total, "facts")
-        if fx["fetched"]:
-            rep["changed"] = True
     fs.flush_checked(ref)                                             # the pass's bookkeeping lands once, beside the facts
     fx["present"] = sum(1 for t in tickers if fact_file(ref, t).exists())
     fx["missing"] = len(tickers) - fx["present"]
@@ -479,7 +477,7 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
     root.mkdir(parents=True, exist_ok=True)
     fetch = fetch or Polygon()
     rep = {"target": str(target), "fetched": 0, "unposted": [], "errors": [], "resettled": 0, "splits": [],
-           "changed": False, "aborted": False, "started": now.isoformat(timespec="seconds")}
+           "aborted": False, "started": now.isoformat(timespec="seconds")}
     store = places(root)[1]
 
     expected = calendar(target)                                       # 1. THE CALENDAR: the exchange's sessions through the target (exchange_time)
@@ -558,12 +556,9 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
             rep["rechecked"] = len(due)
 
     # 3c. THE STORE: every security's 1-day file brought up to the archive (candle_store.refresh_market) - a session newly held or
-    #     corrected changes rows, and the dataset rebuilds.
-    before = cstore.market_state("1D", store).get("changed_at")
+    #     corrected changes rows. What is built from them asks the store itself what moved (world.stale).
     try:
-        st_m = cstore.refresh_market("1D", arch, store, progress=(lambda k, n: progress(k, n, "sessions into the candle store")) if progress is not None else None)
-        if st_m is not None and st_m.get("changed_at") != before:
-            rep["changed"] = True
+        cstore.refresh_market("1D", arch, store, progress=(lambda k, n: progress(k, n, "sessions into the candle store")) if progress is not None else None)
     except Exception as e:
         rep["errors"].append(f"candle store: {type(e).__name__}: {str(e)[:160]}")
 
@@ -571,8 +566,6 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
     if not rep["aborted"]:
         try:
             rep["splits"] = _sync_split_feed(fetch, root, now)
-            if rep["splits"]:
-                rep["changed"] = True                                 # a new split re-bases a record: the dataset rebuilds
         except Exception as e:
             rep["errors"].append(f"splits: {str(e)[:160]}")
 
@@ -598,14 +591,10 @@ def _sync(progress, root, fetch, now, target, ref_root, arch):
             import edgar_fin
             u = fact_universe()
             rep["earn"] = earnings.sweep(u, progress=progress)
-            if rep["earn"].get("fetched"):
-                rep["changed"] = True
             if rep["earn"].get("aborted"):
                 rep["aborted"] = True
             if not rep["aborted"]:
                 rep["quarters"] = edgar_fin.sweep_quarters(u, progress=progress)
-                if rep["quarters"].get("fetched"):
-                    rep["changed"] = True
                 if rep["quarters"].get("aborted"):
                     rep["aborted"] = True
         except Exception as e:
@@ -992,7 +981,7 @@ def _selftest():
         got = sorted(c[1] for c in fk.calls if c[0] == "grouped")
         if got != S:
             fails.append(f"empty store requested {len(got)} sessions, not the calendar's {len(S)}")
-        if rep["fetched"] != 12 or rep["missing"] != 0 or rep["through"] != S[-1] or not rep["changed"]:
+        if rep["fetched"] != 12 or rep["missing"] != 0 or rep["through"] != S[-1]:
             fails.append(f"cold report wrong: {rep}")
         if prog[0] != (0, 12) or prog[-1] != (12, 12) or len(prog) != 13:
             fails.append(f"progress counts wrong: {prog[:2]}..{prog[-1]} ({len(prog)} ticks)")
@@ -1022,8 +1011,8 @@ def _selftest():
         fk.calls.clear()
         rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=1), target=tgt)
         got = sorted(c[1] for c in fk.calls if c[0] == "grouped")
-        if got != S[-RESETTLE_WINDOW:] or rep["resettled"] != 0 or rep["changed"]:
-            fails.append(f"re-settle should re-request exactly the last {RESETTLE_WINDOW} and change nothing: {got} / {rep['resettled']} / {rep['changed']}")
+        if got != S[-RESETTLE_WINDOW:] or rep["resettled"] != 0:
+            fails.append(f"re-settle should re-request exactly the last {RESETTLE_WINDOW} and change nothing: {got} / {rep['resettled']}")
         # (e) settle: a bumped volume in the tail is re-pulled - one newer frame in the archive, the store's day replaced in place
         #     ...and a sync asks the list of the whole market's older sessions alone: its newest are the re-settle's
         fk.bump = {S[-3]: 5000}; fk.calls.clear()
@@ -1036,7 +1025,7 @@ def _selftest():
         if kinds_m != [(pf.MARKET, ("old",))] or sorted(c[1] for c in fk.calls if c[0] == "grouped") != S[-RESETTLE_WINDOW:]:
             fails.append(f"a sync asks the market's older sessions and re-settles its newest: {kinds_m}, {[c for c in fk.calls if c[0] == 'grouped']}")
         v = days_of("AAA", root, "v")[S.index(S[-3])]
-        if rep["resettled"] != 1 or v != 1000 * 1 * (S.index(S[-3]) + 1) + 5000 or not rep["changed"]:
+        if rep["resettled"] != 1 or v != 1000 * 1 * (S.index(S[-3]) + 1) + 5000:
             fails.append(f"settle: resettled={rep['resettled']} AAA volume={v}")
         fr_e = list(arc.bodies("1day", pf.MARKET, arch).values())          # the frames with candles (re-asks that said the same are confirmations)
         if len(fr_e) != 13 or fr_e[-1]["asked"] != {"from": S[-3], "to": S[-3]} or arc.read("1day", pf.MARKET, S[-3], S[-3], arch)[0]["v"] != fk.bar("AAA", S[-3])["v"]:
@@ -1058,7 +1047,7 @@ def _selftest():
         fk.calls.clear()
         rep = sync(root=root, fetch=fk, now=now + dt.timedelta(seconds=4 * RESETTLE_COOLDOWN + 2 * SPLITS_COOLDOWN), target=tgt)
         asked = [c for c in fk.calls if c[0] == "splits"]
-        if rep["splits"] != ["SPLIT2"] or len(asked) != 1 or asked[0][1] >= S[10] or split_feed(root)["AAA"] != [(S[11], 3.0)] or not rep["changed"]:
+        if rep["splits"] != ["SPLIT2"] or len(asked) != 1 or asked[0][1] >= S[10] or split_feed(root)["AAA"] != [(S[11], 3.0)]:
             fails.append(f"the feed's second read: {rep['splits']} asked={asked} feed={split_feed(root)}")
         # (h) a security's file of another format in the candle store: a reader says so (A READER NEVER WRITES A NAME'S FILE, 2026-11-04), the refresh writes it again from the archive, nothing asked of Polygon
         pth = cstore.path_of("1D", "BBB", places(root)[1]); buf = bytearray(pth.read_bytes()); buf[:4] = b"OCS0"; pth.write_bytes(bytes(buf))
