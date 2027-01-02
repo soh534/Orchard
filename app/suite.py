@@ -401,6 +401,7 @@ def _selftest():
     import socket
     import paths
     import procs
+    procs.head = lambda root: "5e" * 20     # the commit a run's logs are named by: a hand one
     paths.stand_rig("orchard-suite-rig-")   # A RIG IS A PROOF ON HAND-MADE THINGS: the run's logs it makes go to a state of its own, never the root it was handed
     held = socket.socket()
     held.bind(("127.0.0.1", 0))

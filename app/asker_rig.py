@@ -191,15 +191,17 @@ def main():
         st, h, b = ask("127.0.0.1", port, "GET", "/saved", {"Host": "evil.example:%d" % port, "X-Forwarded-For": "<b>evil</b>"})
         check("a refusal never echoes the request's own words", b"evil" not in b and h.get("Content-Type", "").startswith("text/plain"), b)
 
-        # THE PEER IS THE SOCKET'S
+        # THE PEER IS THE SOCKET'S: asked at the network address itself, never by a name the system may resolve to another address of this computer
         for _ in range(3):
-            st, h, b = ask(host, port, "POST", "/books/cmd?name=x&cmd=remove", {"Host": "%s:%d" % (host, port), "Origin": "https://evil.example",
+            st, h, b = ask(lan[0], port, "POST", "/books/cmd?name=x&cmd=remove", {"Host": "%s:%d" % (host, port), "Origin": "https://evil.example",
                                                                               "X-Forwarded-For": "127.0.0.1", "X-Orchard-Forwarded": "1"}, b"")
-        time.sleep(0.5)
-        lines = [ln for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines() if "[wire] refused" in ln]
-        named = [ln for ln in lines if "from %s by the origin rule" % lan[0] in ln]
-        check("THE DOOR IS HANDED THE SOCKET'S PEER, NOT A HEADER: the refusal through the host name names %s, the address it came from, whatever X-Forwarded-For says" % lan[0],
-              st == 403 and len(named) == 1, lines[-4:])
+        named, deadline = [], time.time() + 30
+        while not named and time.time() < deadline:          # a refusal's line is written after its reply: looked for until it stands
+            time.sleep(0.5)
+            lines = [ln for ln in log_path.read_text(encoding="utf-8", errors="replace").splitlines() if "[wire] refused" in ln]
+            named = [ln for ln in lines if "from %s by the origin rule" % lan[0] in ln]
+        check("THE DOOR IS HANDED THE SOCKET'S PEER, NOT A HEADER: the refusal of an ask at %s names it, the address it came from, whatever X-Forwarded-For says" % lan[0],
+              st == 403 and len(named) == 1, (st, lines))
         check("A REFUSAL IS SAID ONCE: one line in the wire log per peer and rule, however many were refused", len([ln for ln in lines if "from 127.0.0.1 by the origin rule" in ln]) == 1
               and len([ln for ln in lines if "from 127.0.0.1 by the host rule" in ln]) == 1, lines)
 

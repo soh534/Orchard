@@ -82,7 +82,8 @@ SERVER_PORT = 8770                                    # the user's port: it belo
 QUEUE = "queue/"                                      # THE MERGE QUEUE: origin's queue/<name> branches, landed one at a time, the oldest first (Code._from_queue)
 JUDGE_PORT = 8760                                     # THE OLD CODE'S JUDGE: the version answering, started again beside a warm in the background on its own ports, so the comparison never asks the user's server (2026-11-06)
 FETCH_EVERY = 60.0
-SAID_EVERY = 5.0                                    # seconds between what a person reads of a candidate's pass under way, whether it says a line or not
+STANDS_LIMIT = 600                                  # seconds a code has to say whether its world stands
+SAID_EVERY = 5.0                                    # seconds between what a person reads of a candidate's world being read or made, whether it says a line or not
 CRASH_WAIT = 5.0
 STORM_N, STORM_WINDOW, STORM_PAUSE = 4, 60.0, 600.0
 FETCH_FAILING_AFTER = 3600.0
@@ -554,20 +555,16 @@ def trader_phrase(d):
 def trader_loops():
     """Every process on this machine running `trader.py --loop`, by pid (the process list, not a pid file: a loop started by hand
     or by the old Startup shortcut counts too)."""
-    if os.name != "nt":
-        return []
-    ps = ("Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | Where-Object { $_.CommandLine -like '*trader.py*--loop*' } "
-          "| Select-Object -ExpandProperty ProcessId")
-    try:
-        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True, timeout=30)
-        return [int(x) for x in r.stdout.split() if x.strip().isdigit()]
-    except Exception:
-        return []
+    return [p.pid for p in procs.every() if Path(procs.program(p) or "").name.lower().startswith("python") and re.search(r"trader\.py.*--loop", procs.command(p) or "", re.I | re.S)]
 
 
 def foreign_trader(live, loops=trader_loops):
-    """A trader loop the supervisor did not start, still alive: ours waits (two loops would trade the same books twice)."""
-    pids = loops()
+    """A trader loop the supervisor did not start, still alive: ours waits (two loops would trade the same books twice). Whether one runs is NOT
+    KNOWN while the machine's processes cannot be read: ours waits on that too, asked again at the next tick."""
+    try:
+        pids = loops()
+    except OSError as ex:
+        return "whether another trader loop runs cannot be told: %s" % ex
     if pids:
         return "a trader loop the supervisor did not start is running (pid %s) - close it" % ", ".join(str(p) for p in pids)
     return None
@@ -738,7 +735,7 @@ def fill_judged(saw, after):
     world after it (--stands) -> (True, None) its world stands; (False, words) a wait; (None, words) a hold. A HOLD NEEDS EVIDENCE OF THE
     CANDIDATE'S OWN FAULT: its pass's own process ended without saying what it saw, or - nothing it read having moved from its start to the read
     after it (world.read_now, equal) - it raised, or its own read at its end did not stand. A location it read behind its writer, anything it read
-    moving while it ran, or a world that stood at its own read and not at the read after (same code, same world, two moments: what it reads or the
+    moving while it ran, a read after it that did not say (_stands: None), or a world that stood at its own read and not at the read after (same code, same world, two moments: what it reads or the
     clock moved) is a wait: the same pass on settled inputs is the next look's."""
     if after.get("stands"):
         return True, None
@@ -746,11 +743,18 @@ def fill_judged(saw, after):
         return None, saw["ended"]
     if saw.get("behind"):
         return False, "its own pass waits: %s" % saw["behind"]
+    if after.get("stands", False) is None:
+        return False, "whether its world stands after its own pass is not known: %s" % after.get("why")
     if saw.get("read") is None or saw.get("read") != after.get("read"):
         return False, "what its pass read moved while it ran, so its world does not stand yet (%s): it is made again" % after.get("why")
     if saw.get("stands"):
         return False, "its world stood at its pass's own read and not at the read after (%s): what it reads or the clock moved between - it is made again" % after.get("why")
     return None, "it does not stand after its own pass on what did not move: %s" % (saw.get("error") or saw.get("why") or after.get("why") or "it said nothing")
+
+
+def stands_said(st):
+    """What a code said of its world (Versions._stands), in words: it stands, it does not, or that is not known."""
+    return "stands" if st.get("stands") else "%s (%s)" % ("is not known to stand" if st.get("stands", False) is None else "does not stand", st.get("why"))
 
 
 def fill_said(work, secs, now=None):
@@ -1184,15 +1188,36 @@ class Versions:
             time.sleep(0.5)
         raise RuntimeError("the new version's server did not answer on %d in %d s" % (port, limit))
 
-    def _stands(self, d):
+    def _stands(self, d, of="this code", said=lambda words: None):
         """WHETHER THE WORLD THE CODE IN FOLDER d READS STANDS CURRENT, as that code says it (app/refresh.py --stands, on the machine's data: a read) -
-        the answering release's port named, so a candidate's world is judged with the cubes the answering one holds (refresh.answering_cubes)."""
-        r = subprocess.run([PY, str(d / "app" / "refresh.py"), "--stands"], cwd=str(d / "app"), env=self._world_env(ORCHARD_ANSWERING_PORT=str(self.port)), capture_output=True, text=True, timeout=600,
-                           encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        the answering release's port named, so a candidate's world is judged with the cubes the answering one holds (refresh.answering_cubes).
+        -> its word {stands, why, world, read}; stands None: NOT KNOWN, it had not said within STANDS_LIMIT and was ended, with all it started.
+        A READ THAT TAKES TIME SAYS SO: past SAID_EVERY seconds it is said as it goes (said, `of` naming whose world), and the gate's log has it
+        as it is first said and as it ends, with its seconds."""
+        glog, t0, told, st = Log("gate"), time.time(), False, None
+        p = subprocess.Popen([PY, str(d / "app" / "refresh.py"), "--stands"], cwd=str(d / "app"), env=self._world_env(ORCHARD_ANSWERING_PORT=str(self.port)), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        while True:
+            try:
+                out, err = p.communicate(timeout=SAID_EVERY)
+                break
+            except subprocess.TimeoutExpired:
+                if time.time() - t0 > STANDS_LIMIT:
+                    procs.kill_tree(procs.of(p.pid))
+                    out, err = p.communicate()
+                    st = {"stands": None, "why": "its code had not said so within %.0f s and was ended" % STANDS_LIMIT, "world": None}
+                    break
+                said("reading whether the world %s reads stands, %.0f s so far" % (of, time.time() - t0))
+                if not told:
+                    glog.write("%s: reading whether the world %s reads stands" % (d.name[:7], of))
+                told = True
         try:
-            return json.loads((r.stdout or "").strip().splitlines()[-1])
+            st = st or json.loads((out or "").strip().splitlines()[-1])
         except (IndexError, ValueError):
-            return {"stands": False, "why": "its code could not say whether its world stands (exit %d): %s" % (r.returncode, ((r.stderr or "") + (r.stdout or ""))[-300:]), "world": None}
+            st = {"stands": False, "why": "its code could not say whether its world stands (exit %d): %s" % (p.returncode, ((err or "") + (out or ""))[-300:]), "world": None}
+        if told:
+            glog.write("%s: the world %s reads %s, read in %.0f s" % (d.name[:7], of, stands_said(st), time.time() - t0))
+        return st
 
     def _world_env(self, **given):
         """THE ENVIRONMENT OF A CANDIDATE'S WORLD, read or made: the machine's data, no setting of the machine in it at all - no vendor key, no filings contact (an ungated code asks the vendor of
@@ -1254,7 +1279,8 @@ class Versions:
         world stands - then the ledger, the store's files and the caches it reads are current for the store as it is - and judged by the one rule on
         this supervisor's own read after it (fill_judged). Not standing at the location the answering code lays: that code's refresh keeps it (a
         wait) - a world's location is its builder's id (world.location), so the code that shares it builds it the same way. The answering release
-        not saying its world is not knowing: a wait."""
+        not saying its world is not knowing: a wait; so is a code that had not said whether its world stands when its time was up (_stands: None) -
+        a slow machine and a slow code look the same, and neither is evidence of a fault."""
         self._waited = False
         try:
             return self._world_for(sha, said)
@@ -1268,19 +1294,21 @@ class Versions:
         with self.folder_lock:
             self.asked = sha                                 # the folder of the code last asked stays (_sweep_folders): its pass, its gate, its warm
             d = self.folder(sha)
-        st = self._stands(d)
+        st = self._stands(d, said=said)
         if st.get("stands"):
             return True
+        if st.get("stands", False) is None:
+            return self._waits(sha, "the world this code reads %s" % stands_said(st))
         theirs = self._answering_world()
         if theirs is None:
             return self._waits(sha, "the answering release did not say the world it reads: whether this code's world is its own is not known")
         if st.get("world") and Path(st["world"]).resolve() == Path(theirs).resolve():
             return self._waits(sha, "the world it reads is the answering code's (%s), its refresh brings it up: %s" % (theirs, st.get("why")))
-        ans = self._stands(self.answering_folder())
+        ans = self._stands(self.answering_folder(), "the answering code", said)
         if not ans.get("stands"):
-            return self._waits(sha, "the answering code's own world does not stand (%s): what its pass would read is not settled until that code's refresh has built on it" % ans.get("why"))
+            return self._waits(sha, "the answering code's own world %s: what its pass would read is not settled until that code's refresh has built on it" % stands_said(ans))
         said("making the world this code reads: %s" % st.get("why"))
-        went, words = fill_judged(self._fill(d, sha, said), self._stands(d))
+        went, words = fill_judged(self._fill(d, sha, said), self._stands(d, said=said))
         if went:
             self.log.write("%s: the world its code reads stands (%s), made by its own pass" % (sha[:7], st.get("world")))
             return True
@@ -1862,19 +1890,19 @@ class Code:
             self.fetch()                              # origin/main now names the candidate: the landing below takes it on its kept verdict
 
     def world_for(self, sha):
-        """THE WORLD THE CODE OF sha READS STANDS BEFORE ITS GATE, MADE BY THE MACHINE WHERE IT DOES NOT (Versions.world_for): its making under way is
-        what the code duty is doing, said as it goes ('making the world this code reads: n of N, about T')."""
+        """THE WORLD THE CODE OF sha READS STANDS BEFORE ITS GATE, MADE BY THE MACHINE WHERE IT DOES NOT (Versions.world_for): its reading and its
+        making are what the code duty is doing, said as they go ('making the world this code reads: n of N, about T')."""
         if self.versions is None:
             return True
 
         def said(words):
-            if (self.under_way or {}).get("what") != "making the world":
-                self.under_way = {"what": "making the world", "sha": sha, "since": now_s()}
+            if (self.under_way or {}).get("what") != "the world it reads":
+                self.under_way = {"what": "the world it reads", "sha": sha, "since": now_s()}
             self.said(words)
         try:
             return self.versions.world_for(sha, said)
         finally:
-            if (self.under_way or {}).get("what") == "making the world":
+            if (self.under_way or {}).get("what") == "the world it reads":
                 self.under_way = None
 
     def said(self, words):
@@ -3380,7 +3408,7 @@ def _versions_rig(check, tmp, py):
         def _provision(self, d):
             said.append(("provision", Path(d).name))
 
-        def _stands(self, d):                        # the world a hand version reads stands (the world's own rig: _world_for_rig)
+        def _stands(self, d, *_words, **_said):      # the world a hand version reads stands (the world's own rig: _world_for_rig)
             return {"stands": True, "why": None, "world": None}
 
         def _wait_up(self, port, limit=180):
@@ -3706,14 +3734,15 @@ def _versions_rig(check, tmp, py):
         for ch in [new, old] + list(v.children) + [r[0] for r in v.retired if r[0] is not None]:
             ch.stop()
     # a real server, started by a process that then exits
+    import rig_release
     pidf = tmp / "supervisor.pid"
     port_, front_ = a_port(), a_port()
     starter = ("import os, subprocess, sys\n"
                "sys.path.insert(0, %r); import procs\n"
                "open(%r, 'w').write(procs.said(procs.me()))\n"
-               "p = subprocess.Popen([sys.executable, %r, '%d', '--worker', '--compute-off', '--front', '%d'], cwd=%r, env=dict(os.environ, ORCHARD_SUP_PID=procs.said(procs.me()), ORCHARD_SUP_FILE=%r, ORCHARD_LOG=%r, ORCHARD_LOCAL=%r), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, "
+               "p = subprocess.Popen(%r, cwd=%r, env=dict(os.environ, ORCHARD_SUP_PID=procs.said(procs.me()), ORCHARD_SUP_FILE=%r, ORCHARD_LOG=%r, ORCHARD_LOCAL=%r), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, "
                "creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW)\n"
-               "print(procs.said(procs.of(p.pid)))\n") % (str(ROOT / "library"), str(pidf), str(HERE / "serve.py"), port_, front_, str(HERE), str(pidf), str(tmp / "kept_server.log"), str(tmp / "kept_local"))
+               "print(procs.said(procs.of(p.pid)))\n") % (str(ROOT / "library"), str(pidf), rig_release.as_it_is(port_, "--worker", "--compute-off", "--front", front_), str(HERE), str(pidf), str(tmp / "kept_server.log"), str(tmp / "kept_local"))
     srv_ = procs.heard(subprocess.run([py, "-c", starter], capture_output=True, text=True, timeout=60).stdout)
     t0 = time.time()
     while time.time() - t0 < 60 and not port_answers(port_):
@@ -3828,6 +3857,7 @@ def _first_landing_rig(check, tmp, py):
     127.0.0.1 and at the computer's network address - on its own port and on the front port; and its rings' first turn at its start, with nobody
     posting, leaves nothing of what its state's frame ring and the machine's video ring held. (Its environment is _handed_rig's.)"""
     import gzip
+    import rig_release
     import ring
     live, data = tmp / "first_landing", tmp / "first_landing_local"
     live.mkdir(parents=True, exist_ok=True)
@@ -3850,7 +3880,7 @@ def _first_landing_rig(check, tmp, py):
         ch = Versions.child(v, "first", port, True)
     finally:
         settings.NAMES = names_was
-    ch.argv.append("--compute-off")                                  # the release as Versions.child builds it, its compute children aside
+    ch.argv = rig_release.as_it_is(*ch.argv[2:], "--compute-off")    # the release as Versions.child builds it, its compute children aside and its commit a hand one
     at = subprocess.run([py, "-c", "import json, paths; print(json.dumps([str(paths.STATE), str(paths.RING)]))"], cwd=str(ROOT / "library"), env=ch.environ(),
                         capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace")
     state, machine_ring = [Path(x_) for x_ in json.loads(at.stdout.strip().splitlines()[-1])]
@@ -3890,7 +3920,7 @@ def _first_landing_rig(check, tmp, py):
 def _world_for_rig(check, tmp, py):
     """THE WORLD A CANDIDATE'S CODE READS, MADE BY THE MACHINE BEFORE ITS GATE: the fill's environment read back from a real process in a second
     checkout naming another world (what it holds, its kept root, no vendor key), and the supervisor's decisions on what --stands says."""
-    global SAID_EVERY
+    global SAID_EVERY, STANDS_LIMIT
     import http.server
     import shutil
     hand = tmp / "worlds"
@@ -3973,7 +4003,7 @@ def _world_for_rig(check, tmp, py):
                 "new-waits": {"stands": False, "behind": "the cache it reads is behind its writer: the ledger's holder has not seen its newest sessions of 1 ticker(s)", "read": R},
                 "new-bad": {"stands": False, "error": "IndexError: a fault of its own build", "why": "facts: no facts yet", "read": R},
                 "new-ended": {"stands": False, "ended": "its pass ended with exit 1 and said nothing of what it saw: Traceback"}}
-    w._stands = lambda d: reads[d.name].pop(0) if reads[d.name] else {"stands": False, "why": "read more often than the rig gave"}
+    w._stands = lambda d, *_words, **_said: reads[d.name].pop(0) if reads[d.name] else {"stands": False, "why": "read more often than the rig gave"}
     w._fill = lambda d, sha, said: (filled.append(sha), said("making the world this code reads, 18 s so far: the pass: build, 812 of 24,875 securities identified, about 9 min"), verdicts.get(sha, {"stands": False, "error": "a pass run where none may be", "read": R}))[2]
     up = {"stands": True, "world": own}
     no = lambda why="facts: no facts yet", read=R: {"stands": False, "why": why, "world": other, "read": read}
@@ -4022,12 +4052,38 @@ def _world_for_rig(check, tmp, py):
     silent = tmp / "worlds" / "silent"
     (silent / "app").mkdir(parents=True, exist_ok=True)
     (silent / "app" / "refresh.py").write_text("import json, time\ntime.sleep(2.0)\nprint(json.dumps({'stands': True}))\n", encoding="utf-8")
-    every_was, heard = SAID_EVERY, []
+    every_was, limit_was, heard = SAID_EVERY, STANDS_LIMIT, []
     SAID_EVERY = 0.3
     try:
         v_silent = Versions._fill(w, silent, "e" * 40, heard.append)
+        slow_sha, seen_s, told_s = "5" * 40, [], []
+        slow = tmp / "worlds" / slow_sha
+        shutil.copytree(silent, slow)
+        code_s = Code(tmp, Log("rig"), "origin", gate_cmds=[])
+        code_s.versions = W(tmp, Log("rig"), 1)
+        code_s.said = lambda words: (told_s.append(words), Code.said(code_s, words))
+        t_s = threading.Thread(target=lambda: seen_s.append(code_s.world_for(slow_sha)), daemon=True)
+        t_s.start()
+        while t_s.is_alive():                                    # what a person reads of it, as the status serves it
+            seen_s.append(code_s.status()["under_way"])
+            t_s.join(0.1)
+        mute_sha, mute_fills, stood_m = "7" * 40, [], set()
+        mute = tmp / "worlds" / mute_sha
+        (mute / "app").mkdir(parents=True)
+        (mute / "app" / "refresh.py").write_text("import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', 'import time; time.sleep(45)', '%s'])\ntime.sleep(45)\n" % mute_sha, encoding="utf-8")
+        STANDS_LIMIT = 3.0
+        code_m = Code(tmp, Log("rig"), "origin", gate_cmds=[])
+        code_m.versions = W(tmp, Log("rig"), 1)
+        code_m.versions._fill = lambda *_a: mute_fills.append(1) or {}
+        went_m, t0_m = [], time.time()
+        t_m = threading.Thread(target=lambda: went_m.append(code_m.world_for(mute_sha)), daemon=True)
+        t_m.start()
+        while t_m.is_alive():
+            stood_m |= {p_ for p_ in procs.tree(procs.me()) if mute_sha in (procs.command(p_) or "")}
+            t_m.join(0.1)
+        secs_m, left_m = time.time() - t0_m, procs.alive(list(stood_m))
     finally:
-        SAID_EVERY = every_was
+        SAID_EVERY, STANDS_LIMIT = every_was, limit_was
     import types
     vs = sup_dir() / "versions"
     for n_ in ("l" * 12, "a" * 12, "b" * 12):
@@ -4043,6 +4099,21 @@ def _world_for_rig(check, tmp, py):
     check("A CANDIDATE'S VERSION FOLDER STAYS WHILE ITS WORLD WAS THE LAST ASKED FOR, AND GOES WHEN IT IS NOT: the folder the answering release reads and the last "
           "candidate's stay at the look, another candidate's (its gate red, another asked since) goes; the last candidate held, its folder goes too",
           after_red == ["a" * 12, "l" * 12] and after_held == ["l" * 12], (after_red, after_held))
+    lines_s = [ln for ln in Log("gate").path.read_text(encoding="utf-8").splitlines() if slow_sha[:7] in ln]
+    words_s = {u["said"] for u in seen_s if isinstance(u, dict) and "said" in u}
+    check("A CANDIDATE'S WORLD THAT TAKES TIME TO READ SAYS SO: while its code reads whether it stands the status names the world it reads and the commit, its seconds counting; "
+          "the gate's log has it begun and ended with its seconds; nothing is under way after it",
+          seen_s[-1] is True and len(told_s) >= 3 and words_s and words_s <= set(told_s) and all(re.match(r"reading whether the world this code reads stands, [0-9]+ s so far$", w_) for w_ in told_s)
+          and all(u is None or (u["what"], u["sha"]) == ("the world it reads", slow_sha) for u in seen_s[:-1]) and code_s.under_way is None
+          and len(lines_s) == 2 and re.search(r"stands, read in [0-9]+ s$", lines_s[1]), (seen_s[-3:], told_s, lines_s, code_s.under_way))
+    lines_m = [ln for ln in Log("gate").path.read_text(encoding="utf-8").splitlines() if mute_sha[:7] in ln]
+    wait_m = (code_m.versions.waiting or {}).get("why") or ""
+    after_m = fill_judged({"stands": True, "read": R}, {"stands": None, "why": "w", "world": None})
+    check("A CODE THAT NEVER SAYS WHETHER ITS WORLD STANDS IS ENDED AND SAID: when its time is up it and what it started are gone, and its commit WAITS - not known is no evidence of its "
+          "own fault, so nothing is held and no pass is made on it; the status says it is not known, and why, and the gate's log too; not said after its own pass, a wait again",
+          went_m == [False] and secs_m < 40 and len(stood_m) >= 2 and not left_m and not mute_fills and mute_sha not in code_m.versions.held and code_m.under_way is None
+          and wait_m == "the world this code reads is not known to stand (its code had not said so within 3 s and was ended)" and len(lines_m) == 2 and "is not known to stand" in lines_m[1]
+          and after_m[0] is False and "is not known" in after_m[1], (went_m, secs_m, stood_m, left_m, mute_fills, wait_m, lines_m, after_m))
     check("...and what a person reads of it moves while the pass is silent: a pass that says nothing for two seconds is read again and again, its seconds counting",
           v_silent == {"stands": True} and len(set(heard)) >= 3 and all("so far" in h_ for h_ in heard), (v_silent, heard))
 
@@ -4936,9 +5007,10 @@ def _selftest():
     check("a restarted supervisor keeps the child's crashes and its pause: still paused, not started", c2b.paused_until == c2.paused_until and len(c2b.exits) == 4 and not c2b.alive(), (c2b.paused_until, c2.paused_until, c2b.exits))
     st = c2.status()
     check("the status says paused, not running", st["alive"] is False and st["paused_s"] > 0)
+    paused = c2.p
     c2.resume()
     c2.tick(slog)
-    check("a landed pull ends the pause early", c2.paused_until == 0.0 and (c2.alive() or c2.restarts >= 5))
+    check("a landed pull ends the pause early: it is started again", paused is None and c2.paused_until == 0.0 and c2.p is not None, c2.status())
     c2.stop()
     held = {"why": "held by a stranger"}
     c3 = Child("c3", [py, "-c", "import time; time.sleep(5)"], cwd=tmp, blocked=lambda: held["why"])
@@ -5011,8 +5083,29 @@ def _selftest():
         time.sleep(0.5)
         why = foreign_trader(A)
         check("a trader loop the supervisor did not start (found in the process list) blocks ours", why is not None and str(fake.pid) in (why or ""), why)
+        shell = subprocess.Popen([os.environ["COMSPEC"], "/k", "rem trader.py --loop"], cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)   # no Python: it names the loop, as a search for it does
+        asked_l, named_l = trader_loops(), procs.command(procs.of(shell.pid)) or ""
+        shell.kill(); shell.wait()
+        check("a process that only names the trader's loop and is no Python (a shell, a search) blocks nothing, the loop beside it still found",
+              "trader.py --loop" in named_l and shell.pid not in asked_l and fake.pid in asked_l, (named_l, shell.pid, asked_l))
         fake.kill(); fake.wait()
         check("and once it is gone it no longer blocks", str(fake.pid) not in (foreign_trader(A) or ""), foreign_trader(A))
+
+    told_t = [OSError("the system's process table could not be read"), []]
+
+    def table_t():
+        got_t = told_t.pop(0)
+        if isinstance(got_t, OSError):
+            raise got_t
+        return got_t
+    c_t = Child("trader_rig", [py, "-c", "import time; time.sleep(20)"], cwd=tmp, blocked=lambda: foreign_trader(A, table_t))
+    c_t.tick(slog)
+    first_t = (c_t.alive(), c_t.status()["blocked"], list(c_t.exits))
+    c_t.tick(slog)
+    then_t = c_t.alive()
+    c_t.stop()
+    check("WHETHER ANOTHER TRADER LOOP RUNS NOT KNOWN, OURS WAITS: the machine's processes unreadable, the trader is not started and says why, nothing raised and no exit counted; asked again at the next tick and answered, it starts",
+          first_t == (False, "whether another trader loop runs cannot be told: the system's process table could not be read", []) and then_t, (first_t, then_t))
 
     # (c) notify: once per event while it lasts
     sent = []

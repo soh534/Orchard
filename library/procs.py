@@ -19,6 +19,7 @@ nothing outside this module can: every fact below takes or gives a Proc, carried
   tree(p)              the process and every descendant, read from the system's own table now (Windows: a ToolHelp snapshot and each
                        process's own creation time; elsewhere: ps) - [Proc], the process first, [] when it is not running
   parent(p)            the process that started it, while both run as themselves; None where it has ended, or its pid is another's now
+  every()              every process of the machine whose birth can be read, from the same table - [Proc]
   alive(procs)         those of them still running as themselves; kinds(procs) their program names, counted
   end(p)               the process ended by its own handle, only while it is that process
   kill_tree(p)         the process and every descendant ended, each by its own handle and only while it is the process read; True when
@@ -188,6 +189,11 @@ def parent(p):
     if not isinstance(p, Proc) or p.born is None:
         return None
     return _parent(_table(), p)
+
+
+def every():
+    """Every process of the machine now whose birth can be read (the system's own say none)."""
+    return [Proc(pid, born) for pid, _parent, born in _table() if born is not None]
 
 
 def alive(procs_):
@@ -539,6 +545,7 @@ def head(root):
 
 def _selftest():
     from pathlib import Path
+    import scratch
     fails = []
     if not running(me()) or running(Proc(0, 1)) or running(heard("x")) or running(Proc(-1, 1)) or running(os.getpid()):
         fails.append("this process runs; 0, a word, a negative and a bare pid do not")
@@ -561,7 +568,7 @@ def _selftest():
         fails.append("the program a process runs is its own image, read while it is that process: %r %r %r" % (ran_, sys.executable, program(me())))
     shell = os.environ.get("ComSpec") if os.name == "nt" else "/bin/sh"           # ...and another program's child says that program, not this interpreter
     if shell and os.path.exists(shell):
-        other = subprocess.Popen([shell], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)   # waits on its input: a process of its own
+        other = subprocess.Popen([shell], cwd=os.path.dirname(shell), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)   # waits on its input: a process of its own
         ran_other = program(of(other.pid))
         other.kill(); other.wait()
         if not ran_other or os.path.normcase(os.path.realpath(ran_other)) != os.path.normcase(os.path.realpath(shell)):
@@ -609,16 +616,12 @@ def _selftest():
     c.close()
     # A PROCESS STOPPED IS STOPPED WHOLE: a process that starts a child that starts its own (the server and its compute children, by hand),
     # read as its tree from the system; ended by kill_tree, none of it is left. Broken on purpose - the root alone ended - the rest runs on.
-    nest ="import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)']); time.sleep(120)"
-    family = lambda: subprocess.Popen([sys.executable, "-c", "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', %r]); time.sleep(120)" % nest])
+    nest ="import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', 'import time; print(1, flush=True); time.sleep(120)']); time.sleep(120)"
+    family = lambda: subprocess.Popen([sys.executable, "-c", "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', %r]); time.sleep(120)" % nest], stdout=subprocess.PIPE)
     for broken in (False, True):
         root = family()
-        whole = []
-        for _ in range(100):                                      # until the grandchild stands
-            whole = tree(of(root.pid))
-            if len(whole) >= 3:
-                break
-            time.sleep(0.1)
+        root.stdout.readline()                                    # the grandchild stands: its word comes up the one pipe of them all
+        whole = tree(of(root.pid))
         if broken:
             root.kill(); root.wait()
             time.sleep(0.5)
@@ -695,9 +698,15 @@ def _selftest():
             and peak_private(Proc(km.pid, km.born + 1)) is None and held([Proc(km.pid, km.born + 1)]) == 0):
         fails.append("the machine's memory: a peak of 300 MB let go %s, held alone %s, held whole %s, free %s" % (peak_k, alone, whole, free))
     kill_tree(of(kid_m.pid))
-    h = head(Path(__file__).resolve().parent.parent)
-    if not (h is None or (len(h) == 40 and all(c in "0123456789abcdef" for c in h))):
-        fails.append("head: a commit id or None: %r" % h)
+    with scratch.block() as d_:                              # a hand checkout: none before it is one, then the commit it is at, and the next
+        none_, said_h = head(d_), []
+        for k_ in range(2):
+            for words in (["init", "-q"], ["-c", "user.name=rig", "-c", "user.email=rig@example.com", "commit", "-q", "--allow-empty", "-m", str(k_)]):
+                subprocess.run(["git", *words], cwd=d_, check=True, capture_output=True)
+            at_ = [p_ for p_ in Path(d_, ".git", "refs", "heads").iterdir()][0].read_text(encoding="utf-8").strip()
+            said_h.append(head(d_) == at_ and len(at_) == 40 and at_)
+        if none_ is not None or not all(said_h) or said_h[0] == said_h[1]:
+            fails.append("head: the commit a checkout is at, None where there is none: %r %r" % (none_, said_h))
     print("RESULT:", "ALL PASS" if not fails else "FAILURES: %s" % fails)
     return not fails
 

@@ -171,9 +171,16 @@ _STAMP = {}                                      # a kept file -> its modificati
 
 # ---------------------------------------------------------------- ONE CODE IDENTITY PER DERIVATION (2026-11-04) ------------------------
 HERE = Path(__file__).resolve().parent
-LIBRARY = {p.stem for p in HERE.glob("*.py")}
+_OURS = {}                                       # a module's name -> whether it is the library's (_ours)
 NOT_THE_CODE = {"lines", "world", "candles", "candle_store", "candles_archive", "dataset_query", "dataset_meta", "derivations", "kept", "ingest", "identity", "reference", "polygon_fetch", "tables", "paths", "fileio", "env", "memo", "procs", "asking"}   # THE DATA'S OWN LAYERS: what they answer is what a derivation read (world.cells_id, the membership), so a change to how they answer moves that, not this
 ENGINE = ("simulate", "execution", "matcher", "timeline", "rule_strategy", "candle_strategy", "basket_strategy", "signal_strategy")   # what a kept run's code is followed from
+
+
+def _ours(name):
+    """Is this module a file of the library? Each name asked for itself, once a process: a file no one names is none of a derivation's code."""
+    if name not in _OURS:
+        _OURS[name] = (HERE / (name + ".py")).is_file()
+    return _OURS[name]
 
 
 def _plain(v):
@@ -307,7 +314,7 @@ def built_id(built, *things):
             todo += [("%s[%r]" % (at, k), x) for k, x in o.items()]
         elif inspect.isfunction(o):
             roots.append(o)
-        elif type(o).__module__ in LIBRARY:
+        elif _ours(type(o).__module__):
             roots.append(type(o))
             todo += [(at + "." + k, x) for k, x in vars(o).items()]
     return _hashed(*_walk(roots, True, by_name_too=False), sorted(plain))
@@ -320,7 +327,7 @@ def _walk(things, follow, also=(), by_name_too=True):
     not_code = NOT_THE_CODE - set(also)
 
     def join(mod):
-        if mod.__name__ in joined or mod.__name__ in not_code or mod.__name__ not in LIBRARY:
+        if mod.__name__ in joined or mod.__name__ in not_code or not _ours(mod.__name__):
             return
         joined.add(mod.__name__)
         for v in _defined_in(mod):
@@ -350,7 +357,7 @@ def _walk(things, follow, also=(), by_name_too=True):
             classes.setdefault("%s.%s" % (o.__module__, o.__qualname__), []).append(",".join(plain) + "|" + ",".join(b.__name__ for b in o.__bases__))
             todo += fns
             if follow:
-                todo += [b for b in o.__bases__ if b.__module__ in LIBRARY and b.__module__ not in not_code]
+                todo += [b for b in o.__bases__ if _ours(b.__module__) and b.__module__ not in not_code]
             continue
         if not inspect.isfunction(o):
             continue
@@ -371,7 +378,7 @@ def _walk(things, follow, also=(), by_name_too=True):
             names.add(k)
             todo += by_name.get(k, [])
         for k in _imported_by(o.__code__) if by_name_too else ():
-            if k in LIBRARY and k not in not_code:                       # a module this function imports where it runs
+            if _ours(k) and k not in not_code:                           # a module this function imports where it runs
                 try:
                     join(importlib.import_module(k))
                 except Exception:                                        # a module that cannot be loaded here runs nothing here
@@ -380,7 +387,7 @@ def _walk(things, follow, also=(), by_name_too=True):
             g = here.get(k)
             if inspect.ismodule(g):
                 join(g)
-            elif (inspect.isfunction(g) or inspect.isclass(g)) and g.__module__ in LIBRARY and g.__module__ not in not_code:
+            elif (inspect.isfunction(g) or inspect.isclass(g)) and _ours(g.__module__) and g.__module__ not in not_code:
                 todo.append(g)
             elif isinstance(g, dict):
                 todo += [v for v in g.values() if inspect.isfunction(v) or inspect.isclass(v)]
@@ -1323,7 +1330,7 @@ class Outer:
 def build(n):
     return Outer(n), "c", None
 """
-        LIBRARY.add("cid_built")
+        _OURS["cid_built"] = True
         as_built = lambda src, n=5: (lambda m_: built_id(m_.build(n)))(load(src, "cid_built"))
         b0 = as_built(BUILT)
         chk("THE CODE OF A THING AS BUILT: the same source and numbers, the same identity", as_built(BUILT) == b0)
@@ -1345,6 +1352,12 @@ def build(n):
         outs.append(r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[-300:])
     chk("A RUN'S CODE IS THE SAME NUMBER IN EVERY PROCESS: other hash seeds, other modules imported first and in another order, and the engine's memos filled by a run - and walked again after that run, the number taken before it (2026-11-06: a memo filled at run time and read by the walk would make every kept run a remaking in another process, silently)",
         outs[0] == outs[1] == outs[2] and len(outs[0].split()) == 2, outs)
+    asks = ("import os, sys; sys.path.insert(0, %r); lists = []\nhere = lambda p: os.path.normcase(os.path.abspath(str(p or '.'))) == os.path.normcase(%r)\n"
+            "def heard(event, args):\n    if event in ('os.listdir', 'os.scandir') and here(args[0]) and not sys._getframe(1).f_code.co_filename.startswith('<frozen importlib'):\n        lists.append(event)\n"
+            "sys.addaudithook(heard)\nimport kept as K\nK.run_code()\nprint(len(lists), K._ours('simulate'), K._ours('numpy'), K._ours('no_such_module'))") % (str(HERE), str(HERE))
+    r = subprocess.run([sys.executable, "-c", asks], capture_output=True, text=True, timeout=300)
+    chk("A DERIVATION'S CODE IS THE MODULES IT NAMES: each asked for by its own name and the library never listed, so a new file there is no part of what was read",
+        r.stdout.split() == ["0", "True", "False", "False"], (r.stdout, r.stderr[-300:]))
     fns = _walk([importlib.import_module(m) for m in ENGINE], True)[0]
     mods = {k.split(".")[0] for k in fns}
     chk("...AND IT IS WHAT MAKES A RUN: the engine and the strategies in it, none of the data's own layers nor the server (%d functions over %d modules)" % (len(fns), len(mods)),

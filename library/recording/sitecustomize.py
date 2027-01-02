@@ -10,9 +10,12 @@ Orchard's are all seen - a hook that waited for an import of the program's own w
   start  a program started: its token, the folder it stood in, its command; `unstarted` when the system refused the start
   host   another computer asked
   blind  a read this record cannot see: the run is never kept
+  by     which recording wrote this: the name of the folder its runner laid it in
 
 EVERY START CARRIES THE RECORDING ON, whatever environment the program gave its child: the system's one call that starts a program is wrapped, and the
-child is handed its token there. A Python writes the token's record at its birth; a start of a Python with no record was not seen (rig_runs.seen).
+child is handed its token there. A Python writes the token's record at its birth; a start of a Python with no record was not seen (rig_runs.seen). THE START OF A PYTHON
+ENDS WITH ITS BIRTH SAID: the program that started it has its handle once the record stands, or once it ended by itself, so none is ended by its starter before it could speak.
+A PROCESS HAS ONE RECORDING, THE NEAREST RUNNER'S: a rig that is a runner itself lays its own for the rigs it starts, and that one speaks there, to every runner above it too.
 Each line is written the moment the thing is first read, so a process ended from outside has said all it read until then.
 The word it is handed (ORCHARD_RIG_READS) is a list, root|folder|token|temp folder after one another: a rig that runs a runner of its own is recorded by both."""
 import os
@@ -58,11 +61,18 @@ class _Record:
 
 
 def _stand():
+    stat = os.stat                                            # the system's own, before it is recorded (asked)
     records = [_Record(*r) for r in heard(os.environ.get(WORD))]
     if not records:
         return
     here = os.path.dirname(os.path.abspath(__file__))
     sys.path[:] = [p for p in sys.path if os.path.normcase(os.path.abspath(p)) != os.path.normcase(here)]   # its own folder is on the path only to be found at the birth
+
+    for r in records:
+        os.close(os.open(os.path.join(r.into, r.token + ".born"), os.O_WRONLY | os.O_CREAT))     # said once every record of this process stands
+
+    for r in records:
+        r.say("by", os.path.basename(here))
 
     def note(kind, path, *more):
         """A path read, said to every record; a path given as a number is a file already opened."""
@@ -163,6 +173,22 @@ def _stand():
     if os.name == "nt":
         import _winapi
         create, count = _winapi.CreateProcess, [0]
+        SUSPENDED, DEAF_MS, LOOK_MS = 0x4, 10_000, 2                # a Python told to hear no word of its starter (-I, -E, -S) says nothing: waited for this long, and not seen
+
+        def is_python(app, command):
+            word = str(app or "") or str(command or "").strip()
+            word = word if app else word[1:].split('"', 1)[0] if word.startswith('"') else word.split(" ", 1)[0]
+            return os.path.basename(word).lower().startswith(("python", "py.exe"))
+
+        def birth(token, process):
+            """Until the Python just started says its birth, or has ended."""
+            for _ in range(DEAF_MS // LOOK_MS):
+                try:
+                    stat(os.path.join(records[0].into, token + ".born"))
+                    return
+                except OSError:
+                    if _winapi.WaitForSingleObject(process, LOOK_MS) == _winapi.WAIT_OBJECT_0:
+                        return
 
         def asks(*a):
             return create(*a)
@@ -174,16 +200,20 @@ def _stand():
             mine = {r.into for r in records}
             words = [w for r in records for w in (r.root, r.into, token, r.scratch)] + [w for h in heard(kid.get(WORD)) if h[1] not in mine for w in h]
             kid[WORD] = "|".join(words)
-            at = next((k for k in kid if k.upper() == "PYTHONPATH"), "PYTHONPATH")
-            others = [p for p in (kid.get(at) or "").split(os.pathsep) if p and p != here]
-            kid[at] = os.pathsep.join([here] + others)
+            if len(words) == 4 * len(records):                          # no nearer runner named itself to this child: this recording is its own
+                at = next((k for k in kid if k.upper() == "PYTHONPATH"), "PYTHONPATH")
+                others = [p for p in (kid.get(at) or "").split(os.pathsep) if p and p != here]
+                kid[at] = os.pathsep.join([here] + others)
             everywhere("start", token, os.path.abspath(str(cwd) if cwd else "."), str(app or ""), str(command or ""))
             try:
                 go = type(start)(asks.__code__.replace(co_filename=sys._getframe(1).f_code.co_filename), {}, "asks", None, asks.__closure__)   # asked from a frame that says its caller's file: a hook of the program's own reads who starts a process there, and the recording is no one
-                return go(app, command, pa, ta, inherit, flags, kid, cwd, info)
+                made = go(app, command, pa, ta, inherit, flags, kid, cwd, info)
             except BaseException:
                 everywhere("unstarted", token)
                 raise
+            if is_python(app, command) and not flags & SUSPENDED:
+                birth(token, made[0])
+            return made
         _winapi.CreateProcess = start
     else:
         everywhere("blind", "what a process starts is recorded on Windows alone")

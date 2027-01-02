@@ -1503,9 +1503,10 @@ def _selftest():
     # every location read from it at import (the broker's files, the session fact); the round marker, the trader's log, the round words and
     # the trouble files are read from paths.STATE or a rig's own root at each ask. Restored at the end, so nothing of a rig can land in the
     # state the process was started on.
-    _was = (_pS.STATE, _pS.IBKR, _ibR.IBKR_DIR, SESSION.FILE)
+    _was = (_pS.STATE, _pS.IBKR, _ibR.IBKR_DIR, SESSION.FILE, procs.head)
     _own = Path(scratch.folder(prefix="trader-rig-state-")).resolve()
     _pS.STATE, _pS.IBKR, _ibR.IBKR_DIR, SESSION.FILE = _own, _own / "ibkr", _own / "ibkr", _own / "state" / "session.json"
+    procs.head = lambda root: "5e" * 20                           # the commit the round marker names: a hand one
     _cmd_at = lambda d: XT.stamp(XT.moment(XT.et(d, "08:00")))   # a rig's command acts at 08:00 of its date: after the last day's end, before the next open
     _at = lambda d: XT.stamp(XT.moment(XT.et((_dt.date.fromisoformat(d) + _dt.timedelta(days=1)).isoformat(), "00:30")))   # a rig's cycle runs half an hour after its trading day ended (its midnight)
     DAY = XT.size_named(1, "day")
@@ -1562,7 +1563,7 @@ def _selftest():
         _ssR.PATH = _was_saved
         _rounds.said = _said0
         _ibR.Ibkr = _real_ibkr
-        _pS.STATE, _pS.IBKR, _ibR.IBKR_DIR, SESSION.FILE = _was
+        _pS.STATE, _pS.IBKR, _ibR.IBKR_DIR, SESSION.FILE, procs.head = _was
     chk("A RIG ASKS NO BROKER: no IBKR adapter was made by any rig (each was refused, and none was asked)", not _asked_ibkr, str(_asked_ibkr))
     live_home = str(_rounds._home(_started_on).resolve())
     chk("A RIG'S BOOK NEVER SPEAKS INTO THE STATE IT WAS STARTED ON: of the %d round words the rig's books and loops said, none resolved to %s (each book's word is kept in the state its ledgers are under)" % (len(_homes), live_home),

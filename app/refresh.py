@@ -1667,7 +1667,8 @@ def _selftest():
     if not ok:
         fails.append("the process")
     # A CANDIDATE'S PASS IS ON ITS STARTER'S LEASH: a real fill() whose pass never ends (its worker held), its supervisor a process the rig kills - it ends
-    fill_s = ("import time, refresh, paths\n"
+    fill_s = ("import time, refresh, paths, procs\n"
+              "procs.head = lambda root: 'the rig'\n"
               "refresh._worker = lambda: time.sleep(10 ** 6)\n"
               "refresh.stands = lambda: {'stands': False, 'why': 'the rig', 'world': 'the rig', 'read': None}\n"
               "paths.new_locations = lambda: {}\n"

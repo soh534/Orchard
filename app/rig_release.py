@@ -4,7 +4,8 @@ that act on the computer too - and the day the door it proves is broken, they an
 - a write that is this computer's alone (serve.WRITES) is a stand-in that says it was reached and does nothing; /landing alone is real, at the
   server's own port, where a landing is handed over;
 - a process is started only if it is the release's own compute child or a question to git, and ended only if it is of the release's own tree:
-  anything else is refused where Python starts it or procs ends it, whatever code asked.
+  anything else is refused where Python starts it or procs ends it, whatever code asked;
+- the commit the checkout is at is a hand one (COMMIT): a release says which it is, and no rig's outcome hangs on which.
 
 Each thing reached or refused is a line of `reached(state)`, which a rig holds to what it meant to reach.
 
@@ -21,6 +22,9 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "library")]
 import env  # noqa: E402,F401                        # where this process stands: where its starter named it, else a session's own (env.stand_as)
 STARTS = ("subprocess.Popen", "_winapi.CreateProcess", "os.system", "os.startfile", "os.exec", "os.posix_spawn", "os.spawn", "webbrowser.open")
+
+
+COMMIT = "c0" * 20                                    # the commit of a rig's release
 
 
 class Outside(RuntimeError):
@@ -52,9 +56,17 @@ def _own(line):
     return words.startswith((subprocess.list2cmdline([sys.executable]) + " ", '"%s" ' % sys.executable)) and "serve.py" in words and "--compute " in words + " " or words.startswith("git ")
 
 
-def shut():
-    """From here this process starts and ends nothing that is not its own."""
+def hand_commit():
+    """From here the checkout this process runs from is at COMMIT, whoever asks (procs.head)."""
     import procs
+    real = procs.head
+    procs.head = lambda root: COMMIT if Path(root).resolve() == HERE.parent else real(root)
+
+
+def shut():
+    """From here this process starts and ends nothing that is not its own, and asks no one which commit it is."""
+    import procs
+    hand_commit()
     import threading
     here = threading.local()                          # due: this thread's Popen was let by, and the one CreateProcess it goes through is still to come
 
@@ -96,6 +108,11 @@ def stand_in(serve):
     for route, w in list(serve.WRITES.items()):
         if w.askers == asker.THIS_COMPUTER:
             serve.WRITES[route] = w._replace(make=standing(route, w.make))
+
+
+def as_it_is(*words):
+    """The command line of serve.py with its own writes and its own starts, on a rig's hand data: the commit alone a hand one."""
+    return [sys.executable, "-c", "import sys; sys.path.insert(0, %r); import rig_release; rig_release.hand_commit(); import serve; serve.main()" % str(HERE), *[str(w) for w in words]]
 
 
 def command(*words):

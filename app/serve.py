@@ -3920,8 +3920,16 @@ def _code_times():
 
 _CODE_TIMES = _code_times()                           # THE CODE THIS PROCESS LOADED, read once at its load (2026-11-02): the reload watch starts from these times and the stamp names them
 _CODE_STAMP = _proving.code_stamp(HERE.parent)        # the code this process runs, named at its start (proving.code_stamp)
-_CODE_COMMIT = procs.head(HERE.parent) or "no commit"   # the release this process is: its commit
-_CODE_NAME = "%s %s" % (_CODE_COMMIT, _CODE_STAMP)   # its commit and its files' times: what a reply says made it
+
+
+def _name_release(commit):
+    """The release this process is, named as a server is born (main): its commit, and its commit with its files' times - what a reply says made it."""
+    global _CODE_COMMIT, _CODE_NAME
+    _CODE_COMMIT = commit or "no commit"
+    _CODE_NAME = "%s %s" % (_CODE_COMMIT, _CODE_STAMP)
+
+
+_name_release(None)                                   # a process that serves nothing is no release
 
 
 def _kept_made():
@@ -5199,6 +5207,7 @@ def _selftest():
         print(("PASS " if cond else "FAIL "), name, note)
 
     import paths as _pt_c
+    _name_release("5e" * 20)                # a hand commit: which one it is decides nothing here
     _pt_c.stand_rig("orchard-serve-rig-")   # A RIG IS A PROOF ON HAND-MADE THINGS: its asks' record, its makings and the engine children it starts stand on hand things of its own
     _rig_stretch(chk)
     _asked_rig(chk)
@@ -6042,10 +6051,11 @@ def _selftest():
     chk("...never more processes than the machine runs at once: at the cap a fourth work waits where the work load is least, and nothing more is started",
         len(set(taken[:3])) == 3 and taken[3] in taken[:3] and started == ["clustering"], (taken, started))
     import subprocess as _sp2
+    import rig_release
 
     def _real(family):
         s_ = socket.socket(); s_.bind(("127.0.0.1", 0)); cport = s_.getsockname()[1]; s_.close()
-        return cport, _sp2.Popen([sys.executable, str(HERE / "serve.py"), "--compute", str(cport)], env=dict(os.environ, ORCHARD_SUP_PID=procs.said(procs.me()), ORCHARD_FAMILY=family),
+        return cport, _sp2.Popen(rig_release.as_it_is("--compute", cport), env=dict(os.environ, ORCHARD_SUP_PID=procs.said(procs.me()), ORCHARD_FAMILY=family),
                                  cwd=str(HERE), stdout=_sp2.DEVNULL, stderr=_sp2.DEVNULL)
     # ...WHAT A BURST STARTED GOES ONCE IT IS OVER (2026-11-09): on members made by hand, the clock handed in
     hp3 = _Pool(None, 8)
@@ -6229,8 +6239,8 @@ def _selftest():
     _slo_flush(slo_file, time.time() + 60)
     said = [json.loads(x) for x in slo_file.read_text(encoding="utf-8").splitlines()]
     chk("THE SERVICE LEVEL OF THE USER'S ASKS: a minute is a line once it has ended - the user's asks, how many stood over the standard, the slowest and what it was, the release that served them (its commit), and the same by route",
-        not early and len(said) == 1 and said[0]["asks"] == 3 and said[0]["over"] == 1 and said[0]["slowest"] == 3.5 and said[0]["path"] == "/backtest?slow" and said[0].get("code") == procs.head(HERE.parent)
-        and len(said[0].get("code") or "") == 40 and said[0].get("routes") == {"/backtest": [2, 1, 3.5], "/saved": [1, 0, 0.2]}, said)
+        not early and len(said) == 1 and said[0]["asks"] == 3 and said[0]["over"] == 1 and said[0]["slowest"] == 3.5 and said[0]["path"] == "/backtest?slow" and said[0].get("code") == "5e" * 20
+        and said[0].get("routes") == {"/backtest": [2, 1, 3.5], "/saved": [1, 0, 0.2]}, said)
     import derivations as _dvr
 
     class _Waited:
@@ -6282,10 +6292,9 @@ def _selftest():
         "nor is one split between a run and a book another ask makes, nor one that waited its turn among the strategies being made ('waiting for N strategies being made before it') and then its making; "
         "5 s of anything else is (243 s with 238 s of the making; 4 s of another wait)",
         by_route == {"/backtest": [4, 1, 5.0], "/chart": [1, 1, 4.0]}, by_route)
-    head = procs.head(HERE.parent)
-    chk("EVERY REPLY NAMES THE CODE THAT MADE IT: a forwarded one the child's, and how many runs the child made whole; the next on the same connection this process's own, a static file's too, naming this checkout's commit",
+    chk("EVERY REPLY NAMES THE CODE THAT MADE IT: a forwarded one the child's, and how many runs the child made whole; the next on the same connection this process's own, a static file's too, naming its commit",
         forwarded.getheader("X-Orchard-Code") == "the child's code" and forwarded.getheader("X-Orchard-Made") == "7"
-        and own.getheader("X-Orchard-Code") == _CODE_NAME and filed.getheader("X-Orchard-Code") == _CODE_NAME and bool(head) and _CODE_NAME.startswith(head), (forwarded.getheader("X-Orchard-Code"), own.getheader("X-Orchard-Code"), head))
+        and own.getheader("X-Orchard-Code") == _CODE_NAME and filed.getheader("X-Orchard-Code") == _CODE_NAME and _CODE_NAME.startswith("5e" * 20 + " "), (forwarded.getheader("X-Orchard-Code"), own.getheader("X-Orchard-Code")))
     chk("the listen queue: 40 new connections at once while the process is busy - none refused, every one answered (the default 5 refused 109 of 200)",
         not refused and len(done) == 40 and all(d.startswith(b"HTTP/1.1 204") for d in done), str((len(refused), len(done), done[:1])))
     # AN ASK PAST THE STANDARD SAYS WHERE IT STANDS (2026-11-10: the sector colour of 14.9 s ended before the first look at 15 s)
@@ -6359,9 +6368,11 @@ def _one_saved_work_rig(chk):
     live_port, verify_port = ports
     base_env = {k: v for k, v in os.environ.items() if not k.startswith("ORCHARD_")}
 
+    import rig_release
+
     def up(name, port, more, env_more):
         log = open(one / ("%s.log" % name), "ab")
-        procs_[name] = _spo.Popen([sys.executable, str(HERE / "serve.py"), str(port), "--worker", "--compute-off", *more], cwd=str(HERE),
+        procs_[name] = _spo.Popen(rig_release.as_it_is(port, "--worker", "--compute-off", *more), cwd=str(HERE),
                                   env=dict(base_env, ORCHARD_LOCAL=str(local), **env_more), stdout=log, stderr=_spo.STDOUT)
         t0 = time.time()
         while time.time() - t0 < 90:
@@ -6388,6 +6399,9 @@ def _one_saved_work_rig(chk):
     try:
         up("live", live_port, [], {})
         up("verify", verify_port, ["--verify"], {"ORCHARD_STATE": str(one / "verifystate")})
+        with _uro.urlopen("http://127.0.0.1:%d/saved" % live_port, timeout=60) as r_:
+            named_ = r_.headers.get("X-Orchard-Code") or ""
+        chk("A SERVER IS BORN NAMING ITS RELEASE: a real one's reply names the commit of the checkout it runs from, as the process facts say it", named_.startswith(rig_release.COMMIT + " "), named_)
         hand = "sma:20(dollars)~s/1D"                                                   # a formula built by hand that is the average dollar volume's own definition (the shipped line sma:{n}(dollars))
         hand_rule = {"buy": [{"exec": "next_open", "while": [{"src": hand, "what": "above", "obj": {"num": 0}}]}], "sell": [{"exec": "next_open", "while": [{"src": hand, "what": "below", "obj": {"num": 0}}]}]}
         seam = {"rule": {"buy": [{"when": None, "exec": "next_open", "while": [{"src": hand, "chipSpec": hand, "what": "above", "obj": {"num": 0}}]}], "sell": []}, "spec": _RLo.encode(hand_rule),
@@ -6578,6 +6592,7 @@ def main():
     mode, opt = _modes.asked(sys.argv[1:], MODES, "app/serve.py")
     if mode == "--selftest":
         sys.exit(0 if _selftest() else 1)
+    _name_release(procs.head(HERE.parent))
     PORT = opt["port"] if "port" in opt else int(os.environ.get("PORT") or 8765)   # the table's port (0: the system gives one; a --front's value is its own, never the port), else the PORT environment, else 8765
     if mode == "--compute":
         _serve_compute(PORT)

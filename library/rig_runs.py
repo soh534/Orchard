@@ -59,6 +59,11 @@ COMPILING = 60 * fileio.TICK                          # ns: longer than any sour
 CODE = hashlib.sha256(Path(__file__).resolve().read_bytes() + b"\0" + Path(fileio.__file__).read_bytes() + b"\0" + RECORDING).hexdigest()   # the runner's own code, as this process loaded it: this file, the rule a file is read again by (fileio.under_word) and the recording
 
 
+def recording_name():
+    """The name of this runner's recording: what its records say wrote them."""
+    return checksum(RECORDING)[:16]
+
+
 def checksum(data):
     return hashlib.sha256(data).hexdigest()[:32]
 
@@ -241,6 +246,8 @@ def seen(into, wt):
         return [], "the rig's own process wrote no record of its birth"
     never = {ln[1] for ln in lines if ln[0] == "unstarted"}
     facts, why = {ln for ln in lines if ln[0] in ("file", "is") + LISTED}, [ln[1] for ln in lines if ln[0] == "blind"]
+    if {ln[1] for ln in lines if ln[0] == "by"} - {recording_name()}:
+        why.append("another version of the recording wrote what a process of it read: what that left out is not known")   # a rig that is a runner of its own, its recording newer
     own = own_addresses() if any(ln[0] == "host" for ln in lines) else ()
     for name in {ln[1].split("%")[0] for ln in lines if ln[0] == "host"}:
         if name in own:
@@ -332,6 +339,17 @@ def run(cmd, cwd, env, timeout):
         return Ran(124, (out or "") + "\n" + ended + "\n", err or "", ended)
 
 
+def unrecorded(cmd):
+    """`cmd` run to its end where this process stands, under no recording, whoever started this one -> its exit code. Started past the one call a recording
+    wraps, which says so (blind): what runs here is part of no pass."""
+    word = os.environ.pop(WORD, None)
+    try:
+        return os.spawnv(os.P_WAIT, cmd[0], [subprocess.list2cmdline([c]) for c in cmd] if os.name == "nt" else list(cmd))   # never spawnve, which ends this Python (3.13 on Windows) with an access violation
+    finally:
+        if word is not None:
+            os.environ[WORD] = word
+
+
 class Table:
     """THE KEPT PASSES OF THE MACHINE: a folder per rig, a file per pass, written whole under a name made of what it holds - so two runners never write over each other.
     A pass: {rig, by (made_by), facts: [[fact, what it said]], at, secs}."""
@@ -386,7 +404,8 @@ class Runner:
         self.wt, self.env, self.table = Path(wt).resolve(), dict(kid_env), Table(table) if table is not None else None
         self.environment = environment(self.wt, self.env)             # one for every rig of this runner
         self.pythons, self.sums = {}, {}                              # sums: the checksum of each file of the checkout under its word, carried from rig to rig (standing)
-        self.recording = Path(scratch.folder(prefix="rig-recording-"))
+        self.recording = Path(scratch.folder(prefix="rig-recording-")) / recording_name()
+        self.recording.mkdir()
         (self.recording / RECORDER).write_bytes(RECORDING)
 
     def by(self, cmd):
@@ -458,7 +477,7 @@ def _selftest():
         print(("PASS " if cond else "FAIL ") + name + ("" if cond else "  " + str(note)), flush=True)
         if not cond:
             fails.append(name)
-    global run
+    global run, RECORDING
     home = Path(scratch.folder(prefix="rig-runs-")).resolve()
     wt, outside = home / "checkout", home / "outside"
     files = {"lib/shared.py": "WORD = 'one'\n", "lib/other.py": "WORD = 'other'\n", "data/list.txt": "a\nb\n", "data/childs.txt": "the child's\n", "listed/one.txt": "1", "readme.txt": "nobody reads this",
@@ -471,6 +490,7 @@ def _selftest():
              "index.py": "import os, subprocess; print(subprocess.run(['git', 'ls-files', '--cached', '.'], cwd=os.getcwd(), capture_output=True, text=True, check=True).stdout)\n",
              "log.py": "import subprocess; subprocess.run(['git', 'log', '-1'], check=True, stdout=subprocess.DEVNULL)\n",
              "red.py": "import sys; print('FAIL'); sys.exit(1)\n",
+             "killer.py": "import subprocess, sys\nfor _ in range(5):\n    p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n    p.kill()\n    p.wait()\n",
              "deaf.py": "import subprocess, sys\nsubprocess.run([sys.executable, '-I', '-c', \"open('data/list.txt').read()\"], check=True)\n",
              "handed.py": "import subprocess\nsubprocess.run(['cmd', '/c', 'type', 'data\\\\list.txt'] if __import__('os').name == 'nt' else ['cat', 'data/list.txt'], check=True, stdout=subprocess.DEVNULL)\n",
              "abroad.py": "import socket\ntry:\n    socket.getaddrinfo('a-name.invalid', 80)\nexcept OSError:\n    pass\n",
@@ -478,6 +498,11 @@ def _selftest():
              "hears.py": "import subprocess, sys\nby = []\nsys.addaudithook(lambda e, a: by.append(sys._getframe(1).f_code.co_filename) if e == '_winapi.CreateProcess' else None)\n"
                          "subprocess.run([sys.executable, '-c', ''], check=True)\nsys.exit(0 if all(b == subprocess.__file__ for b in by) else 1)\n",
              "saved.py": "import pathlib\nold = open('data/list.txt').read()\npathlib.Path('data/list.txt').write_text(old + 'c\\n')\n",
+             "runner.py": "import os, sys; sys.path.insert(0, %r); import rig_runs as R\nr = R.Runner('inner', R.machine_env(), 'inner/table')\n"
+                          "print([r.run(rig, [sys.executable, rig], 60)[1] for rig in ('killer.py', 'says.py')])\n"
+                          "sys.stdout.flush()\nsys.exit(R.unrecorded([sys.executable, 'word.py']))\n" % str(Path(__file__).resolve().parent),
+             "word.py": "import os; print('word', os.environ.get(%r))\n" % WORD,
+             "says.py": "print('said')\n", "inner/says.py": "print('said')\n",
              "leaves.py": "import os, pathlib\np = pathlib.Path(os.environ['ORCHARD_LOCAL']); p.mkdir(parents=True, exist_ok=True); (p / 'left.txt').write_text('x')\n"}
     for name, text in files.items():
         (wt / name).parent.mkdir(parents=True, exist_ok=True)
@@ -612,6 +637,20 @@ def _selftest():
             and "another computer: a-name.invalid" in str(why["abroad.py"]) and "data/list.txt" in str(why["saved.py"]) and "not empty" in str(why["leaves.py"]), (twice, why))
         at = str(wt)
         chk("THE RECORDING IS NOT SEEN BY WHAT IT RECORDS: a rig whose own hook reads who starts a process finds the file that asked, as it would unrecorded", ask("hears.py") == (["hears.py"], {"hears.py": None}))
+        (wt / "inner" / "killer.py").write_text(files["killer.py"], encoding="utf-8")
+        true_, over = RECORDING, {}
+        try:
+            for name, bytes_ in (("the same", true_), ("another", true_.replace(b"                birth(token, made[0])", b"                pass"))):   # the other gives the handle before the birth is said
+                RECORDING = bytes_
+                with_ = Runner(wt, kid_env, table)
+                ran_, why_ = with_.run("runner.py", [sys.executable, "runner.py"], 120)
+                over[name] = (ran_.returncode, ran_.stdout.split("\n")[:2], "another version of the recording" in (why_ or ""), "os.spawn" in (why_ or "") or "_winapi" in (why_ or ""), ran_.stderr[-300:])
+        finally:
+            RECORDING = true_
+        chk("A RUNNER UNDER ANOTHER RUNNER RECORDS BY ITS OWN RECORDING, whatever the one above it lays: its rigs are seen and kept; the one above knows a record of another version and keeps nothing; "
+            "and what runs unrecorded has no word of a recording, and is said to be unseen", over == {"the same": (0, ["[None, None]", "word None"], False, True, ""), "another": (0, ["[None, None]", "word None"], True, True, "")}, over)
+        killed = [ask("killer.py") for _ in range(2)]
+        chk("A PYTHON ENDED THE MOMENT IT WAS STARTED IS SEEN: its starter has its handle once its birth is written down, so the rig is kept", killed == [(["killer.py"], {"killer.py": None}), ([], {})], killed)
         itself = [ask("itself.py") for _ in range(2)]
         chk("THIS COMPUTER'S OWN ADDRESS IS NO OTHER COMPUTER: a rig that asks itself at it is kept, under the address being this computer's", itself == [(["itself.py"], {"itself.py": None}), ([], {})], itself)
         chk("GIT WORKS WHERE IT IS TOLD: a folder outside the checkout though it was started inside, the checkout when it is told that or nothing",
@@ -696,4 +735,6 @@ def _selftest():
 
 
 if __name__ == "__main__":
+    if WORD in os.environ:                                          # THE RIG OF THE RECORDING STANDS UNDER NO OTHER: the gate that runs it is the runner that answers now, this code may be the next
+        sys.exit(unrecorded([sys.executable, str(Path(__file__).resolve())]))
     sys.exit(0 if _selftest() else 1)
