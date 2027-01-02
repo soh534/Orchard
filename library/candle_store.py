@@ -14,7 +14,7 @@ POLYGON'S REPLIES: its size names, its stamps, its whole-market replies.
 KEPT CURRENT FROM THE ARCHIVE (refresh, under the file's lock): no frame in the pack that brings a session anything new - nothing to do, however
 often the vendor was asked again and answered the same (_behind_pack); new frames holding only sessions
 after the file's last - their rows appended; a frame holding an earlier session (Polygon corrected it) - its rows put in place; which
-sessions moved is asked of the file's table.
+sessions moved is asked of the file's table, and no row of another session is read or written unless it stands elsewhere from then on (_take_in).
 
 THE HOLDER ASKED LAST IS THE ONE READ: a session of a name asked per name may have two holders, the archive's pack and the feed's last reply, kept
 beside the files as a tail of that name and that session ({size}/tails/{name}/{session}.tail). A reader takes each session whole from the one asked
@@ -32,8 +32,8 @@ candles lie inside a part of the trading day (a fixed length - keepable) is a fi
 reducer (candles.reduce_rows) from the security's file of the largest published size that fits inside it (source_of: a
 size from the largest published size that fits), every part of the day, raw (splits and identity are the record's, as for a published
 file), its VWAP the cell's six decimals - made at the first read of (size, security) and brought up to its source as every file is to its
-pack (_refresh_kept, one path): from the first session where what it read differs from what its source holds, reduced again from the kept
-candle holding that session's first row to the end and written with its table (the first kept row that differs logged); the
+pack (_refresh_kept, one path): the sessions where what it read differs from what its source holds, and no other, reduced again and those
+whose rows come out otherwise written, with its table (the first of them logged); the
 source's tail, the session under way, never kept (the accessor reads it from the source per ask); a source row breaking the data's own law
 refused at the build, naming the scope and the moment. A size made of trading days (a week, a month) is reduced from the day candles on
 each read, as it is: a few hundred rows, and the accessor's cover reads records day by day, which a candle spanning days does not fit. The
@@ -453,19 +453,86 @@ def _new_file(path, h, rows, tab):
     return hh
 
 
-def _write_in_place(path, h, tab, lo=None, rows=None):
-    """THE ONE WRITER'S WRITE WHERE THE FILE STANDS (under the file's lock): header, rows and table one generation - `rows` written from
-    row `lo` (None: the rows stand), the table after the file's h["rows"] rows, the file cut there. Returns the header written."""
+def _write_in_place(path, h, tab, runs=()):
+    """THE ONE WRITER'S WRITE WHERE THE FILE STANDS (under the file's lock): header, rows and table one generation - each of `runs` (a row's
+    place, the rows that stand from it on) written, every other row as it stands, the table after the file's h["rows"] rows, the file cut
+    there. Returns the header written."""
     hh = _named(h, tab)
     with _in_place(path) as (fh, g):
-        if rows is not None:
-            fh.seek(HEADER + lo * _ROW)
+        for at, rows in runs:
+            fh.seek(HEADER + at * _ROW)
             fh.write(rows.tobytes())
         fh.seek(HEADER + h["rows"] * _ROW)
         fh.write(_table_bytes(tab, g))
         fh.truncate()
         _write_head(fh, hh)
     return hh
+
+
+def _places(tab, moments):
+    """Where a table holds the sessions beginning at `moments`: (the place of each one's entry, whether it has one)."""
+    at = np.searchsorted(tab[:, 0], moments)
+    there = at < len(tab)
+    there[there] = tab[at[there], 0] == moments[there]
+    return at, there
+
+
+def _counts(tab, n):
+    """How many of the `n` rows each of a table's entries names."""
+    return np.diff(np.append(tab[:, 1], n))
+
+
+def _rows_of(fh, h, tab, which):
+    """The open file's rows of the entries `which` of its table (their places, in order) and no other: entries that stand together in one read."""
+    a = tab[which, 1]
+    b = a + _counts(tab, h["rows"])[which]
+    cut = np.flatnonzero(a[1:] != b[:-1]) + 1
+    got = []
+    for i, j in zip([0, *cut], [*cut, len(which)]) if len(which) else ():
+        fh.seek(HEADER + int(a[i]) * _ROW)
+        got.append(fh.read(int(b[j - 1] - a[i]) * _ROW))
+    return np.frombuffer(b"".join(got), dtype=np.int64).reshape(-1, len(FIELDS))
+
+
+def _take_in(path, h, tab, of, new, rows, tell=None, **says):
+    """SESSIONS TAKEN IN BY A FILE THAT STANDS, ONE PATH (under its lock; `h`, `tab`: its header and table as they stand): of the sessions
+    beginning at the moments `of` the file holds from now on what `new` says (their entries, in time order, each one's first row counted in
+    `rows`), one with no entry there no more; of every other what it held; its header `says` beside. A later session, a correction, a
+    session gone differ in WHICH ROWS MOVE, and that is asked here of the rows: the file holds a session's rows already exactly when the
+    identities are equal (held_sessions). THE WORK IS WHAT MOVED: a row is written when it is another row, or stands elsewhere than it stood
+    (behind a session that gained or lost rows), and read only when it has to be put elsewhere. `tell` is given the first session whose rows
+    move, before one is touched. With nothing moved and nothing else to say, nothing is written. Returns the header."""
+    at, there = _places(tab, new[:, 0])
+    held = np.full(len(new), _NONE_HELD, dtype=np.int64)
+    held[there] = tab[at[there], 2]
+    ours = held != new[:, 2]                                 # the sessions whose rows are other rows than the file's
+    stay, gone = ~np.isin(tab[:, 0], of), ~np.isin(tab[:, 0], new[:, 0]) & (tab[:, 2] != _NONE_HELD)
+    moved = np.concatenate([new[ours, 0], tab[~stay & gone, 0]])
+    from_ = new[:, 1].copy()                                 # where each entry's rows stand now: in `rows`, or in the file
+    from_[there & ~ours] = tab[at[there & ~ours], 1]
+    tab2 = np.concatenate([tab[stay], new])
+    n = np.concatenate([_counts(tab, h["rows"])[stay], _counts(new, len(rows))])
+    ours, from_ = np.concatenate([np.zeros(int(stay.sum()), dtype=bool), ours]), np.concatenate([tab[stay, 1], from_])
+    order = np.argsort(tab2[:, 0], kind="stable")
+    tab2, n, ours, from_ = tab2[order], n[order], ours[order], from_[order]
+    tab2[:, 1] = np.cumsum(n) - n
+    write = (n > 0) & (ours | (tab2[:, 1] != from_))
+    hh = dict(h, **dict(says, rows=int(n.sum()), **_ends(tab2, int(n.sum()))))
+    if not write.any() and np.array_equal(tab2, tab) and hh == h:
+        return h
+    shifted = write & ~ours                                  # the file's own rows that stand elsewhere from now on: read before one is written over
+    if shifted.any():
+        with fileio.open_read(path) as fh:
+            own = _rows_of(fh, h, tab, _places(tab, tab2[shifted, 0])[0])
+        from_[shifted] = len(rows) + np.cumsum(n[shifted]) - n[shifted]
+        rows = np.concatenate([rows, own])
+    to, k = tab2[write, 1], n[write]
+    put = rows[np.repeat(from_[write] - (np.cumsum(k) - k), k) + np.arange(int(k.sum()))]
+    cut = np.flatnonzero(to[1:] != to[:-1] + k[:-1]) + 1     # the entries that stand together are one write
+    runs = list(zip(to[np.append(0, cut)].tolist(), np.split(put, (np.cumsum(k) - k)[cut]))) if len(to) else []
+    if len(moved) and tell is not None:
+        tell(_sessions_of([int(moved.min())])[0])
+    return _write_in_place(path, hh, tab2, runs)
 
 
 def _tabled(path, h):
@@ -558,19 +625,10 @@ def refresh(size, scope, arch=None, root=None):
         if h is not None:
             if tab is None:                                  # rows written by code that knows no table: the one writer makes it from them
                 h, tab = _tabled(path, h)
-            changed = sorted(d for d, i in held.items() if i >= h["frames"])
-            moved = []
-            if changed:                                      # new sessions or corrected ones
-                rows = encode(arc.read_sessions(asz, scope, changed, arch, places=held), size, "%s %s" % (size, scope))
-                moved = _moved_sessions(tab, changed, rows)
-            if moved:                                        # NO WRITER DECIDES WHETHER A CHANGE DESERVES A NOTE: every session whose rows the write changes, appended or put again, from the first - logged before it is written (a session read from the feed's tail until now: take_down_tails)
-                log_fix(size, scope, moved[0], root)
-                # their rows put in place (_put), from the first that moved through the last, with the pack named, one generation
-                span = _session_stretches([moved[0], moved[-1]])
-                h = _put(size, scope, changed[changed.index(moved[0]):changed.index(moved[-1]) + 1], rows[(rows[:, 0] >= span[0, 0]) & (rows[:, 0] < span[1, 1])], root, pk)
-            else:
-                h = _write_in_place(path, dict(h, **pk), tab)
-            return h
+            changed = sorted(d for d, i in held.items() if i >= h["frames"])   # new sessions or corrected ones
+            rows = encode(arc.read_sessions(asz, scope, changed, arch, places=held) if changed else [], size, "%s %s" % (size, scope))
+            # NO WRITER DECIDES WHETHER A CHANGE DESERVES A NOTE: every session whose rows the write changes, appended or put again, from the first - logged before it is written (a session read from the feed's tail until now: take_down_tails)
+            return _take_in(path, h, tab, _session_stretches(changed)[:, 0], held_sessions(rows), rows, lambda first: log_fix(size, scope, first, root), **pk)
         rows = encode(arc.read_sessions(asz, scope, sorted(held), arch, places=held), size, "%s %s" % (size, scope))   # the whole file, from the archive
         told = _first_unlike(path, rows) if path.exists() else None
         if told is not None:                                 # a file of another format written again: from the first session whose rows differ from what it held
@@ -653,11 +711,11 @@ def _current(h, bound, src, sh, sbound):
 def _refresh_kept(size, scope, arch, root):
     """A FILE BUILT FROM ANOTHER BROUGHT UP TO IT, ONE PATH (a kept size's file from its source file; see the module's doc). Returns its
     header (None when the source holds nothing for the scope). Current - the two headers' identities equal - it is not written at all,
-    nothing asked of the archive and no row opened. Not current: the first entry where (the source's moment, the source's identity) is not
-    (the built file's moment, the identity it read) - a file not there, of another format or naming another source differs at its first;
-    from the built candle holding that session's first row to the end, the source's rows reduced again (_reduced), compared with the rows
-    the file holds from there (the first that differs logged), and written with its table as one generation. Made again whole is the same
-    path with the first difference at the start: a new file or a write in place is how the bytes reach the disk, and decides nothing."""
+    nothing asked of the archive and no row opened. Not current: the sessions whose identity in the source is not the one the built file
+    read, and those the source holds no more - with no table of a read of this source, every session. Those sessions' rows of the source,
+    and no other, are reduced again (_reduced: a kept candle lies inside a session) and taken in (_take_in): a session whose built rows come
+    out the same is written in the table alone, as what it read, and nothing is logged of it. A file not there, of another format or
+    naming another source is a new file of the same rows."""
     src = source_of(size, None, arch)
     if refresh(src, scope, arch, root) is None:              # the source brought up to its pack, its table made where it had none
         return None
@@ -675,45 +733,36 @@ def _refresh_kept(size, scope, arch, root):
             st = _bound(fh, sh_, _generation(fh)[0])
             if st is None:
                 return None
-            m = 0 if tab is None else min(len(st), len(tab))
-            neq = np.flatnonzero((st[:m, 0] != tab[:m, 0]) | (st[:m, 2] != tab[:m, 3])) if m else np.empty(0, dtype=np.int64)
-            k = int(neq[0]) if len(neq) else m
-            a = int(st[k, 1]) if k < len(st) else sh_["rows"]
-            fh.seek(HEADER + a * _ROW)
-            got = np.frombuffer(fh.read((sh_["rows"] - a) * _ROW), dtype=np.int64).reshape(sh_["rows"] - a, len(FIELDS))
-            return st, k, got
+            read_it = np.zeros(len(st), dtype=bool)          # the sessions the file read as the source holds them
+            if tab is not None:
+                at, read_it = _places(tab, st[:, 0])
+                read_it[read_it] = tab[at[read_it], 3] == st[read_it, 2]
+            other = np.flatnonzero(~read_it)
+            return st, other, _rows_of(fh, sh_, st, other)
         sh, got = _steady(sp, from_source, wait=False)
         if got is None:
             raise ValueError("%s %s: its source %s holds no table of its rows; the bring-up makes it" % (size, scope, src))
-        stab, k, src_rows = got
-        if tab is not None and k == len(stab) and k == len(tab):    # what it read is what the source holds (the source written again meanwhile)
+        stab, other, src_rows = got
+        gone = np.empty(0, dtype=np.int64) if tab is None else tab[~np.isin(tab[:, 0], stab[:, 0]), 0]
+        if tab is not None and not len(other) and not len(gone):   # what it read is what the source holds (the source written again meanwhile)
             return h
-        rows = _reduced(columns(src_rows), np.ones(len(src_rows), dtype=bool), size, scope)   # THE FIRST SESSION THAT DIFFERS: from the built candle holding its first row to the end, made again
-        lo = 0 if k == 0 else (int(tab[k, 1]) if k < len(tab) else h["rows"])
-        part = np.zeros((len(stab) - k, _ENTRY), dtype=np.int64)    # ONE ENTRY FOR EVERY SESSION IT READ: the moment, its first built row, the built identity, the source's
-        part[:, 0], part[:, 3] = stab[k:, 0], stab[k:, 2]
-        part[:, 1] = lo + np.searchsorted(rows[:, 0], part[:, 0], side="left")
-        own = held_sessions(rows, lo)
-        at = np.searchsorted(part[:, 0], own[:, 0])
-        if len(own) and (at.max() >= len(part) or (part[at, 0] != own[:, 0]).any()):
+        rows = _reduced(columns(src_rows), np.ones(len(src_rows), dtype=bool), size, scope)
+        part = np.zeros((len(other), _ENTRY), dtype=np.int64)   # ONE ENTRY FOR EVERY SESSION IT READ: the moment, its first built row, the built identity, the source's
+        part[:, 0], part[:, 3] = stab[other, 0], stab[other, 2]
+        part[:, 1] = np.searchsorted(rows[:, 0], part[:, 0], side="left")
+        own = held_sessions(rows)
+        at, there = _places(part, own[:, 0])
+        if not there.all():
             raise ValueError("%s %s: a built row lies in no session its source holds" % (size, scope))
         part[:, 2] = _NONE_HELD
         part[at, 2] = own[:, 2]
-        if h is not None:                                    # the rows it holds from there: the first that differs is logged before it is written
-            with fileio.open_read(path) as fh:
-                fh.seek(HEADER + lo * _ROW)
-                cur = np.frombuffer(fh.read((h["rows"] - lo) * _ROW), dtype=np.int64).reshape(h["rows"] - lo, len(FIELDS))
-            first = _first_moved(cur, rows)
-        else:
-            first = _first_unlike(path, rows) if path.exists() else None   # a file made where none stood logs nothing: a reader read the same rows, made in memory by the same function
+        tell = lambda first: log_fix(size, scope, first, root)
+        if tab is not None:
+            return _take_in(path, h, tab, np.concatenate([part[:, 0], gone]), part, rows, tell)
+        first = _first_unlike(path, rows) if path.exists() else None   # a file made where none stood logs nothing: a reader read the same rows, made in memory by the same function
         if first is not None:
-            log_fix(size, scope, first, root)
-        tab2 = part if k == 0 else np.concatenate([tab[:k], part])
-        n = lo + len(rows)
-        hh = dict({"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(n), "src": src}, **_ends(tab2, n))
-        if lo == 0:
-            return _new_file(path, hh, rows, tab2)
-        return _write_in_place(path, hh, tab2, lo, rows)
+            tell(first)
+        return _new_file(path, dict({"size": size, "scope": scope, "fields": FIELDS, "scales": SCALES, "null": NULL, "rows": int(len(rows)), "src": src}, **_ends(part, len(rows))), rows, part)
 
 
 def read_ints(size, scope, root=None):
@@ -736,66 +785,18 @@ def _market_head(size, scope, rows):
             "first": _sessions_of(rows[:1, 0])[0] if len(rows) else None, "last": _sessions_of(rows[-1:, 0])[0] if len(rows) else None}
 
 
-def _moved_sessions(tab, changed, rows):
-    """A FRAME IS NOT A FACT THAT MOVED (2026-11-04: a frame holding seven sessions put again logged the first of them and rewrote all seven, where on 150 sampled files 611 sessions were put again and 86 moved, 19 fixes moved nothing and 7 of 97 named the session that did): of the sessions `changed` (sorted), those whose rows `rows` are not what the file holds - asked of its table (held_sessions), never of its rows again."""
-    was = dict(zip(_sessions_of(tab[:, 0]).tolist(), tab[:, 2].tolist()))
-    now = held_sessions(rows)
-    put = dict(zip(_sessions_of(now[:, 0]).tolist(), now[:, 2].tolist()))
-    return [x for x in changed if was.get(x) != put.get(x)]
-
-
-def _put(size, scope, days, rows, root, extra=None):
-    """A security's rows of the sessions `days` (sorted) replaced by `rows` (encode()d, in time order), header, rows and table one
-    generation, the header's `extra` keys set in the same write: appended when every one of `days` is after the file's last session; written
-    in place of the old when the old block has as many rows; else the file rewritten. Returns the header (unwritten when nothing changed)."""
+def _put(size, scope, days, rows, root):
+    """A security's rows of the sessions `days` of a whole-market size are `rows` (encode()d, in time order) from now on: taken in by its file
+    (_take_in), which is made where there is none. Returns the header."""
     path = path_of(size, scope, root)
-    there = path.exists()
-    h, tab = _table_at(path, wait=False) if there else (None, None)
-    if h is None:
-        if there:                                            # another format, or a write left part done: never over with these sessions alone
-            raise _Unreadable(path)
-        return _new_file(path, dict(_market_head(size, scope, rows), **(extra or {})), rows, held_sessions(rows))
+    if not path.exists():
+        return _new_file(path, _market_head(size, scope, rows), rows, held_sessions(rows))
+    h, tab = _table_at(path, wait=False)
+    if h is None:                                            # another format, or a write left part done: never over with these sessions alone
+        raise _Unreadable(path)
     if tab is None:                                          # rows written by code that knows no table: the one writer makes it from them
         h, tab = _tabled(path, h)
-    hx = dict(h, **(extra or {}))
-    n = h["rows"]
-    if h["last"] is None or days[0] > h["last"]:
-        if not len(rows):
-            return h if hx == h else _write_in_place(path, hx, tab)
-        tab2 = np.concatenate([tab, held_sessions(rows, n)])
-        return _write_in_place(path, dict(hx, rows=n + len(rows), **_ends(tab2, n + len(rows))), tab2, n, rows)
-    t0 = XT.parts_ns(XT.Calendar.xnys(), days[0])[0]
-    with fileio.open_read(path) as fh:
-        lo, hi = 0, n                                        # the first row of the earliest session being put
-        while lo < hi:
-            mid = (lo + hi) // 2
-            if _start_at(fh, mid) < t0:
-                lo = mid + 1
-            else:
-                hi = mid
-        fh.seek(HEADER + lo * _ROW)
-        tail = np.frombuffer(fh.read((n - lo) * _ROW), dtype=np.int64).reshape(n - lo, len(FIELDS))
-    if not len(tail) or set(_sessions_of(tail[:, 0])) <= set(days):    # the sessions put are the file's last: cut there, append
-        if np.array_equal(tail, rows):
-            return h if hx == h else _write_in_place(path, hx, tab)
-        tab2 = np.concatenate([tab[tab[:, 1] < lo], held_sessions(rows, lo)])
-        return _write_in_place(path, dict(hx, rows=lo + len(rows), **_ends(tab2, lo + len(rows))), tab2, lo, rows)
-    with fileio.open_read(path) as fh:
-        fh.seek(HEADER)
-        cur = np.frombuffer(fh.read(h["rows"] * _ROW), dtype=np.int64).reshape(h["rows"], len(FIELDS))
-    sess = _sessions_of(cur[:, 0])
-    inside = np.isin(sess, days)
-    k = np.flatnonzero(inside)
-    if len(k) == len(rows) and len(k) and k[-1] - k[0] + 1 == len(k):
-        if np.array_equal(cur[k], rows):
-            return h if hx == h else _write_in_place(path, hx, tab)
-        tab2 = np.concatenate([tab[~np.isin(_sessions_of(tab[:, 0]), days)], held_sessions(rows, int(k[0]))])
-        tab2 = tab2[np.argsort(tab2[:, 0], kind="stable")]
-        return _write_in_place(path, dict(hx, **_ends(tab2, n)), tab2, int(k[0]), rows)
-    new = np.concatenate([cur[~inside], rows]) if len(rows) else cur[~inside]
-    new = new[np.argsort(new[:, 0], kind="stable")]
-    tab2 = held_sessions(new)
-    return _new_file(path, dict(hx, rows=int(len(new)), **_ends(tab2, len(new))), new, tab2)
+    return _take_in(path, h, tab, _session_stretches(days)[:, 0], held_sessions(rows), rows)
 
 
 _TAILS = Memo(4096)                               # str(its path) -> (its stat, the tail as this process read it)
@@ -3230,6 +3231,151 @@ def _selftest():
         globals().update(was_g)
     chk("A READ OF A CURRENT BUILT FILE loads no entry of any table and digests nothing: two headers, each beside its table bound and unread",
         cur_g == zs[1:] and loaded_g == {"entries": 0, "digested": 0} and all(n_ > 0 for n_ in rows_g), (cur_g, loaded_g, rows_g))
+    # h. A CORRECTION COSTS WHAT MOVED: after every kind of change each file against one made whole from the same replies, byte for byte but the
+    # generation, and the rows its bring-up read and wrote against those that moved, worked out by hand from the file before and after
+    AC, SC = td / "archive_c", td / "store_c"
+    ks = [0, 1, 7, 20]
+    bars_c = lambda i_, c0, more=(): bars_at(d[i_], ks + list(more), c0)
+    step_c = [arc.settled_at(d[6], cal) // XT.NS]
+
+    def answers(said):
+        """The vendor says each session d[i] of {i: its candles} again."""
+        step_c[0] += 60
+        for i_, cands in said.items():
+            arc.add(rep("C", d[i_], d[i_], cands, asked=step_c[0]), AC)
+    touched = {"read": [], "written": []}
+    left_c = []                                              # every state a write left its file in before it ended
+
+    class Watched:
+        """An open file whose reads and writes are noted: (its path, the byte, how many)."""
+        def __init__(self, fh_, path):
+            self.fh_, self.path = fh_, path
+
+        def __getattr__(self, what_):
+            return getattr(self.fh_, what_)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            self.fh_.close()
+
+        def read(self, *n_):
+            at_, got_ = self.fh_.tell(), self.fh_.read(*n_)
+            touched["read"].append((str(self.path), at_, len(got_)))
+            return got_
+
+        def write(self, b_):
+            touched["written"].append((str(self.path), self.fh_.tell(), len(b_)))
+            self.fh_.write(b_)
+            self.fh_.flush()
+            left_c.append((self.path, Path(self.path).read_bytes()))
+    was_c = (_in_place, fileio.open_read)
+
+    @contextlib.contextmanager
+    def watched_write(path):
+        with was_c[0](path) as (fh_, g_):
+            left_c.append((path, Path(path).read_bytes()))
+            yield Watched(fh_, path), g_
+
+    def watched_bring_up():
+        for noted in (*touched.values(), left_c):
+            noted.clear()
+        globals()["_in_place"], fileio.open_read = watched_write, lambda path, *a_: Watched(was_c[1](path, *a_), path)
+        try:
+            return bring_up(quiet, AC, SC)
+        finally:
+            globals()["_in_place"], fileio.open_read = was_c
+
+    def rows_touched(what_, z, n_):
+        """Which of the first n_ rows of C's file of a size were read, or written."""
+        return {i_ for path, at_, len_ in touched[what_] if path == str(path_of(z, "C", SC)) and at_ >= HEADER
+                for i_ in range((at_ - HEADER) // _ROW, min(n_, (at_ - HEADER + len_ + _ROW - 1) // _ROW))}
+
+    def by_hand(r_):
+        """{session: (its rows' places, their bytes)} of a file's rows."""
+        at_ = {}
+        for i_, x_ in enumerate(_sessions_of(r_[:, 0]).tolist()):
+            at_.setdefault(x_, []).append(i_)
+        return {x_: (v_, r_[v_].tobytes()) for x_, v_ in at_.items()}
+
+    def but_the_generation(z, root_):
+        raw_ = path_of(z, "C", root_).read_bytes()
+        return raw_[:_GEN_AT], raw_[HEADER:-16], raw_[-8:]
+    answers({i_: bars_c(i_, 10.0 * (i_ + 1)) for i_ in range(5)})
+    for z in zs:
+        refresh(z, "C", AC, SC)
+    bring_up(quiet, AC, SC)
+    under_it = bars_c(1, 22.0)
+    under_it[0]["h"] -= 0.25                                 # the high of a minute that is not the highest of the candles built of it
+    unlike_c, more_c, none_c = [], [], {}
+    for k, (what, said) in enumerate([("one session corrected in the middle", {1: bars_c(1, 21.0)}),
+                                      ("two apart corrected, the one between them said again the same", {1: bars_c(1, 22.0), 2: bars_c(2, 30.0), 3: bars_c(3, 41.0)}),
+                                      ("a correction under every built candle", {1: under_it}),
+                                      ("a session that gained a candle", {1: bars_c(1, 22.0, [40])}),
+                                      ("one that lost a candle and a later one that gained one", {1: bars_c(1, 22.0), 3: bars_c(3, 41.0, [40])}),
+                                      ("a session answered empty", {2: []}),
+                                      ("the same session back", {2: bars_c(2, 30.0)}),
+                                      ("a later session and a correction of the first", {0: bars_c(0, 11.0), 5: bars_c(5, 60.0)}),
+                                      ("the last session corrected", {5: bars_c(5, 61.0)})]):
+        then_c, seq_c = {z: by_hand(ints(z, "C", SC)) for z in zs}, fix_seq(SC)
+        answers(said)
+        watched_bring_up()
+        FC = td / ("fresh_c%d" % k)
+        for z in zs:
+            refresh(z, "C", AC, FC)
+            if but_the_generation(z, SC) != but_the_generation(z, FC):
+                unlike_c.append((what, z))
+            then_, now_ = then_c[z], by_hand(ints(z, "C", SC))
+            n_then, n_now = (sum(len(v_[0]) for v_ in x_.values()) for x_ in (then_, now_))
+            wrote, read_ = rows_touched("written", z, n_now), rows_touched("read", z, min(n_then, n_now))
+            moved_ = {i_ for x_, v_ in now_.items() if then_.get(x_) != v_ for i_ in v_[0]}
+            elsewhere = {i_ for x_, v_ in now_.items() if x_ in then_ and then_[x_][1] == v_[1] and then_[x_][0] != v_[0] for i_ in then_[x_][0]}
+            again = {i_ for x_, v_ in now_.items() if z == P1 and (x_ not in then_ or then_[x_][1] != v_[1]) for i_ in v_[0]}   # a source's sessions that moved, read by the files built of it
+            if wrote != moved_ or not read_ <= elsewhere | again:
+                more_c.append((what, z, sorted(wrote), sorted(moved_), sorted(read_), sorted(elsewhere | again)))
+            if then_ == now_:
+                none_c[(what, z)] = (len(wrote), [f_ for f_ in fixes_since(seq_c, SC) if f_["size"] == z])
+    chk("A CORRECTION COSTS WHAT MOVED: after a correction in the middle, two apart, a candle gained, lost, lost and gained, a session emptied and back, a later session with a correction - every file is byte for byte the file made whole from the same replies (its generation apart)",
+        unlike_c == [], unlike_c)
+    chk("...and its bring-up wrote the rows that moved or stand elsewhere and no other, and read none but those put elsewhere and the sessions a built file reads again", more_c == [], more_c)
+    chk("...a correction that moves no built candle writes no row of a built file and logs no fix of it; the file says what it read, in its table alone",
+        [none_c.get(("a correction under every built candle", z)) for z in zs[1:]] == [(0, []), (0, [])], none_c)
+    words_c = {z: _listed(z, SC) for z in zs}
+    done_c = watched_bring_up()
+    chk("...and the next pass has nothing to do: no file's word moves", done_c["files"] == done_c["kept"] == done_c["failed"] == 0 and not touched["written"] and words_c == {z: _listed(z, SC) for z in zs}, (done_c, touched["written"]))
+    MZ = next(z_ for z_ in sizes(M) if market(z_, M))
+    AW, SW = td / "archive_w", td / "store_w"                # a whole market's day said again: every name of it is taken in again, one of them says something else
+    for day in d[:3]:
+        arc.add(mrep(day, [dbar("A", day, 10.0), dbar("B", day, 20.0)]), AW)
+    refresh_market(MZ, AW, SW)
+    words_w = _listed(MZ, SW)
+    arc.add(mrep(d[1], [dbar("A", d[1], 10.5), dbar("B", d[1], 20.0)], asked=arc.settled_at(d[1], cal) // XT.NS + 9000), AW)
+    refresh_market(MZ, AW, SW)
+    now_w = _listed(MZ, SW)
+    chk("...a market's session said again: the file of a name it says the same of is not written (its word stands), the corrected one's is",
+        now_w["B"] == words_w["B"] and now_w["A"] != words_w["A"] and read_ints(MZ, "A", SW)[:, FIELDS.index("c")].tolist() == [10_000_000, 10_500_000, 10_000_000], (words_w, now_w))
+    # a writer that dies at any point of a correction that moves rows along: each state it can leave, put in the file's place
+    closes_c = lambda z: list(read_plain(z, "C", 0, END, AC, SC)["c"])
+    old_c = {z: closes_c(z) for z in zs}
+    answers({1: bars_c(1, 23.0, [40])})
+    watched_bring_up()
+    new_c, whole_c, states = {z: closes_c(z) for z in zs}, {z: but_the_generation(z, SC) for z in zs}, list(left_c)
+    half_c, takes_c = [], _WRITE_TAKES
+    globals()["_WRITE_TAKES"] = -1.0                         # the writer is dead, not writing
+    try:
+        for k, (path, raw_) in enumerate(states):
+            z = Path(path).parent.name
+            Path(path).write_bytes(raw_)
+            if closes_c(z) not in (old_c[z], new_c[z]):
+                half_c.append((k, z, "read", closes_c(z)))
+            bring_up(quiet, AC, SC)
+            if but_the_generation(z, SC) != whole_c[z]:
+                half_c.append((k, z, "brought up"))
+    finally:
+        globals()["_WRITE_TAKES"] = takes_c
+    chk("...A WRITER THAT DIES ANYWHERE IN IT leaves no half file: at every write of it a reader gets the rows of before or of after, whole, and the next bring-up makes the file",
+        len(states) >= 4 * len(zs) and all(old_c[z] != new_c[z] for z in zs) and half_c == [], (len(states), half_c))
     print("RESULT:", "ALL PASS" if not fails else "%d FAIL" % len(fails))
     return not fails
 
